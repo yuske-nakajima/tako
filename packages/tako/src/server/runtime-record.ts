@@ -19,9 +19,9 @@ const recordSchema = z.object({
 export type RuntimeRecord = z.infer<typeof recordSchema>;
 
 export function runtimeFilePath(): string {
-  return (
+  return path.resolve(
     process.env.TAKO_RUNTIME_FILE ??
-    path.join(os.homedir(), ".tako", "server.json")
+      path.join(os.homedir(), ".tako", "server.json"),
   );
 }
 

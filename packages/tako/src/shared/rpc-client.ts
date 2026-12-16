@@ -26,21 +26,34 @@ export class RpcClientError extends Error {
   }
 }
 
+/** RPC の送受信に使う、fetch の一部。 */
+export type RpcFetch = (
+  url: string,
+  init: {
+    method: "POST";
+    headers: Record<string, string>;
+    body: string;
+    signal?: AbortSignal;
+  },
+) => Promise<Pick<Response, "ok" | "status" | "json">>;
+
 let nextId = 0;
 
 /**
  * 操作を 1 つ呼び、応答の形と結果を契約と照合して返す。
- * @param endpoint - 省略時は、表示中の画面と同じサーバーを呼ぶ
+ * @param options.endpoint - 省略時は、表示中の画面と同じサーバーを呼ぶ
+ * @param options.fetch - 送信の方法。省略時は標準の fetch
  * @throws 操作が失敗したときは RpcClientError。通信の失敗と契約に合わない応答はそれ以外の Error
  */
 export async function rpcCall<M extends RpcMethod>(
   method: M,
   params: RpcParams<M>,
-  options: { endpoint?: string; signal?: AbortSignal } = {},
+  options: { endpoint?: string; signal?: AbortSignal; fetch?: RpcFetch } = {},
 ): Promise<RpcResult<M>> {
   nextId += 1;
   const id = nextId;
-  const response = await fetch(options.endpoint ?? "/rpc", {
+  const send = options.fetch ?? fetch;
+  const response = await send(options.endpoint ?? "/rpc", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),

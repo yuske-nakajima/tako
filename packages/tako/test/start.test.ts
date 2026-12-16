@@ -16,14 +16,13 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { rpcEndpoint } from "../src/server/probe.js";
+import { callServer } from "../src/server/probe.js";
 import {
   readRuntimeRecord,
   removeRuntimeRecord,
   withRuntimeLock,
 } from "../src/server/runtime-record.js";
 import { type StartResult, startServer } from "../src/server/start.js";
-import { rpcCall } from "../src/shared/rpc-client.js";
 
 let directory: string;
 let runtimeFile: string;
@@ -96,10 +95,11 @@ it("127.0.0.1 で待ち受け、本人だけが読める記録を置き、閉じ
 it("停止の操作で、記録を消してから終了を知らせる", async () => {
   const onShutdown = vi.fn();
   const { record } = await start({ onShutdown });
-  await rpcCall(
+  await callServer(
+    record.port,
     "server.shutdown",
     { instanceId: record.instanceId },
-    { endpoint: rpcEndpoint(record.port) },
+    5_000,
   );
   await vi.waitFor(() => expect(onShutdown).toHaveBeenCalledOnce());
   expect(await readRuntimeRecord(runtimeFile)).toBeNull();
@@ -172,6 +172,17 @@ it.each([
     expect(await readRuntimeRecord(runtimeFile)).toEqual(doubtful);
   },
 );
+
+it("閉じる途中で接続を切るサーバーは、閉じ終わるのを待って置き換える", async () => {
+  const { record, close } = await start();
+  await close?.();
+  const port = await occupyPort((request) => {
+    request.socket.destroy();
+    setTimeout(() => others.at(-1)?.close(), 100);
+  });
+  await writeFile(runtimeFile, JSON.stringify({ ...record, port }));
+  expect((await start()).close).not.toBeNull();
+});
 
 it("別のサーバーの記録は消さない", async () => {
   const { record } = await start();

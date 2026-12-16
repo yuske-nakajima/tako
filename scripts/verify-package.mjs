@@ -69,10 +69,18 @@ async function pack({ directory, name, required }) {
 }
 
 const bin = path.join(consumer, "node_modules", ".bin", "tako");
+const takoEnvironment = {
+  ...environment,
+  // プロキシーの設定があっても、手元のサーバーへ直接つなぐことを確かめる
+  NODE_USE_ENV_PROXY: "1",
+  HTTP_PROXY: "http://127.0.0.1:9",
+  NO_PROXY: "",
+  no_proxy: "",
+};
 async function tako(...args) {
   const { stdout } = await run(bin, args, {
     cwd: consumer,
-    env: environment,
+    env: takoEnvironment,
     timeout: 30_000,
   });
   return stdout.trim();
@@ -140,8 +148,9 @@ export const manifest: PluginManifest = { contract: PLUGIN_CONTRACT_VERSION, acc
   console.log(`tarball から入れた tako が画面を返しました (${url})`);
 
   assert((await tako()) === url, "動いているサーバーの URL を返しません");
+  const stops = await Promise.all([1, 2, 3].map(() => tako("--stop")));
   assert(
-    (await tako("--stop")).includes("止めました"),
+    stops.some((output) => output.includes("止めました")),
     "--stop が失敗しました",
   );
   const stopped = await fetch(url).then(

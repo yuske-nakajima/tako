@@ -1,12 +1,15 @@
 import { spawn } from "node:child_process";
+import os from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { APP_VERSION } from "../meta.js";
 import type { StartupMessage } from "../server/main.js";
 import {
+  callServer,
   isAlive,
+  isDisconnected,
+  isRefused,
   probeServer,
-  rpcEndpoint,
   unresponsiveMessage,
 } from "../server/probe.js";
 import {
@@ -14,7 +17,6 @@ import {
   readRuntimeRecord,
   runtimeFilePath,
 } from "../server/runtime-record.js";
-import { rpcCall } from "../shared/rpc-client.js";
 import { PROTOCOL_VERSION, type RpcResult } from "../shared/rpc-contract.js";
 import { DEFAULT_PORT } from "./args.js";
 
@@ -46,7 +48,14 @@ function spawnServer(port: number | null): Promise<RuntimeRecord> {
         String(port ?? DEFAULT_PORT),
         port === null ? "fallback" : "exact",
       ],
-      { detached: true, stdio: ["ignore", "ignore", "ignore", "ipc"] },
+      {
+        detached: true,
+        stdio: ["ignore", "ignore", "ignore", "ipc"],
+        // 起動元のディレクトリーを使い続けると、その場所の削除やディスクの取り出しを妨げる
+        cwd: os.homedir(),
+        // 相対パスの指定を、起動元の場所を基準に決めてから渡す
+        env: { ...process.env, TAKO_RUNTIME_FILE: runtimeFilePath() },
+      },
     );
     const timer = setTimeout(() => {
       child.kill();
@@ -111,14 +120,17 @@ export async function stopServer(): Promise<RuntimeRecord | null> {
   // 落ちたサーバーの記録は残す。次に起動するサーバーが、ロックの中で確かめて置き換える
   if (!running) return null;
   const { record } = running;
-  await rpcCall(
-    "server.shutdown",
-    { instanceId: record.instanceId },
-    {
-      endpoint: rpcEndpoint(record.port),
-      signal: AbortSignal.timeout(STOP_TIMEOUT_MS),
-    },
-  );
+  try {
+    await callServer(
+      record.port,
+      "server.shutdown",
+      { instanceId: record.instanceId },
+      STOP_TIMEOUT_MS,
+    );
+  } catch (error) {
+    // 同時に受けた別の停止の要求で、応答の前に閉じることがある
+    if (!isRefused(error) && !isDisconnected(error)) throw error;
+  }
   const deadline = Date.now() + STOP_TIMEOUT_MS;
   while (!(await hasStopped(record))) {
     if (Date.now() > deadline)
