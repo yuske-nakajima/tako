@@ -47,14 +47,14 @@ jobs:
           target-branch: main
 
       # ルート以外のパッケージの出力は、名前の先頭にパスが付く
-      # リリースを作ったあとに release-please が失敗しても、公開へ進める
+      # release-please が途中で失敗すると出力は空になるため、push のコミットの下書きも探す
       - name: Resolve release commit
-        if: ${{ !cancelled() && (steps.release.outputs.releases_created == 'true' || github.event_name == 'workflow_dispatch') }}
+        if: ${{ !cancelled() }}
         id: target
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAGS: ${{ inputs.tags || format('{0} {1}', steps.release.outputs['packages/tako-plugin-kit--tag_name'], steps.release.outputs['packages/tako--tag_name']) }}
-          RELEASE_SHA: ${{ steps.release.outputs['packages/tako-plugin-kit--sha'] || steps.release.outputs['packages/tako--sha'] }}
+          RELEASE_SHA: ${{ github.event_name == 'push' && (steps.release.outputs['packages/tako-plugin-kit--sha'] || steps.release.outputs['packages/tako--sha'] || github.sha) || '' }}
           RELEASED_PATHS: ${{ steps.release.outputs.paths_released }}
         run: node scripts/release/resolve.mjs
 

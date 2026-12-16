@@ -210,8 +210,50 @@ describe("リリースの対象", () => {
     expect(fixture.output()).toContain(`tags=${TAKO_TAG}\n`);
   });
 
+  it("release-please の出力が空でも、コミットを指す下書きを対象にする", () => {
+    const fixture = createReleaseFixture();
+    const result = fixture.run("resolve.mjs", {
+      RELEASE_TAGS: " ",
+      RELEASE_SHA: fixture.sha,
+    });
+    expect(result.status).toBe(0);
+    expect(fixture.output()).toContain(`tags=${KIT_TAG} ${TAKO_TAG}\n`);
+  });
+
+  it("片方の下書きだけが残っているときは、それだけを対象にする", () => {
+    const fixture = createReleaseFixture();
+    fixture.update(({ releases }) => ({
+      releases: releases.map((release) => ({
+        ...release,
+        draft: release.tag_name === TAKO_TAG,
+      })),
+    }));
+    const result = fixture.run("resolve.mjs", {
+      RELEASE_TAGS: " ",
+      RELEASE_SHA: fixture.sha,
+    });
+    expect(result.status).toBe(0);
+    expect(fixture.output()).toContain(`tags=${TAKO_TAG}\n`);
+  });
+
+  it("コミットを指す下書きがなければ、何も渡さずに成功する", () => {
+    const fixture = createReleaseFixture();
+    const result = fixture.run("resolve.mjs", {
+      RELEASE_TAGS: " ",
+      RELEASE_SHA: "b".repeat(40),
+    });
+    expect(result.status).toBe(0);
+    expect(result.output).toContain("公開するリリースはありません");
+  });
+
   it.each([
-    ["リリースしたパスとタグが違う", { RELEASED_PATHS: '["packages/tako"]' }],
+    [
+      "リリースしたパスのタグがない",
+      {
+        RELEASE_TAGS: TAKO_TAG,
+        RELEASED_PATHS: '["packages/tako-plugin-kit"]',
+      },
+    ],
     ["release-please のコミットと違う", { RELEASE_SHA: "b".repeat(40) }],
     ["タグがない", { RELEASE_TAGS: " " }],
     ["Release がない", { RELEASE_TAGS: "tako-v9.9.9" }],

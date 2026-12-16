@@ -55,6 +55,7 @@ else if (args[0] === "release") {
   if (!state.tags[tag]) fail("HTTP 404");
   reply({ object: { type: "commit", sha: state.tags[tag] } });
 } else if (args[1].includes("/pulls/")) reply(state.pull);
+else if (args[1].includes("/releases?")) reply(state.releases);
 else {
   const release = state.releases.find((item) => args[1].endsWith("/releases/" + item.id));
   if (!release) fail("HTTP 404");

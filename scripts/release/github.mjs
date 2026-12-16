@@ -45,6 +45,13 @@ export function releaseState(repository, tag) {
   return { release, sha: ref.sha };
 }
 
+/** コミットを対象にした、下書きの Release のタグを返す。 */
+export function draftTags(repository, sha) {
+  return github(`repos/${repository}/releases?per_page=100`)
+    .filter((release) => release.draft && release.target_commitish === sha)
+    .map((release) => release.tag_name);
+}
+
 function assertUnchanged(actual, expected) {
   for (const field of VERIFIED_FIELDS)
     if (actual[field] !== expected[field])

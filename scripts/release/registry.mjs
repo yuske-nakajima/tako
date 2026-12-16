@@ -37,11 +37,22 @@ export async function assertNewerThanLatest({ name, version }) {
     throw new Error(`${name} の latest を、古い版へ戻せません`);
 }
 
-async function waitUntil(label, isReady, options = {}) {
+/** npm の一時的な失敗は、期限まで待って問い合わせ直す。 */
+async function waitForMetadata(name, version, options = {}) {
   const deadline = Date.now() + (options.timeoutMs ?? WAIT_TIMEOUT_MS);
-  while (!(await isReady())) {
+  while (true) {
+    let reason;
+    try {
+      const { status, metadata } = await fetchVersion(name, version);
+      if (status === 200) return metadata;
+      reason = `HTTP ${status}`;
+    } catch (error) {
+      reason = error.message;
+    }
     if (Date.now() >= deadline)
-      throw new Error(`${label} を、時間内に npm から取得できませんでした`);
+      throw new Error(
+        `${name}@${version} を、時間内に npm から取得できませんでした (${reason})`,
+      );
     await delay(options.intervalMs ?? WAIT_INTERVAL_MS);
   }
 }
@@ -50,27 +61,19 @@ async function waitUntil(label, isReady, options = {}) {
  * 検証した tarball と同じものを npm から取得できるまで待つ。
  * @throws {Error} 時間内に取得できないとき、内容が違うとき
  */
-export function waitForArtifact(artifact, options) {
-  return waitUntil(
-    `${artifact.name}@${artifact.version}`,
-    async () => (await checkPublication(artifact)) === "skip",
-    options,
+export async function waitForArtifact(artifact, options) {
+  const { name, version } = artifact;
+  publicationAction(
+    200,
+    await waitForMetadata(name, version, options),
+    artifact,
   );
 }
 
 /**
  * 依存するパッケージの版を npm から取得できるまで待つ。
- * @throws {Error} 時間内に取得できないとき、npm が失敗を返したとき
+ * @throws {Error} 時間内に取得できないとき
  */
-export function waitForVersion(name, version, options) {
-  return waitUntil(
-    `${name}@${version}`,
-    async () => {
-      const { status } = await fetchVersion(name, version);
-      if (status !== 200 && status !== 404)
-        throw new Error(`npm が HTTP ${status} を返しました`);
-      return status === 200;
-    },
-    options,
-  );
+export async function waitForVersion(name, version, options) {
+  await waitForMetadata(name, version, options);
 }

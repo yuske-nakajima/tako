@@ -142,20 +142,31 @@ describe("npm への反映", () => {
   const options = { intervalMs: 1, timeoutMs: 30 };
   const missing = () => new Response(null, { status: 404 });
 
-  it("取得できるまで待つ", async () => {
+  it("一時的な失敗があっても、取得できるまで待つ", async () => {
     const fetch = vi
       .fn()
       .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockRejectedValueOnce(new TypeError("fetch failed"))
       .mockResolvedValueOnce(Response.json(published));
     vi.stubGlobal("fetch", fetch);
     await waitForArtifact(artifact, options);
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(4);
     expect(fetch.mock.calls[0][0]).toBe(
       "https://registry.npmjs.org/@yuske-nakajima%2ftako-plugin-kit/0.2.0",
     );
   });
 
-  it("時間内に取得できないときと、npm が失敗を返したときは止まる", async () => {
+  it("取得した内容が違うときは、待たずに止まる", async () => {
+    const fetch = vi.fn(async () => Response.json(published));
+    vi.stubGlobal("fetch", fetch);
+    await expect(
+      waitForArtifact({ ...artifact, integrity: "sha512-b" }, options),
+    ).rejects.toThrow("違います");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("時間内に取得できないときは、最後の理由を示して止まる", async () => {
     vi.stubGlobal("fetch", async () => missing());
     await expect(waitForArtifact(artifact, options)).rejects.toThrow(
       "時間内に",
