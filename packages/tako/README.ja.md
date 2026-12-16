@@ -7,8 +7,10 @@ Claude のセッションに、生成 UI をプラグインで足すローカル
 ## 使い方
 
 ```bash
-tako
+npx -y @yuske-nakajima/tako
 ```
+
+`tako` コマンドを入れるには、`npm install -g @yuske-nakajima/tako` を実行します。
 
 サーバーを裏で起動し、ブラウザーで開く URL を表示します。
 サーバーは `127.0.0.1` だけで待ち受けます。

@@ -4,6 +4,10 @@
 
 [tako](https://github.com/yuske-nakajima/tako) のプラグインを作るための型です。
 
+```bash
+npm install @yuske-nakajima/tako-plugin-kit
+```
+
 ```ts
 import {
   PLUGIN_CONTRACT_VERSION,

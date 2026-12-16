@@ -29,6 +29,7 @@ tako は、Claude のセッションを 1 本生かし続け、ターミナル�
 | `packages/tako-plugin-kit` | プラグインの宣言の型 |
 | `scripts/public-check` | 公開してはいけない情報の検査 |
 | `scripts/verify-package.mjs` | 配布物の検証 |
+| `scripts/release` | npm と GitHub Release への公開 |
 
 ## 通信の経路
 
@@ -75,4 +76,6 @@ CLI はサーバーを端末から切り離して起動し、待ち受けたポ�
 ## 配布物の検証
 
 `pnpm run verify:package` は、2 つのパッケージの tarball を作って別のディレクトリーに入れ、CLI の起動、画面の応答、`--stop` と、kit の型を確かめます。
-CI も PR と main で同じ検証を行います。
+tarball の中身も展開し、余分なファイルと、公開してはいけない情報がないことを調べます。
+CI も PR と main で同じ検証を行います。公開では、この検証を通った tarball をそのまま npm へ送ります。
+公開の流れは [releasing.md](./releasing.md)、版の決め方は [versioning.md](./versioning.md) にあります。
