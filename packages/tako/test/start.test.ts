@@ -111,6 +111,15 @@ it("同時に起動しても 1 つだけが残り、ほかは残ったほうの�
   expect(new Set(results.map(({ record }) => record.port)).size).toBe(1);
 });
 
+it("同じポートを指定して同時に起動しても、残ったほうの記録を返す", async () => {
+  const port = await occupyPort();
+  others.pop()?.close();
+  const options = { port, fallback: false };
+  const results = await Promise.all([start(options), start(options)]);
+  expect(results.filter(({ close }) => close !== null)).toHaveLength(1);
+  expect(results.map(({ record }) => record.port)).toEqual([port, port]);
+});
+
 it("使われているポートは、指定が厳密なら失敗し、そうでなければ避ける", async () => {
   const port = await occupyPort();
   await expect(start({ port, fallback: false })).rejects.toThrow(
@@ -157,7 +166,9 @@ it.each([
     await close?.();
     const doubtful = { ...record, port: await occupyPort(respond) };
     await writeFile(runtimeFile, JSON.stringify(doubtful));
-    await expect(start()).rejects.toThrow("応答を確かめられません");
+    await expect(start()).rejects.toThrow(
+      `tako でなければ ${runtimeFile} を消して`,
+    );
     expect(await readRuntimeRecord(runtimeFile)).toEqual(doubtful);
   },
 );

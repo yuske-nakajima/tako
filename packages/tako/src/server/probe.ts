@@ -56,6 +56,9 @@ export async function probeServer(record: RuntimeRecord): Promise<ProbeResult> {
   }
 }
 
-export function unresponsiveMessage(record: RuntimeRecord): string {
-  return `tako サーバーの応答を確かめられません (ポート ${record.port}、プロセス ${record.pid})。このプロセスが tako なら終了してから、やり直してください`;
+export function unresponsiveMessage(
+  record: RuntimeRecord,
+  file: string,
+): string {
+  return `tako サーバーの応答を確かめられません (ポート ${record.port}、プロセス ${record.pid})。このプロセスが tako なら終了し、tako でなければ ${file} を消してから、やり直してください`;
 }

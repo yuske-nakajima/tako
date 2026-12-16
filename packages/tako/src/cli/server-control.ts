@@ -27,11 +27,12 @@ async function findRunning(): Promise<{
   record: RuntimeRecord;
   health: RpcResult<"server.health">;
 } | null> {
-  const record = await readRuntimeRecord(runtimeFilePath());
+  const file = runtimeFilePath();
+  const record = await readRuntimeRecord(file);
   if (!record) return null;
   const probe = await probeServer(record);
   if (probe.state === "unresponsive")
-    throw new Error(unresponsiveMessage(record));
+    throw new Error(unresponsiveMessage(record, file));
   return probe.state === "running" ? { record, health: probe.health } : null;
 }
 

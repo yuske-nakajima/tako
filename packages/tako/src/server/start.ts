@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { FastifyInstance } from "fastify";
 import { createApp } from "./app.js";
@@ -13,6 +14,8 @@ import {
 } from "./runtime-record.js";
 
 const HOST = "127.0.0.1";
+const WINNER_TIMEOUT_MS = 2_000;
+const WINNER_RETRY_MS = 50;
 
 export interface StartOptions {
   /** 0 のときは、空いているポートを OS が選ぶ。 */
@@ -31,22 +34,34 @@ export interface StartResult {
   close: (() => Promise<void>) | null;
 }
 
+/** @returns 待ち受けたポート。指定のポートが使われていて、避けないときは null */
 async function listen(
   app: FastifyInstance,
   { port, fallback }: StartOptions,
-): Promise<number> {
+): Promise<number | null> {
   try {
     await app.listen({ host: HOST, port });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
-    if (!fallback)
-      throw new Error(`ポート ${port} は使われています`, { cause: error });
+    if (!fallback) return null;
     await app.listen({ host: HOST, port: 0 });
   }
   const address = app.server.address();
   if (address === null || typeof address === "string")
     throw new Error("待ち受けたポートを取得できません");
   return address.port;
+}
+
+/** 同時に起動した相手がポートを取ってから記録を置くまでを待ち、その記録を返す。 */
+async function findWinner(file: string): Promise<RuntimeRecord | null> {
+  const deadline = Date.now() + WINNER_TIMEOUT_MS;
+  do {
+    const record = await readRuntimeRecord(file);
+    if (record && (await probeServer(record)).state === "running")
+      return record;
+    await delay(WINNER_RETRY_MS);
+  } while (Date.now() < deadline);
+  return null;
 }
 
 /** @returns 記録を置けたときは null。先に動いているサーバーがあるときは、その記録 */
@@ -60,7 +75,7 @@ function claim(
       const { state } = await probeServer(existing);
       if (state === "running") return existing;
       if (state === "unresponsive")
-        throw new Error(unresponsiveMessage(existing));
+        throw new Error(unresponsiveMessage(existing, file));
     }
     await writeRuntimeRecord(file, record);
     return null;
@@ -92,6 +107,12 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
 
   try {
     const port = await listen(app, options);
+    if (port === null) {
+      const winner = await findWinner(options.runtimeFile);
+      if (!winner) throw new Error(`ポート ${options.port} は使われています`);
+      await app.close();
+      return { record: winner, close: null };
+    }
     const record = { instanceId, pid: process.pid, port };
     const existing = await claim(options.runtimeFile, record);
     if (!existing) return { record, close };
