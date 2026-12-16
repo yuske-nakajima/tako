@@ -1,0 +1,291 @@
+import { once } from "node:events";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { request } from "node:http";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import type { FastifyInstance } from "fastify";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import WebSocket from "ws";
+import { createApp } from "../src/server/app.js";
+import { type Commands, createCommands } from "../src/server/commands.js";
+import { RpcClientError, rpcCall } from "../src/shared/rpc-client.js";
+
+const INSTANCE_ID = "test-instance";
+
+let directory: string;
+let app: FastifyInstance;
+let port: number;
+const shutdown = vi.fn();
+const logError = vi.fn();
+
+async function start(commands: Commands): Promise<void> {
+  app = await createApp({ commands, webRoot: directory, logError });
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  const address = app.server.address();
+  if (address === null || typeof address === "string") throw new Error();
+  port = address.port;
+}
+
+beforeEach(async () => {
+  shutdown.mockReset();
+  logError.mockReset();
+  directory = await mkdtemp(path.join(os.tmpdir(), "tako-server-"));
+  await writeFile(path.join(directory, "index.html"), "<title>tako</title>");
+  await mkdir(path.join(directory, "assets"));
+  await writeFile(path.join(directory, "assets", "app.js"), "export {};");
+  await start(createCommands({ instanceId: INSTANCE_ID, shutdown }));
+});
+
+afterEach(async () => {
+  await app.close();
+  await rm(directory, { recursive: true, force: true });
+});
+
+/** fetch は Host を変えられないため、http で送る。 */
+function send(options: {
+  path?: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+}): Promise<{ status: number; body: string; type: string | undefined }> {
+  return new Promise((resolve, reject) => {
+    const outgoing = request(
+      {
+        host: "127.0.0.1",
+        port,
+        path: options.path ?? "/",
+        method: options.method ?? "GET",
+        headers: options.headers,
+      },
+      async (response) => {
+        let body = "";
+        for await (const chunk of response) body += chunk;
+        resolve({
+          status: response.statusCode ?? 0,
+          body,
+          type: response.headers["content-type"],
+        });
+      },
+    );
+    outgoing.once("error", reject);
+    outgoing.end(options.body);
+  });
+}
+
+function rpc(body: unknown, headers: Record<string, string> = {}) {
+  return send({
+    path: "/rpc",
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+function connect(headers: Record<string, string>): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers });
+    socket.once("open", () => {
+      socket.close();
+      resolve(101);
+    });
+    socket.once("unexpected-response", (outgoing, response) => {
+      outgoing.destroy();
+      resolve(response.statusCode ?? 0);
+    });
+    socket.once("error", reject);
+  });
+}
+
+function upgradeRequest(target: string, origin: string): string {
+  return [
+    `GET ${target} HTTP/1.1`,
+    `Host: 127.0.0.1:${port}`,
+    `Origin: ${origin}`,
+    "Connection: Upgrade",
+    "Upgrade: websocket",
+    "Sec-WebSocket-Version: 13",
+    "Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==",
+    "\r\n",
+  ].join("\r\n");
+}
+
+const HEALTH = { jsonrpc: "2.0", id: 1, method: "server.health" };
+
+describe("Host の検証", () => {
+  it.each([
+    (port: number) => `127.0.0.1:${port}`,
+    (port: number) => `localhost:${port}`,
+    (port: number) => `LOCALHOST:${port}`,
+  ])("待ち受けているホスト名とポートを通す: %#", async (host) => {
+    const headers = { host: host(port) };
+    expect((await send({ headers })).status).toBe(200);
+    expect((await rpc(HEALTH, headers)).status).toBe(200);
+    expect(await connect(headers)).toBe(101);
+  });
+
+  it.each([
+    (port: number) => `attacker.example:${port}`,
+    (port: number) => `127.0.0.1.attacker.example:${port}`,
+    (port: number) => `attacker.example@127.0.0.1:${port}`,
+    (port: number) => `127.0.0.1:${port + 1}`,
+    () => "127.0.0.1",
+  ])("ほかの Host を、どの入口でも拒否する: %#", async (host) => {
+    const headers = { host: host(port) };
+    expect((await send({ headers })).status).toBe(403);
+    expect((await send({ headers, path: "/assets/app.js" })).status).toBe(403);
+    expect((await send({ headers, path: "/missing" })).status).toBe(403);
+    expect((await send({ headers, path: "/%zz" })).status).toBe(403);
+    expect((await rpc(HEALTH, headers)).status).toBe(403);
+    expect(await connect(headers)).toBe(403);
+  });
+});
+
+it("Host のない要求を拒否する", async () => {
+  const socket = net.connect(port, "127.0.0.1");
+  socket.end("GET / HTTP/1.0\r\n\r\n");
+  let response = "";
+  for await (const chunk of socket) response += chunk;
+  expect(response).toMatch(/^HTTP\/1\.1 403 /);
+});
+
+it.each(["/ws", "/missing", "/%zz"])(
+  "受け付けなかった WebSocket の接続を、相手が閉じなくても閉じる: %s",
+  async (target) => {
+    const socket = net.connect(port, "127.0.0.1");
+    socket.write(upgradeRequest(target, "https://attacker.example"));
+    let response = "";
+    for await (const chunk of socket) response += chunk;
+    expect(response).toMatch(/^HTTP\/1\.1 403 /);
+  },
+);
+
+describe("Origin の検証", () => {
+  it("同じオリジンと、Origin のない接続を通す", async () => {
+    expect(await connect({ origin: `http://127.0.0.1:${port}` })).toBe(101);
+    expect(await connect({})).toBe(101);
+  });
+
+  it.each([
+    () => "https://attacker.example",
+    (port: number) => `https://127.0.0.1:${port}`,
+    // プラグインの画面は、同じホスト名の別のポートで動く
+    (port: number) => `http://127.0.0.1:${port + 1}`,
+    (port: number) => `http://localhost:${port}`,
+    () => "null",
+  ])("ほかの Origin を拒否する: %#", async (origin) => {
+    const headers = { origin: origin(port) };
+    expect(await connect(headers)).toBe(403);
+    expect((await rpc(HEALTH, headers)).status).toBe(403);
+  });
+});
+
+it("不正な URL を、パスを返さずに拒否する", async () => {
+  const response = await send({ path: "/%zz" });
+  expect(response.status).toBe(400);
+  expect(response.body).not.toContain("%zz");
+});
+
+it("close に応じない WebSocket の相手がいても、停止が終わる", async () => {
+  const socket = net.connect(port, "127.0.0.1");
+  socket.on("error", () => undefined);
+  socket.write(upgradeRequest("/ws", `http://127.0.0.1:${port}`));
+  await once(socket, "data");
+  socket.pause();
+  const started = Date.now();
+  await app.close();
+  expect(Date.now() - started).toBeLessThan(2_000);
+  socket.destroy();
+});
+
+describe("画面の配信", () => {
+  it("起動のあとにファイルが変わっても、起動時の内容を返す", async () => {
+    await writeFile(path.join(directory, "index.html"), "changed");
+    await rm(path.join(directory, "assets"), { recursive: true });
+    expect((await send({})).body).toContain("<title>tako</title>");
+    expect((await send({ path: "/assets/app.js" })).status).toBe(200);
+  });
+
+  it("画面とアセットを、種類を付けて返す", async () => {
+    const page = await send({});
+    expect(page.body).toContain("<title>tako</title>");
+    expect(page.type).toContain("text/html");
+    const asset = await send({ path: "/assets/app.js" });
+    expect(asset.status).toBe(200);
+    expect(asset.type).toContain("text/javascript");
+  });
+
+  it.each(["/assets/../../package.json", "/assets/..%2f..%2fpackage.json"])(
+    "配信する場所の外を返さない: %s",
+    async (target) => {
+      expect((await send({ path: target })).status).toBe(404);
+    },
+  );
+});
+
+describe("JSON-RPC", () => {
+  it("共有クライアントから操作を呼べる", async () => {
+    const endpoint = `http://127.0.0.1:${port}/rpc`;
+    const health = await rpcCall("server.health", {}, { endpoint });
+    expect(health).toMatchObject({ name: "tako", instanceId: INSTANCE_ID });
+    await expect(
+      rpcCall("server.shutdown", { instanceId: "other" }, { endpoint }),
+    ).rejects.toThrow(RpcClientError);
+    expect(shutdown).not.toHaveBeenCalled();
+  });
+
+  it("停止は、応答を返してから動かす", async () => {
+    const response = await rpc({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "server.shutdown",
+      params: { instanceId: INSTANCE_ID },
+    });
+    expect(JSON.parse(response.body).result).toEqual({ ok: true });
+    await vi.waitFor(() => expect(shutdown).toHaveBeenCalledOnce());
+  });
+
+  it.each([
+    ["{", -32700],
+    [[], -32600],
+    [{ id: 1, method: "server.health" }, -32600],
+    [{ ...HEALTH, id: {} }, -32600],
+    [{ ...HEALTH, method: "toString" }, -32601],
+    [{ ...HEALTH, params: { extra: true } }, -32602],
+    [{ ...HEALTH, params: [1] }, -32602],
+  ])("誤った要求に標準のエラーを返す: %j", async (body, code) => {
+    const response = await rpc(body);
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.body).error.code).toBe(code);
+  });
+
+  it("notification には応答せず、batch は順に処理して失敗のあとも続ける", async () => {
+    const notification = { jsonrpc: "2.0", method: "missing" };
+    expect(await rpc(notification)).toMatchObject({ status: 204, body: "" });
+    expect(logError).toHaveBeenCalledOnce();
+
+    const response = await rpc([
+      { ...HEALTH, id: "a", method: "missing" },
+      notification,
+      { ...HEALTH, id: "b" },
+    ]);
+    const results = JSON.parse(response.body);
+    expect(results.map((item: { id: string }) => item.id)).toEqual(["a", "b"]);
+    expect(results[1].result.name).toBe("tako");
+  });
+
+  it("JSON 以外の Content-Type を拒否する", async () => {
+    const response = await rpc(HEALTH, { "content-type": "text/plain" });
+    expect(response.status).toBe(415);
+  });
+
+  it("予期しない失敗の詳細を、応答に含めず記録する", async () => {
+    await app.close();
+    const error = new Error("internal detail");
+    await start({ execute: () => Promise.reject(error) });
+    const response = await rpc(HEALTH);
+    expect(JSON.parse(response.body).error.code).toBe(-32603);
+    expect(response.body).not.toContain("internal detail");
+    expect(logError).toHaveBeenCalledWith(error);
+  });
+});

@@ -1,0 +1,169 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+const REPOSITORY = path.resolve(import.meta.dirname, "..");
+const REGISTRY = "https://registry.npmjs.org/";
+const PACKAGES = [
+  {
+    directory: "packages/tako-plugin-kit",
+    name: "@yuske-nakajima/tako-plugin-kit",
+    required: ["dist/index.js", "dist/index.d.ts"],
+  },
+  {
+    directory: "packages/tako",
+    name: "@yuske-nakajima/tako",
+    required: [
+      "bin/tako.js",
+      "dist/cli/index.js",
+      "dist/server/main.js",
+      "dist/web/index.html",
+    ],
+  },
+];
+const COMMON_FILES = ["LICENSE", "README.md", "README.ja.md", "package.json"];
+const ALLOWED_FILE =
+  /^(?:LICENSE|README\.md|README\.ja\.md|package\.json|bin\/.+|dist\/.+)$/;
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+// パスに空白と記号があっても動くことを確かめる
+const root = await mkdtemp(path.join(os.tmpdir(), "tako verify #%-"));
+const consumer = await mkdtemp(path.join(root, "consumer "));
+const environment = {
+  ...process.env,
+  NPM_CONFIG_CACHE: path.join(root, "npm-cache"),
+  NPM_CONFIG_REGISTRY: REGISTRY,
+  // 利用者が使っているサーバーに触れない
+  TAKO_RUNTIME_FILE: path.join(root, "run", "server.json"),
+};
+
+async function pack({ directory, name, required }) {
+  const cwd = path.join(REPOSITORY, directory);
+  // workspace: の指定を実際の版に置き換えるのは pnpm なので、npm pack は使わない
+  const { stdout } = await run(
+    "pnpm",
+    ["pack", "--json", "--pack-destination", root],
+    { cwd },
+  );
+  const result = JSON.parse(stdout);
+  const files = result.files.map((file) => file.path);
+  for (const file of [...COMMON_FILES, ...required])
+    assert(files.includes(file), `${name} の tarball に ${file} がありません`);
+  const unexpected = files.filter(
+    (file) => !ALLOWED_FILE.test(file) || file.endsWith(".map"),
+  );
+  assert(
+    unexpected.length === 0,
+    `${name} の tarball に対象外のファイルがあります: ${unexpected.join(", ")}`,
+  );
+  const { version } = JSON.parse(
+    await readFile(path.join(cwd, "package.json"), "utf8"),
+  );
+  return { tarball: path.resolve(root, result.filename), version };
+}
+
+const bin = path.join(consumer, "node_modules", ".bin", "tako");
+const takoEnvironment = {
+  ...environment,
+  // プロキシーの設定があっても、手元のサーバーへ直接つなぐことを確かめる
+  NODE_USE_ENV_PROXY: "1",
+  HTTP_PROXY: "http://127.0.0.1:9",
+  NO_PROXY: "",
+  no_proxy: "",
+};
+async function tako(...args) {
+  const { stdout } = await run(bin, args, {
+    cwd: consumer,
+    env: takoEnvironment,
+    timeout: 30_000,
+  });
+  return stdout.trim();
+}
+
+try {
+  const packed = [];
+  for (const item of PACKAGES) packed.push(await pack(item));
+  await writeFile(
+    path.join(consumer, "package.json"),
+    JSON.stringify({ private: true, type: "module" }),
+  );
+  await run(
+    "npm",
+    [
+      "install",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      ...packed.map(({ tarball }) => tarball),
+    ],
+    { cwd: consumer, env: environment, timeout: 180_000 },
+  );
+
+  await writeFile(
+    path.join(consumer, "manifest.ts"),
+    `import { PLUGIN_CONTRACT_VERSION, type PluginManifest } from "@yuske-nakajima/tako-plugin-kit";
+export const manifest: PluginManifest = { contract: PLUGIN_CONTRACT_VERSION, access: "read" };
+`,
+  );
+  await run(
+    path.join(REPOSITORY, "node_modules", ".bin", "tsc"),
+    [
+      "--noEmit",
+      "--strict",
+      "--module",
+      "NodeNext",
+      "--types",
+      "",
+      "manifest.ts",
+    ],
+    { cwd: consumer },
+  );
+  await run(process.execPath, ["manifest.ts"], { cwd: consumer });
+  console.log("tako-plugin-kit の型と値を、別のディレクトリーから使えました");
+
+  const { version } = packed[1];
+  assert((await tako("--version")) === version, "--version の版が違います");
+  assert(
+    (await tako("--help")).includes("Usage: tako"),
+    "--help が表示されません",
+  );
+
+  const urls = await Promise.all([1, 2, 3].map(() => tako("--port", "0")));
+  const url = urls[0];
+  assert(new Set(urls).size === 1, "同時の起動でサーバーが 1 つになりません");
+  assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(url), "URL が表示されません");
+  const page = await fetch(url);
+  const html = await page.text();
+  assert(page.ok && html.includes('<div id="root">'), "画面を返しません");
+  const script = /src="([^"]+\.js)"/.exec(html)?.[1];
+  assert(script, "画面にスクリプトがありません");
+  const asset = await fetch(new URL(script, url));
+  assert(asset.ok, "画面のスクリプトを返しません");
+  console.log(`tarball から入れた tako が画面を返しました (${url})`);
+
+  assert((await tako()) === url, "動いているサーバーの URL を返しません");
+  const stops = await Promise.all([1, 2, 3].map(() => tako("--stop")));
+  assert(
+    stops.some((output) => output.includes("止めました")),
+    "--stop が失敗しました",
+  );
+  const stopped = await fetch(url).then(
+    () => false,
+    () => true,
+  );
+  assert(stopped, "--stop のあとも応答しています");
+  assert(
+    (await tako("--stop")).includes("動いていません"),
+    "停止後の状態が違います",
+  );
+  console.log("--stop でサーバーが止まりました");
+} finally {
+  await tako("--stop").catch(() => undefined);
+  await rm(root, { recursive: true, force: true });
+}

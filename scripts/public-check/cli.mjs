@@ -96,10 +96,36 @@ function checkLeaks(findings, terms) {
   });
 }
 
+/** gitleaks は差分だけを調べるため、メッセージなどの本文はまとめて別に渡す。 */
+function checkMessageLeaks(messages) {
+  const lines = messages.flatMap(({ label, text }) =>
+    text.split("\n").map((_line, index) => `${label}:${index + 1}`),
+  );
+  if (lines.length === 0) return [];
+  const joined = messages.map(({ text }) => text).join("\n");
+  return gitleaks(["stdin"], joined).map(
+    ({ line, kind }) => `${lines[line - 1]}: ${kind}`,
+  );
+}
+
+function checkMessage(label, text, terms) {
+  return [
+    ...checkText(label, text, terms),
+    ...checkMessageLeaks([{ label, text }]),
+  ];
+}
+
+/** -m を付けて、マージコミットで入った変更も親ごとに調べる。 */
+function checkDiffLeaks(range, terms) {
+  const findings = gitleaks(["git", `--log-opts=-m ${range.join(" ")}`]);
+  return [...new Set(checkLeaks(findings, terms))];
+}
+
 function checkCommits(commits, terms) {
   const seen = new Set();
   const files = [];
   const problems = [];
+  const messages = [];
   for (const commit of commits) {
     const label = commit.slice(0, 12);
     const data = commitMetadata(commit);
@@ -114,6 +140,10 @@ function checkCommits(commits, terms) {
       ),
       ...checkText(`${label} コミットメッセージ`, data.message, terms),
     );
+    messages.push({
+      label: `${label} コミットメッセージ`,
+      text: data.message,
+    });
     for (const file of filesInCommit(commit)) {
       const key = `${file.blob} ${file.path}`;
       if (seen.has(key)) continue;
@@ -121,7 +151,11 @@ function checkCommits(commits, terms) {
       files.push({ ...file, prefix: `${label} ` });
     }
   }
-  return [...problems, ...checkFiles(files, terms)];
+  return [
+    ...problems,
+    ...checkMessageLeaks(messages),
+    ...checkFiles(files, terms),
+  ];
 }
 
 /** 注釈付きタグは、コミットとは別に作成者のメールと本文を持つ。 */
@@ -134,7 +168,7 @@ function checkTag(id, terms) {
     ...(tagger
       ? checkPerson(label, "作成者", tagger[1], tagger[2], terms)
       : []),
-    ...checkText(label, body, terms),
+    ...checkMessage(label, body, terms),
   ];
 }
 
@@ -159,7 +193,7 @@ function preCommit() {
 function commitMessage([file]) {
   const text = readFileSync(file, "utf8");
   const scissors = SCISSORS.exec(text);
-  return checkText(
+  return checkMessage(
     "コミットメッセージ",
     scissors ? text.slice(0, scissors.index) : text,
     requireTerms(),
@@ -181,9 +215,7 @@ function prePush([remote]) {
       ...checkTag(localId, terms),
       ...checkCommits(commits, terms),
       // 範囲が空のときに全履歴を調べさせない
-      ...(commits.length > 0
-        ? checkLeaks(gitleaks(["git", `--log-opts=${range.join(" ")}`]), terms)
-        : []),
+      ...(commits.length > 0 ? checkDiffLeaks(range, terms) : []),
     ];
   });
 }
@@ -198,12 +230,7 @@ function publicText(files) {
       "utf8",
     );
     const label = displayPath(file, terms);
-    return [
-      ...checkText(label, text, terms),
-      ...gitleaks(["stdin"], text).map(
-        ({ line, kind }) => `${label}:${line}: ${kind}`,
-      ),
-    ];
+    return checkMessage(label, text, terms);
   });
 }
 
@@ -216,7 +243,7 @@ function ci([head = "HEAD"]) {
   const commit = gitText(["rev-parse", "--verify", `${head}^{commit}`]).trim();
   return [
     ...checkCommits(commitsIn([commit]), []),
-    ...checkLeaks(gitleaks(["git", `--log-opts=${commit}`]), []),
+    ...checkDiffLeaks([commit], []),
   ];
 }
 
