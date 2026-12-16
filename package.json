@@ -11,6 +11,7 @@
     "check:public": "node scripts/public-check/cli.mjs file",
     "format": "biome check --write .",
     "prepare": "git config --local core.hooksPath .githooks",
+    "sync:catalog": "node scripts/release/catalog-versions.mjs",
     "test": "vitest run",
     "typecheck": "pnpm -r run typecheck",
     "verify:package": "pnpm run build && node scripts/verify-package.mjs"

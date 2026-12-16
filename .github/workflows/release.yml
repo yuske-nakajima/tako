@@ -1,0 +1,135 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: Existing release tags to resume, separated by spaces (for example tako-v1.2.3)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      actions: write
+    outputs:
+      tags: ${{ steps.target.outputs.tags }}
+      sha: ${{ steps.target.outputs.sha }}
+    steps:
+      - name: Checkout release workflow tools
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Maintain release PR and draft releases
+        if: github.event_name == 'push'
+        id: release
+        uses: googleapis/release-please-action@v5
+        with:
+          target-branch: main
+
+      - name: Validate release PR through explicit CI dispatch
+        if: steps.release.outputs.prs_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PRS: ${{ steps.release.outputs.prs }}
+        run: node scripts/release/dispatch-ci.mjs
+
+      # ルート以外のパッケージの出力は、名前の先頭にパスが付く
+      - name: Resolve release commit
+        if: steps.release.outputs.releases_created == 'true' || github.event_name == 'workflow_dispatch'
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAGS: ${{ inputs.tags || format('{0} {1}', steps.release.outputs['packages/tako-plugin-kit--tag_name'], steps.release.outputs['packages/tako--tag_name']) }}
+          RELEASE_SHA: ${{ steps.release.outputs['packages/tako-plugin-kit--sha'] || steps.release.outputs['packages/tako--sha'] }}
+          RELEASED_PATHS: ${{ steps.release.outputs.paths_released }}
+        run: node scripts/release/resolve.mjs
+
+  publish:
+    needs: prepare
+    if: needs.prepare.outputs.sha != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      RELEASE_TAGS: ${{ needs.prepare.outputs.tags }}
+    steps:
+      - name: Checkout release workflow tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up release workflow tools
+        uses: jdx/mise-action@v5
+
+      - name: Install release tooling dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Test release workflow tools
+        run: pnpm exec vitest run scripts/release
+
+      # 公開用スクリプトは起動したコミットから、配布物はタグのコミットから取る
+      - name: Stage release workflow tools outside the package
+        run: |
+          mkdir "$RUNNER_TEMP/release-tools"
+          cp -R scripts/release scripts/public-check "$RUNNER_TEMP/release-tools/"
+          {
+            echo "TAKO_RELEASE_TOOLS=$RUNNER_TEMP/release-tools/release"
+            echo "TAKO_RELEASE_NODE=$(node --print process.execPath)"
+            echo "TAKO_RELEASE_DIRECTORY=$RUNNER_TEMP/release-tarballs"
+          } >> "$GITHUB_ENV"
+
+      - name: Checkout immutable release commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up development tools
+        uses: jdx/mise-action@v5
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate release provenance and approved notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: '"$TAKO_RELEASE_NODE" "$TAKO_RELEASE_TOOLS/validate.mjs"'
+
+      - name: Check
+        run: pnpm run check
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Test
+        run: pnpm run test
+
+      - name: Build and verify packages
+        run: pnpm run verify:package
+
+      - name: Publish verified packages and GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: '"$TAKO_RELEASE_NODE" "$TAKO_RELEASE_TOOLS/publish.mjs"'
