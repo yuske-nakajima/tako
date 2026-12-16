@@ -1,0 +1,5 @@
+packages:
+  - packages/*
+savePrefix: ""
+# 依存のビルド用スクリプトは、ここに書いたものだけを動かす
+allowBuilds: {}

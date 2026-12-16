@@ -6,7 +6,19 @@
   "author": "yuske-nakajima",
   "packageManager": "pnpm@12.27.0",
   "scripts": {
+    "build": "pnpm -r run build",
+    "check": "biome check .",
     "check:public": "node scripts/public-check/cli.mjs file",
-    "prepare": "git config --local core.hooksPath .githooks"
+    "format": "biome check --write .",
+    "prepare": "git config --local core.hooksPath .githooks",
+    "test": "vitest run",
+    "typecheck": "pnpm -r run typecheck",
+    "verify:package": "pnpm run build && node scripts/verify-package.mjs"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
   }
 }

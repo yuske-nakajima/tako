@@ -1,0 +1,43 @@
+{
+  "name": "@yuske-nakajima/tako-plugin-kit",
+  "version": "0.1.0",
+  "description": "Types for building tako plugins.",
+  "type": "module",
+  "license": "MIT",
+  "author": "yuske-nakajima",
+  "homepage": "https://github.com/yuske-nakajima/tako#readme",
+  "bugs": {
+    "url": "https://github.com/yuske-nakajima/tako/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yuske-nakajima/tako.git",
+    "directory": "packages/tako-plugin-kit"
+  },
+  "keywords": [
+    "tako",
+    "plugin"
+  ],
+  "engines": {
+    "node": ">=22.22.0"
+  },
+  "files": [
+    "dist",
+    "README.ja.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "node ../../scripts/clean-dist.mjs && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit"
+  }
+}

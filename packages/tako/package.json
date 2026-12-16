@@ -1,0 +1,62 @@
+{
+  "name": "@yuske-nakajima/tako",
+  "version": "0.1.0",
+  "description": "A local host app that runs Claude sessions and adds generative UI through plugins.",
+  "type": "module",
+  "license": "MIT",
+  "author": "yuske-nakajima",
+  "homepage": "https://github.com/yuske-nakajima/tako#readme",
+  "bugs": {
+    "url": "https://github.com/yuske-nakajima/tako/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yuske-nakajima/tako.git",
+    "directory": "packages/tako"
+  },
+  "keywords": [
+    "claude",
+    "agent",
+    "plugin",
+    "local"
+  ],
+  "engines": {
+    "node": ">=22.22.0"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "README.ja.md"
+  ],
+  "bin": {
+    "tako": "bin/tako.js"
+  },
+  "exports": {
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "node ../../scripts/clean-dist.mjs && vite build && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fastify/websocket": "11.3.8",
+    "fastify": "5.12.8",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@types/ws": "8.18.2",
+    "@vitejs/plugin-react": "6.3.1",
+    "jsdom": "31.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vite": "8.4.1",
+    "ws": "8.23.1"
+  }
+}
