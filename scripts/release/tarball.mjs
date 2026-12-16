@@ -10,10 +10,11 @@ import os from "node:os";
 import path from "node:path";
 import { gitleaks } from "../public-check/git.mjs";
 import {
+  displayPath,
   isNoreplyEmail,
-  loadTerms,
   violationsInText,
 } from "../public-check/rules.mjs";
+import { requirePackageTerms } from "../public-check/terms.mjs";
 import { PACKAGES } from "./packages.mjs";
 
 const AUTHOR = "yuske-nakajima";
@@ -63,16 +64,21 @@ function manifestProblems(manifest) {
   return problems;
 }
 
+/** ファイルの名前と中身を調べる。 */
 function contentProblems(file, text, terms) {
+  const label = displayPath(file, terms);
   const emails = (text.match(EMAIL) ?? []).filter(
     (email) => !isNoreplyEmail(email) && !email.endsWith(".example"),
   );
   return [
-    ...violationsInText(text, terms).map(
-      ({ line, kind }) => `${file}:${line}: ${kind}`,
+    ...violationsInText(file, terms).map(
+      ({ kind }) => `${label}: ファイル名に${kind}`,
     ),
-    ...(INLINE_SOURCE_MAP.test(text) ? [`${file}: source map を含む`] : []),
-    ...(emails.length > 0 ? [`${file}: メールアドレスを含む`] : []),
+    ...violationsInText(text, terms).map(
+      ({ line, kind }) => `${label}:${line}: ${kind}`,
+    ),
+    ...(INLINE_SOURCE_MAP.test(text) ? [`${label}: source map を含む`] : []),
+    ...(emails.length > 0 ? [`${label}: メールアドレスを含む`] : []),
   ];
 }
 
@@ -101,7 +107,7 @@ export function inspectTarball(tarball, terms) {
         .map((file) => `${file}: tarball にない`),
       ...files
         .filter((file) => !ALLOWED_FILE.test(file) || file.endsWith(".map"))
-        .map((file) => `${file}: 公開の対象ではない`),
+        .map((file) => `${displayPath(file, terms)}: 公開の対象ではない`),
       ...files.flatMap((file) =>
         contentProblems(
           file,
@@ -111,7 +117,7 @@ export function inspectTarball(tarball, terms) {
       ),
       ...gitleaks(["dir", root]).map(
         ({ path: file, line, kind }) =>
-          `${path.relative(root, file)}:${line}: ${kind}`,
+          `${displayPath(path.relative(root, file), terms)}:${line}: ${kind}`,
       ),
     ];
   } finally {
@@ -123,10 +129,9 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   const tarballs = process.argv.slice(2);
   if (tarballs.length === 0)
     throw new Error("使い方: node scripts/release/tarball.mjs <tarball...>");
-  const terms = loadTerms();
-  if (!terms) console.error("禁止語の検査を省きました");
+  const terms = requirePackageTerms();
   for (const tarball of tarballs) {
-    const problems = inspectTarball(tarball, terms ?? []);
+    const problems = inspectTarball(tarball, terms);
     console.log(`${path.basename(tarball)}: 問題 ${problems.length} 件`);
     for (const problem of problems) console.log(`  ${problem}`);
     if (problems.length > 0) process.exitCode = 1;

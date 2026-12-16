@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -56,6 +57,15 @@ describe("リポジトリの設定", () => {
         expect(workflow).toContain(
           `steps.release.outputs['${directory}--${key}']`,
         );
+  });
+
+  it("npm に公開する権限を、依存のコードを動かすジョブに渡さない", () => {
+    const [, ...jobs] = read(".github/workflows/release.yml")
+      .split("\njobs:\n")[1]
+      .split(/^ {2}(?=[\w-]+:$)/m);
+    const privileged = jobs.filter((job) => job.includes("id-token: write"));
+    expect(privileged).toHaveLength(1);
+    expect(privileged[0]).not.toContain("pnpm");
   });
 
   it("catalog の版の記録が最新である (違うときは pnpm run sync:catalog)", () => {
@@ -208,12 +218,42 @@ describe("tarball の検査", () => {
       { "dist/a.js": "//# sourceMappingURL=data:application/json;base64,e30=" },
       "source map",
     ],
+    [
+      "禁止語を含むファイル名",
+      { "dist/himitsu-go.js": email },
+      "ファイル名に禁止語",
+    ],
     ["対象外のファイル", { "src/a.ts": "" }, "公開の対象ではない"],
   ])("%s を、値を出さずに見つける", (_name, extra, message) => {
     const output = inspect({}, extra).join("\n");
     expect(output).toContain(message);
-    for (const value of [home, email, key, "HIMITSU-GO"])
+    for (const value of [home, email, key, "HIMITSU-GO", "himitsu-go"])
       expect(output).not.toContain(value);
+  });
+
+  it("禁止語の一覧がないときは、GitHub Actions の外では失敗する", () => {
+    const directory = temporaryDirectory("inspect");
+    const tarball = createTarball(path.join(directory, "a.tgz"), {
+      ...files,
+      "package.json": JSON.stringify(manifest),
+    });
+    const run = (actions) =>
+      spawnSync(
+        process.execPath,
+        [path.join(import.meta.dirname, "tarball.mjs"), tarball],
+        {
+          // git の設定で検査を省く環境でも、同じ結果になる場所で動かす
+          cwd: directory,
+          encoding: "utf8",
+          env: { ...process.env, HOME: directory, GITHUB_ACTIONS: actions },
+        },
+      );
+    const missing = run("");
+    expect(missing.status).not.toBe(0);
+    expect(missing.stderr).toContain("1 行に 1 語ずつ書いてください");
+    const skipped = run("true");
+    expect(skipped.stderr).toContain("禁止語の検査を省きました");
+    expect(skipped.status).toBe(0);
   });
 
   it("このリポジトリのパッケージへの依存と、その版を取り出す", () => {

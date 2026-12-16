@@ -11,13 +11,8 @@ import {
   readBlobs,
   stagedFiles,
 } from "./git.mjs";
-import {
-  displayPath,
-  isNoreplyEmail,
-  loadTerms,
-  TERMS_LABEL,
-  violationsInText,
-} from "./rules.mjs";
+import { displayPath, isNoreplyEmail, violationsInText } from "./rules.mjs";
+import { requireTerms, SKIPPED_TERMS } from "./terms.mjs";
 
 const USAGE = `使い方: node scripts/public-check/cli.mjs <検査>
 
@@ -27,36 +22,9 @@ const USAGE = `使い方: node scripts/public-check/cli.mjs <検査>
   file <file...>         Issue・PR・コメントの本文を調べる
   ci [commit]            commit までの全履歴を調べる。禁止語の検査は省く`;
 
-const MISSING_TERMS = `禁止語の一覧がないため、検査できません: ${TERMS_LABEL}
-
-公開してはいけない語（氏名、メールアドレス、組織名など）を 1 行に 1 語ずつ書いてください。
-  mkdir -p ~/.config/tako-dev
-  \${EDITOR:-vi} ${TERMS_LABEL}
-
-外部の貢献者は、次の設定で禁止語の検査だけを省けます。
-  git config --local tako.privateTerms skip`;
-
-const SKIPPED_TERMS = "禁止語の検査を省きました";
 const ZERO_ID = /^0+$/;
 /** `git commit --verbose` が、この行より後ろに差分を付ける。 */
 const SCISSORS = /^. -+ >8 -+$/m;
-
-function termsAreOptional() {
-  try {
-    return gitText(["config", "--get", "tako.privateTerms"]).trim() === "skip";
-  } catch (error) {
-    if (error instanceof CheckError) return false;
-    throw error;
-  }
-}
-
-function requireTerms() {
-  const terms = loadTerms();
-  if (terms) return terms;
-  if (!termsAreOptional()) throw new CheckError(MISSING_TERMS);
-  console.error(SKIPPED_TERMS);
-  return [];
-}
 
 function checkText(label, text, terms) {
   return violationsInText(text, terms).map(

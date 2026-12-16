@@ -10,7 +10,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { loadTerms } from "./public-check/rules.mjs";
+import { requirePackageTerms } from "./public-check/terms.mjs";
 import { PACKAGES, tarballName } from "./release/packages.mjs";
 import { inspectTarball } from "./release/tarball.mjs";
 
@@ -22,6 +22,7 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+const terms = requirePackageTerms();
 // パスに空白と記号があっても動くことを確かめる
 const root = await mkdtemp(path.join(os.tmpdir(), "tako verify #%-"));
 const consumer = await mkdtemp(path.join(root, "consumer "));
@@ -33,9 +34,6 @@ const environment = {
   TAKO_RUNTIME_FILE: path.join(root, "run", "server.json"),
 };
 
-const terms = loadTerms();
-if (!terms) console.log("tarball の禁止語の検査を省きました");
-
 async function pack({ directory, name }) {
   const cwd = path.join(REPOSITORY, directory);
   // workspace: と catalog: の指定を実際の版に置き換えるのは pnpm なので、npm pack は使わない
@@ -44,7 +42,7 @@ async function pack({ directory, name }) {
     await readFile(path.join(cwd, "package.json"), "utf8"),
   );
   const tarball = path.join(root, tarballName(name, version));
-  const problems = inspectTarball(tarball, terms ?? []);
+  const problems = inspectTarball(tarball, terms);
   assert(
     problems.length === 0,
     `${name} の tarball に問題があります\n${problems.join("\n")}`,
