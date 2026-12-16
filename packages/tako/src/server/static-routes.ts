@@ -1,5 +1,4 @@
-import { readdirSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 
@@ -12,7 +11,7 @@ const CONTENT_TYPES: Record<string, string> = {
 
 /**
  * ビルドした画面を配信する。
- * 起動時にあったファイルだけを対象にし、要求のパスからファイルの場所を組み立てない。
+ * 起動時の内容を持ち続けるため、動いている間に tako を更新しても、画面とアセットの組がずれない。
  * @throws ビルドした画面がないとき
  */
 export function registerStaticRoutes(
@@ -32,11 +31,9 @@ export function registerStaticRoutes(
         : `/${path.relative(webRoot, file).split(path.sep).join("/")}`;
     const type =
       CONTENT_TYPES[path.extname(file)] ?? "application/octet-stream";
+    const body = readFileSync(file);
     app.get(url, async (_request, reply) =>
-      reply
-        .type(type)
-        .header("x-content-type-options", "nosniff")
-        .send(await readFile(file)),
+      reply.type(type).header("x-content-type-options", "nosniff").send(body),
     );
   }
 }

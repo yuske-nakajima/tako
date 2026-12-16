@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import net from "node:net";
@@ -96,6 +97,19 @@ function connect(headers: Record<string, string>): Promise<number> {
   });
 }
 
+function upgradeRequest(target: string, origin: string): string {
+  return [
+    `GET ${target} HTTP/1.1`,
+    `Host: 127.0.0.1:${port}`,
+    `Origin: ${origin}`,
+    "Connection: Upgrade",
+    "Upgrade: websocket",
+    "Sec-WebSocket-Version: 13",
+    "Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==",
+    "\r\n",
+  ].join("\r\n");
+}
+
 const HEALTH = { jsonrpc: "2.0", id: 1, method: "server.health" };
 
 describe("Host の検証", () => {
@@ -121,6 +135,7 @@ describe("Host の検証", () => {
     expect((await send({ headers })).status).toBe(403);
     expect((await send({ headers, path: "/assets/app.js" })).status).toBe(403);
     expect((await send({ headers, path: "/missing" })).status).toBe(403);
+    expect((await send({ headers, path: "/%zz" })).status).toBe(403);
     expect((await rpc(HEALTH, headers)).status).toBe(403);
     expect(await connect(headers)).toBe(403);
   });
@@ -134,22 +149,11 @@ it("Host のない要求を拒否する", async () => {
   expect(response).toMatch(/^HTTP\/1\.1 403 /);
 });
 
-it.each(["/ws", "/missing"])(
+it.each(["/ws", "/missing", "/%zz"])(
   "受け付けなかった WebSocket の接続を、相手が閉じなくても閉じる: %s",
   async (target) => {
     const socket = net.connect(port, "127.0.0.1");
-    socket.write(
-      [
-        `GET ${target} HTTP/1.1`,
-        `Host: 127.0.0.1:${port}`,
-        "Origin: https://attacker.example",
-        "Connection: Upgrade",
-        "Upgrade: websocket",
-        "Sec-WebSocket-Version: 13",
-        "Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==",
-        "\r\n",
-      ].join("\r\n"),
-    );
+    socket.write(upgradeRequest(target, "https://attacker.example"));
     let response = "";
     for await (const chunk of socket) response += chunk;
     expect(response).toMatch(/^HTTP\/1\.1 403 /);
@@ -176,7 +180,32 @@ describe("Origin の検証", () => {
   });
 });
 
+it("不正な URL を、パスを返さずに拒否する", async () => {
+  const response = await send({ path: "/%zz" });
+  expect(response.status).toBe(400);
+  expect(response.body).not.toContain("%zz");
+});
+
+it("close に応じない WebSocket の相手がいても、停止が終わる", async () => {
+  const socket = net.connect(port, "127.0.0.1");
+  socket.on("error", () => undefined);
+  socket.write(upgradeRequest("/ws", `http://127.0.0.1:${port}`));
+  await once(socket, "data");
+  socket.pause();
+  const started = Date.now();
+  await app.close();
+  expect(Date.now() - started).toBeLessThan(2_000);
+  socket.destroy();
+});
+
 describe("画面の配信", () => {
+  it("起動のあとにファイルが変わっても、起動時の内容を返す", async () => {
+    await writeFile(path.join(directory, "index.html"), "changed");
+    await rm(path.join(directory, "assets"), { recursive: true });
+    expect((await send({})).body).toContain("<title>tako</title>");
+    expect((await send({ path: "/assets/app.js" })).status).toBe(200);
+  });
+
   it("画面とアセットを、種類を付けて返す", async () => {
     const page = await send({});
     expect(page.body).toContain("<title>tako</title>");

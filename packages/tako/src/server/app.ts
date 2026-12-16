@@ -1,6 +1,7 @@
+import type { IncomingMessage } from "node:http";
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance } from "fastify";
-import { registerAccessGuard } from "./access-guard.js";
+import { denialReason } from "./access-guard.js";
 import type { Commands } from "./commands.js";
 import { registerRpcRoute } from "./rpc-route.js";
 import { registerStaticRoutes } from "./static-routes.js";
@@ -12,18 +13,35 @@ export interface AppOptions {
   logError?: (error: unknown) => void;
 }
 
+/**
+ * Upgrade を求めた接続は Node の HTTP サーバーの管理から外れる。
+ * WebSocket にしなかったときに自分で閉じないと残り続け、サーバーの停止が終わらない。
+ */
+function closeUnusedUpgrade(request: IncomingMessage): void {
+  if (request.headers.upgrade !== undefined) request.socket.destroySoon();
+}
+
 /** HTTP と WebSocket の入口を組み立てる。待ち受けは始めない。 */
 export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const logError = options.logError ?? ((error) => console.error(error));
-  // 停止のときに、開いたままの接続を待たない
-  const app = Fastify({ forceCloseConnections: true });
-  registerAccessGuard(app);
-  app.addHook("onResponse", async (request) => {
-    // Upgrade を求めた接続は Node の HTTP サーバーの管理から外れる。
-    // 拒否したあとに自分で閉じないと残り続け、サーバーの停止が終わらない
-    if (request.raw.headers.upgrade !== undefined)
-      request.raw.socket.destroySoon();
+  const app = Fastify({
+    // 停止のときに、開いたままの接続を待たない
+    forceCloseConnections: true,
+    // 経路を決められない不正な URL はフックを通らないため、同じ検証をここで行う
+    frameworkErrors: (error, request, reply) => {
+      reply.raw.once("finish", () => closeUnusedUpgrade(request.raw));
+      const reason = denialReason(request.raw);
+      const status = reason === null ? (error.statusCode ?? 500) : 403;
+      reply.raw
+        .writeHead(status, { "content-type": "application/json" })
+        .end(JSON.stringify({ message: reason ?? "Bad Request" }));
+    },
   });
+  app.addHook("onRequest", async (request, reply) => {
+    const reason = denialReason(request.raw);
+    if (reason !== null) return reply.code(403).send({ message: reason });
+  });
+  app.addHook("onResponse", async (request) => closeUnusedUpgrade(request.raw));
   app.setErrorHandler<Error & { statusCode?: number }>(
     (error, _request, reply) => {
       const status = error.statusCode ?? 500;
@@ -36,6 +54,12 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   await app.register(websocket, {
     // ブラウザーからのメッセージは受け取らない
     options: { maxPayload: 1024 },
+    // 応答しない相手の close を待つと、停止が終わらない
+    preClose(done) {
+      for (const client of app.websocketServer.clients) client.terminate();
+      app.websocketServer.close();
+      done();
+    },
   });
   // 画面は、この接続が切れたことでサーバーの停止を知る
   app.get("/ws", { websocket: true }, (socket) => {

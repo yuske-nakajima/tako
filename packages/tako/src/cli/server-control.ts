@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { APP_VERSION } from "../meta.js";
 import type { StartupMessage } from "../server/main.js";
 import {
+  isAlive,
   probeServer,
   rpcEndpoint,
   unresponsiveMessage,
@@ -10,11 +12,10 @@ import {
 import {
   type RuntimeRecord,
   readRuntimeRecord,
-  removeRuntimeRecord,
   runtimeFilePath,
 } from "../server/runtime-record.js";
 import { rpcCall } from "../shared/rpc-client.js";
-import { PROTOCOL_VERSION } from "../shared/rpc-contract.js";
+import { PROTOCOL_VERSION, type RpcResult } from "../shared/rpc-contract.js";
 import { DEFAULT_PORT } from "./args.js";
 
 const START_TIMEOUT_MS = 20_000;
@@ -24,16 +25,14 @@ const POLL_INTERVAL_MS = 50;
 /** 動いているサーバーの記録を返す。いなければ null。 */
 async function findRunning(): Promise<{
   record: RuntimeRecord;
-  protocolVersion: number;
+  health: RpcResult<"server.health">;
 } | null> {
   const record = await readRuntimeRecord(runtimeFilePath());
   if (!record) return null;
   const probe = await probeServer(record);
   if (probe.state === "unresponsive")
     throw new Error(unresponsiveMessage(record));
-  return probe.state === "running"
-    ? { record, protocolVersion: probe.health.protocolVersion }
-    : null;
+  return probe.state === "running" ? { record, health: probe.health } : null;
 }
 
 /** サーバーを端末から切り離して起動し、待ち受けを始めるまで待つ。 */
@@ -69,9 +68,8 @@ function spawnServer(port: number | null): Promise<RuntimeRecord> {
       resolve(message.record);
     });
     child.once("error", (error) => fail(error.message));
-    child.once("exit", (code) =>
-      fail(`tako サーバーが起動中に終了しました (終了コード ${code})`),
-    );
+    // 終了の直前に送られたメッセージは、exit より後に届きうる。disconnect は必ずその後に届く
+    child.once("disconnect", () => fail("tako サーバーが起動中に終了しました"));
   });
 }
 
@@ -82,33 +80,35 @@ function spawnServer(port: number | null): Promise<RuntimeRecord> {
  */
 export async function connectOrStart(
   port: number | null,
-): Promise<RuntimeRecord> {
+): Promise<{ record: RuntimeRecord; version: string }> {
   const running = await findRunning();
-  if (!running) return spawnServer(port);
-  if (running.protocolVersion !== PROTOCOL_VERSION)
+  if (!running)
+    return { record: await spawnServer(port), version: APP_VERSION };
+  if (running.health.protocolVersion !== PROTOCOL_VERSION)
     throw new Error(
       "別の版の tako サーバーが動いています。`tako --stop` で止めてからやり直してください",
     );
-  return running.record;
+  return { record: running.record, version: running.health.version };
 }
 
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+/**
+ * 終わったプロセスを引き取る親がいない環境では、終了後もプロセス番号が残る。
+ * そのため、記録が消えて接続できなくなったことでも停止とみなす。
+ */
+async function hasStopped(record: RuntimeRecord): Promise<boolean> {
+  if (!isAlive(record.pid)) return true;
+  const current = await readRuntimeRecord(runtimeFilePath());
+  return (
+    current?.instanceId !== record.instanceId &&
+    (await probeServer(record)).state === "absent"
+  );
 }
 
 /** @returns 止めたサーバーの記録。動いていなかったときは null */
 export async function stopServer(): Promise<RuntimeRecord | null> {
   const running = await findRunning();
-  if (!running) {
-    const stale = await readRuntimeRecord(runtimeFilePath());
-    if (stale) await removeRuntimeRecord(runtimeFilePath(), stale.instanceId);
-    return null;
-  }
+  // 落ちたサーバーの記録は残す。次に起動するサーバーが、ロックの中で確かめて置き換える
+  if (!running) return null;
   const { record } = running;
   await rpcCall(
     "server.shutdown",
@@ -119,7 +119,7 @@ export async function stopServer(): Promise<RuntimeRecord | null> {
     },
   );
   const deadline = Date.now() + STOP_TIMEOUT_MS;
-  while (isAlive(record.pid)) {
+  while (!(await hasStopped(record))) {
     if (Date.now() > deadline)
       throw new Error(
         `tako サーバーが時間内に止まりませんでした (プロセス ${record.pid})`,

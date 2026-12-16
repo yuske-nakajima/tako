@@ -24,7 +24,12 @@ async function run(action: CliAction): Promise<void> {
       return;
     }
     case "start": {
-      const { port } = await connectOrStart(action.port);
+      const { record, version } = await connectOrStart(action.port);
+      const { port } = record;
+      if (version !== APP_VERSION)
+        console.error(
+          `動いている tako サーバーの版は ${version} です。${APP_VERSION} を使うには、tako --stop で止めてからやり直してください`,
+        );
       if (action.port && action.port !== port)
         console.error(
           `tako サーバーはすでにポート ${port} で動いています。ポートを変えるには、tako --stop で止めてからやり直してください`,

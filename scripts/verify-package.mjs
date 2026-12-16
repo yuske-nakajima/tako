@@ -126,7 +126,9 @@ export const manifest: PluginManifest = { contract: PLUGIN_CONTRACT_VERSION, acc
     "--help が表示されません",
   );
 
-  const url = await tako("--port", "0");
+  const urls = await Promise.all([1, 2, 3].map(() => tako("--port", "0")));
+  const url = urls[0];
+  assert(new Set(urls).size === 1, "同時の起動でサーバーが 1 つになりません");
   assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(url), "URL が表示されません");
   const page = await fetch(url);
   const html = await page.text();

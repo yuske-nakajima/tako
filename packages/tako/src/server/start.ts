@@ -5,14 +5,14 @@ import { createApp } from "./app.js";
 import { createCommands } from "./commands.js";
 import { probeServer, unresponsiveMessage } from "./probe.js";
 import {
-  createRuntimeRecord,
   type RuntimeRecord,
   readRuntimeRecord,
   removeRuntimeRecord,
+  withRuntimeLock,
+  writeRuntimeRecord,
 } from "./runtime-record.js";
 
 const HOST = "127.0.0.1";
-const CLAIM_ATTEMPTS = 5;
 
 export interface StartOptions {
   /** 0 のときは、空いているポートを OS が選ぶ。 */
@@ -50,12 +50,11 @@ async function listen(
 }
 
 /** @returns 記録を置けたときは null。先に動いているサーバーがあるときは、その記録 */
-async function claim(
+function claim(
   file: string,
   record: RuntimeRecord,
 ): Promise<RuntimeRecord | null> {
-  for (let attempt = 0; attempt < CLAIM_ATTEMPTS; attempt += 1) {
-    if (await createRuntimeRecord(file, record)) return null;
+  return withRuntimeLock(file, async () => {
     const existing = await readRuntimeRecord(file);
     if (existing) {
       const { state } = await probeServer(existing);
@@ -63,9 +62,9 @@ async function claim(
       if (state === "unresponsive")
         throw new Error(unresponsiveMessage(existing));
     }
-    await removeRuntimeRecord(file, existing?.instanceId ?? null);
-  }
-  throw new Error(`サーバーの記録を作れません: ${file}`);
+    await writeRuntimeRecord(file, record);
+    return null;
+  });
 }
 
 /** サーバーを起動して記録を置く。すでに動いていれば、新しいほうを閉じて既存の記録を返す。 */
@@ -78,8 +77,11 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     commands: createCommands({
       instanceId,
       shutdown: async () => {
-        await close();
-        options.onShutdown?.();
+        try {
+          await close();
+        } finally {
+          options.onShutdown?.();
+        }
       },
     }),
   });

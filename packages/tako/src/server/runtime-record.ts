@@ -1,8 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
+
+const LOCK_TIMEOUT_MS = 10_000;
+const LOCK_RETRY_MS = 20;
+const SQLITE_BUSY = 5;
 
 const recordSchema = z.object({
   instanceId: z.string(),
@@ -20,10 +25,6 @@ export function runtimeFilePath(): string {
   );
 }
 
-function hasCode(error: unknown, code: string): boolean {
-  return (error as NodeJS.ErrnoException).code === code;
-}
-
 /** @returns 記録。ファイルがないときと、記録として読めないときは null */
 export async function readRuntimeRecord(
   file: string,
@@ -32,7 +33,7 @@ export async function readRuntimeRecord(
   try {
     text = await readFile(file, "utf8");
   } catch (error) {
-    if (hasCode(error, "ENOENT")) return null;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
   try {
@@ -43,48 +44,60 @@ export async function readRuntimeRecord(
 }
 
 /**
- * 記録がまだないときだけ作る。
- * 書き終えたファイルを link で置くため、同時に起動しても 1 つだけが成功し、途中の内容は読まれない。
- * @returns 作れたか
+ * 記録を確かめてから書き換えるまでを、プロセスの間で 1 つずつ行う。
+ * SQLite のファイルロックを使うため、途中でプロセスが落ちてもロックは残らない。
  */
-export async function createRuntimeRecord(
+export async function withRuntimeLock<T>(
+  file: string,
+  action: () => Promise<T>,
+): Promise<T> {
+  // 記録を読むだけの CLI に、Node 22 の node:sqlite が出す警告を表示させない
+  const { DatabaseSync } = await import("node:sqlite");
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  const database = new DatabaseSync(`${file}.lock`, { timeout: 0 });
+  try {
+    const deadline = Date.now() + LOCK_TIMEOUT_MS;
+    for (;;) {
+      try {
+        database.exec("BEGIN IMMEDIATE");
+        break;
+      } catch (error) {
+        if ((error as { errcode?: number }).errcode !== SQLITE_BUSY)
+          throw error;
+        if (Date.now() > deadline)
+          throw new Error(`ほかの tako の起動が終わりません: ${file}`, {
+            cause: error,
+          });
+        await delay(LOCK_RETRY_MS);
+      }
+    }
+    return await action();
+  } finally {
+    database.close();
+  }
+}
+
+/** 記録を置き換える。読む側に途中の内容を見せない。withRuntimeLock の中で呼ぶ。 */
+export async function writeRuntimeRecord(
   file: string,
   record: RuntimeRecord,
-): Promise<boolean> {
-  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+): Promise<void> {
   const temporary = `${file}.${randomUUID()}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(record)}\n`, { mode: 0o600 });
   try {
-    await link(temporary, file);
-    return true;
-  } catch (error) {
-    if (hasCode(error, "EEXIST")) return false;
-    throw error;
+    await writeFile(temporary, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+    await rename(temporary, file);
   } finally {
     await rm(temporary, { force: true });
   }
 }
 
-/**
- * 指定したサーバーの記録だけを消す。
- * 確かめてから消すまでの間に別のサーバーの記録へ替わりうるため、移してから中身を確かめ、違えば戻す。
- * @param instanceId - 消す記録の識別子。読めない記録を消すときは null
- */
-export async function removeRuntimeRecord(
+/** 指定したサーバーの記録だけを消す。 */
+export function removeRuntimeRecord(
   file: string,
-  instanceId: string | null,
+  instanceId: string,
 ): Promise<void> {
-  const moved = `${file}.${randomUUID()}.removed`;
-  try {
-    await rename(file, moved);
-  } catch (error) {
-    if (hasCode(error, "ENOENT")) return;
-    throw error;
-  }
-  const record = await readRuntimeRecord(moved);
-  if ((record?.instanceId ?? null) !== instanceId)
-    await link(moved, file).catch((error) => {
-      if (!hasCode(error, "EEXIST")) throw error;
-    });
-  await rm(moved, { force: true });
+  return withRuntimeLock(file, async () => {
+    const record = await readRuntimeRecord(file);
+    if (record?.instanceId === instanceId) await rm(file, { force: true });
+  });
 }

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   mkdtemp,
   readdir,
@@ -6,7 +7,12 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
+import {
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -14,6 +20,7 @@ import { rpcEndpoint } from "../src/server/probe.js";
 import {
   readRuntimeRecord,
   removeRuntimeRecord,
+  withRuntimeLock,
 } from "../src/server/runtime-record.js";
 import { type StartResult, startServer } from "../src/server/start.js";
 import { rpcCall } from "../src/shared/rpc-client.js";
@@ -39,11 +46,14 @@ async function start(
 
 /** tako ではないサーバーが使っているポートを作る。 */
 async function occupyPort(
-  respond: Parameters<typeof createServer>[1] = (_request, response) => {
+  respond: (request: IncomingMessage, response: ServerResponse) => void = (
+    _request,
+    response,
+  ) => {
     response.end("{}");
   },
 ): Promise<number> {
-  const server = createServer(respond ?? (() => undefined));
+  const server = createServer(respond);
   others.push(server);
   await new Promise<void>((resolve) =>
     server.listen(0, "127.0.0.1", () => resolve()),
@@ -51,6 +61,10 @@ async function occupyPort(
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error();
   return address.port;
+}
+
+function deadProcess(): number {
+  return spawnSync(process.execPath, ["--eval", ""]).pid;
 }
 
 beforeEach(async () => {
@@ -74,7 +88,9 @@ it("127.0.0.1 で待ち受け、本人だけが読める記録を置き、閉じ
   expect((await stat(runtimeFile)).mode & 0o777).toBe(0o600);
   expect((await fetch(`http://127.0.0.1:${record.port}/`)).status).toBe(200);
   await close?.();
-  expect(await readdir(path.dirname(runtimeFile))).toEqual([]);
+  expect(await readdir(path.dirname(runtimeFile))).toEqual([
+    "server.json.lock",
+  ]);
 });
 
 it("停止の操作で、記録を消してから終了を知らせる", async () => {
@@ -108,9 +124,16 @@ it("使われているポートは、指定が厳密なら失敗し、そうで�
 it("落ちたサーバーの記録と、壊れた記録は置き換える", async () => {
   const first = await start();
   await first.close?.();
-  // 別のプロセスが同じポートを使っている状態も、落ちたものとして扱う
-  const stale = { ...first.record, port: await occupyPort() };
-  for (const text of [JSON.stringify(stale), "{"]) {
+  const other = await start({ runtimeFile: path.join(directory, "other") });
+  const stale = [
+    // 誰も待ち受けていない
+    first.record,
+    // 別の tako が同じポートを使っている
+    { ...first.record, port: other.record.port },
+    // プロセスが終わり、別のサーバーが同じポートを使っている
+    { ...first.record, port: await occupyPort(), pid: deadProcess() },
+  ].map((record) => JSON.stringify(record));
+  for (const text of [...stale, "{"]) {
     await writeFile(runtimeFile, text);
     const { record, close } = await start();
     expect(close).not.toBeNull();
@@ -119,19 +142,46 @@ it("落ちたサーバーの記録と、壊れた記録は置き換える", asyn
   }
 });
 
-it("応答しないサーバーの記録は消さず、失敗する", async () => {
-  const { record, close } = await start();
-  await close?.();
-  const port = await occupyPort(() => undefined);
-  const hung = { ...record, port };
-  await writeFile(runtimeFile, JSON.stringify(hung));
-  await expect(start()).rejects.toThrow("応答しません");
-  expect(await readRuntimeRecord(runtimeFile)).toEqual(hung);
-});
+it.each([
+  ["応答しない", () => undefined],
+  [
+    "誤った応答を返す",
+    (_request: IncomingMessage, response: ServerResponse) => {
+      response.writeHead(502).end();
+    },
+  ],
+])(
+  "プロセスが残り、%sサーバーの記録は消さずに失敗する",
+  async (_name, respond) => {
+    const { record, close } = await start();
+    await close?.();
+    const doubtful = { ...record, port: await occupyPort(respond) };
+    await writeFile(runtimeFile, JSON.stringify(doubtful));
+    await expect(start()).rejects.toThrow("応答を確かめられません");
+    expect(await readRuntimeRecord(runtimeFile)).toEqual(doubtful);
+  },
+);
 
 it("別のサーバーの記録は消さない", async () => {
   const { record } = await start();
   await removeRuntimeRecord(runtimeFile, "other");
   expect(await readRuntimeRecord(runtimeFile)).toEqual(record);
-  expect(await readdir(path.dirname(runtimeFile))).toEqual(["server.json"]);
+});
+
+it("記録のロックは、失敗しても次に渡る", async () => {
+  await expect(
+    withRuntimeLock(runtimeFile, () => Promise.reject(new Error("failed"))),
+  ).rejects.toThrow("failed");
+  const order: string[] = [];
+  await Promise.all(
+    ["a", "b"].map((name) =>
+      withRuntimeLock(runtimeFile, async () => {
+        order.push(name);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        order.push(name);
+      }),
+    ),
+  );
+  expect(order[0]).toBe(order[1]);
+  expect(order[2]).toBe(order[3]);
 });
