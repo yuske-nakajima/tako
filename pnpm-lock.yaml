@@ -181,64 +181,118 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+catalogs:
+  default:
+    '@biomejs/biome':
+      specifier: 2.6.10
+      version: 2.6.10
+    '@fastify/websocket':
+      specifier: 11.3.8
+      version: 11.3.8
+    '@testing-library/react':
+      specifier: 16.3.3
+      version: 16.3.3
+    '@types/node':
+      specifier: 26.6.11
+      version: 26.6.11
+    '@types/react':
+      specifier: 19.3.3
+      version: 19.3.3
+    '@types/react-dom':
+      specifier: 19.3.0
+      version: 19.3.0
+    '@types/ws':
+      specifier: 8.18.2
+      version: 8.18.2
+    '@vitejs/plugin-react':
+      specifier: 6.3.1
+      version: 6.3.1
+    fastify:
+      specifier: 5.12.8
+      version: 5.12.8
+    jsdom:
+      specifier: 31.0.1
+      version: 31.0.1
+    react:
+      specifier: 19.3.1
+      version: 19.3.1
+    react-dom:
+      specifier: 19.3.1
+      version: 19.3.1
+    typescript:
+      specifier: 7.0.2
+      version: 7.0.2
+    vite:
+      specifier: 8.4.1
+      version: 8.4.1
+    vitest:
+      specifier: 5.1.2
+      version: 5.1.2
+    ws:
+      specifier: 8.23.1
+      version: 8.23.1
+    zod:
+      specifier: 4.6.7
+      version: 4.6.7
+
 importers:
 
   .:
     devDependencies:
       '@biomejs/biome':
-        specifier: 2.6.10
+        specifier: 'catalog:'
         version: 2.6.10
       '@types/node':
-        specifier: 26.6.11
+        specifier: 'catalog:'
         version: 26.6.11
       typescript:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2
       vitest:
-        specifier: 5.1.2
+        specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11))
 
   packages/tako:
     dependencies:
       '@fastify/websocket':
-        specifier: 11.3.8
+        specifier: 'catalog:'
         version: 11.3.8
       fastify:
-        specifier: 5.12.8
+        specifier: 'catalog:'
         version: 5.12.8
       zod:
-        specifier: 4.6.7
+        specifier: 'catalog:'
         version: 4.6.7
     devDependencies:
       '@testing-library/react':
-        specifier: 16.3.3
+        specifier: 'catalog:'
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/react':
-        specifier: 19.3.3
+        specifier: 'catalog:'
         version: 19.3.3
       '@types/react-dom':
-        specifier: 19.3.0
+        specifier: 'catalog:'
         version: 19.3.0(@types/react@19.3.3)
       '@types/ws':
-        specifier: 8.18.2
+        specifier: 'catalog:'
         version: 8.18.2
       '@vitejs/plugin-react':
-        specifier: 6.3.1
+        specifier: 'catalog:'
         version: 6.3.1(vite@8.4.1(@types/node@26.6.11))
       jsdom:
-        specifier: 31.0.1
+        specifier: 'catalog:'
         version: 31.0.1
       react:
-        specifier: 19.3.1
+        specifier: 'catalog:'
         version: 19.3.1
       react-dom:
-        specifier: 19.3.1
+        specifier: 'catalog:'
         version: 19.3.1(react@19.3.1)
       vite:
-        specifier: 8.4.1
+        specifier: 'catalog:'
         version: 8.4.1(@types/node@26.6.11)
       ws:
-        specifier: 8.23.1
+        specifier: 'catalog:'
         version: 8.23.1
 
   packages/tako-plugin-kit: {}
