@@ -28,7 +28,7 @@ node packages/tako/bin/tako.js
 ```
 
 `pnpm install` は、`.githooks` の Git フックを有効にします。
-フックは、秘密情報、ホームディレクトリの絶対パス、GitHub の noreply でないメールアドレスを含むコミットと push を止めます。
+フックは、秘密情報かホームディレクトリの絶対パスを含むコミットと push、作者かコミッターのメールが GitHub の noreply でないコミットと push を止めます。
 作者の手元にある禁止語の一覧とも照合します。この照合だけを省くには、次を実行してください。
 
 ```bash

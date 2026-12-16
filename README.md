@@ -28,7 +28,7 @@ node packages/tako/bin/tako.js
 ```
 
 `pnpm install` enables the Git hooks in `.githooks`.
-They stop commits and pushes that contain secrets, home directory paths, or email addresses other than GitHub's noreply address.
+They stop commits and pushes that contain secrets or home directory paths, or whose author or committer email is not a GitHub noreply address.
 The hooks also look for words listed in a private file on the maintainer's machine. To skip only that check, run:
 
 ```bash

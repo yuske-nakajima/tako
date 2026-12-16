@@ -209,12 +209,19 @@ describe("commit 前の検査", () => {
 });
 
 describe("commit メッセージの検査", () => {
-  it.each([TERM, HOME_PATH])("違反を含むメッセージを止める: %#", (value) => {
-    const result = commitFile("ok.txt", "hello\n", `chore: sample\n\n${value}`);
-    expect(result.status).not.toBe(0);
-    expect(result.output).toContain("コミットメッセージ:3:");
-    expect(result.output).not.toContain(value);
-  });
+  it.each([TERM, HOME_PATH, FAKE_KEY])(
+    "違反を含むメッセージを止める: %#",
+    (value) => {
+      const result = commitFile(
+        "ok.txt",
+        "hello\n",
+        `chore: sample\n\n${value}`,
+      );
+      expect(result.status).not.toBe(0);
+      expect(result.output).toContain("コミットメッセージ:3:");
+      expect(result.output).not.toContain(value);
+    },
+  );
 });
 
 describe("push 前の検査", () => {
@@ -250,11 +257,25 @@ describe("push 前の検査", () => {
       expect(result.output).not.toContain(secret);
   });
 
+  it("複数のコミットのうち、鍵を書いたメッセージの場所を示して止める", () => {
+    for (const body of ["first", `second\n\n${FAKE_KEY}`, "third"])
+      mustGit("commit", "--no-verify", "--allow-empty", "-m", body);
+    const commit = mustGit("rev-parse", "HEAD~1").slice(0, 12);
+    const result = git("push", "origin", "main");
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain(`${commit} コミットメッセージ:3: 秘密情報`);
+    expect(result.output).not.toContain(FAKE_KEY);
+  });
+
   it("注釈付きタグの作成者と本文を調べる", () => {
     mustGit("push", "origin", "main");
-    const tagged = run("git", ["tag", "-a", "v0", "-m", TERM], {
-      env: { GIT_COMMITTER_EMAIL: PERSONAL_EMAIL },
-    });
+    const tagged = run(
+      "git",
+      ["tag", "-a", "v0", "-m", `${TERM}\n${FAKE_KEY}`],
+      {
+        env: { GIT_COMMITTER_EMAIL: PERSONAL_EMAIL },
+      },
+    );
     expect(tagged.status).toBe(0);
     const result = git("push", "origin", "v0");
     expect(result.status).not.toBe(0);
@@ -262,6 +283,7 @@ describe("push 前の検査", () => {
       "作成者のメールが GitHub の noreply ではない",
     );
     expect(result.output).toContain("禁止語");
+    expect(result.output).toContain("秘密情報");
   });
 });
 
