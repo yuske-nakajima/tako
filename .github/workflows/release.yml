@@ -47,8 +47,9 @@ jobs:
           target-branch: main
 
       # ルート以外のパッケージの出力は、名前の先頭にパスが付く
+      # リリースを作ったあとに release-please が失敗しても、公開へ進める
       - name: Resolve release commit
-        if: steps.release.outputs.releases_created == 'true' || github.event_name == 'workflow_dispatch'
+        if: ${{ !cancelled() && (steps.release.outputs.releases_created == 'true' || github.event_name == 'workflow_dispatch') }}
         id: target
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,7 +61,7 @@ jobs:
   # 公開を止めないよう、次のリリース PR の CI は別のジョブで起動する
   dispatch-ci:
     needs: prepare
-    if: needs.prepare.outputs.prs != ''
+    if: ${{ !cancelled() && needs.prepare.outputs.prs != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -82,7 +83,7 @@ jobs:
   # 依存のコードを動かすジョブには、公開の権限を渡さない
   verify:
     needs: prepare
-    if: needs.prepare.outputs.sha != ''
+    if: ${{ !cancelled() && needs.prepare.outputs.sha != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -122,6 +123,7 @@ jobs:
     needs:
       - prepare
       - verify
+    if: ${{ !cancelled() && needs.verify.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -135,8 +137,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # ほかのジョブが書けるキャッシュから復元した node と npm に、公開の権限を渡さない
       - name: Set up release workflow tools
         uses: jdx/mise-action@v5
+        with:
+          cache: false
 
       # 公開用スクリプトは起動したコミットから、配布物はタグのコミットから取る
       - name: Stage release workflow tools outside the package
@@ -158,6 +163,8 @@ jobs:
 
       - name: Set up development tools
         uses: jdx/mise-action@v5
+        with:
+          cache: false
 
       - name: Download verified packages
         uses: actions/download-artifact@v8

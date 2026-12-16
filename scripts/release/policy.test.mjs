@@ -66,6 +66,9 @@ describe("リポジトリの設定", () => {
     const privileged = jobs.filter((job) => job.includes("id-token: write"));
     expect(privileged).toHaveLength(1);
     expect(privileged[0]).not.toContain("pnpm");
+    expect(privileged[0].match(/cache: false/g)).toHaveLength(
+      privileged[0].match(/mise-action@/g).length,
+    );
   });
 
   it("catalog の版の記録が最新である (違うときは pnpm run sync:catalog)", () => {
@@ -232,17 +235,19 @@ describe("tarball の検査", () => {
   });
 
   it("禁止語の一覧がないときは、GitHub Actions の外では失敗する", () => {
-    const directory = temporaryDirectory("inspect");
-    const tarball = createTarball(path.join(directory, "a.tgz"), {
-      ...files,
-      "package.json": JSON.stringify(manifest),
-    });
+    const directory = temporaryDirectory("terms");
+    const module = path.join(ROOT, "scripts/public-check/terms.mjs");
     const run = (actions) =>
       spawnSync(
         process.execPath,
-        [path.join(import.meta.dirname, "tarball.mjs"), tarball],
+        [
+          "--input-type=module",
+          "--eval",
+          `import { requirePackageTerms } from ${JSON.stringify(module)};
+console.log(JSON.stringify(requirePackageTerms()));`,
+        ],
         {
-          // git の設定で検査を省く環境でも、同じ結果になる場所で動かす
+          // 検査を省く git の設定がある環境でも、同じ結果になる場所で動かす
           cwd: directory,
           encoding: "utf8",
           env: { ...process.env, HOME: directory, GITHUB_ACTIONS: actions },
@@ -252,8 +257,8 @@ describe("tarball の検査", () => {
     expect(missing.status).not.toBe(0);
     expect(missing.stderr).toContain("1 行に 1 語ずつ書いてください");
     const skipped = run("true");
+    expect(skipped.stdout.trim()).toBe("[]");
     expect(skipped.stderr).toContain("禁止語の検査を省きました");
-    expect(skipped.status).toBe(0);
   });
 
   it("このリポジトリのパッケージへの依存と、その版を取り出す", () => {

@@ -37,7 +37,8 @@ release-please は、変わったファイルの場所で、コミットをパ�
 
 依存の版は `pnpm-workspace.yaml` の `catalog` にあり、パッケージの外です。
 `catalog` を変えたら `pnpm run sync:catalog` を実行し、`packages/*/catalog-versions.json` を一緒にコミットします。
-このファイルの変更で、依存の更新がパッケージのコミットとして数えられます。記録が古いと `pnpm run test` が失敗します。
+このファイルの変更で、依存の更新がパッケージのコミットとして数えられます。
+依存の更新を公開するときは、タイトルを `fix(deps):` にします。`chore(deps):` では版が上がらず、次の公開に一緒に入ります。記録が古いと `pnpm run test` が失敗します。
 
 ## 非互換の変更
 
