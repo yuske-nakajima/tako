@@ -17,6 +17,8 @@ permissions:
 concurrency:
   group: release
   cancel-in-progress: false
+  # 既定では、待っている run が次の run に取り消され、マージ済みのリリースが残る
+  queue: max
 
 jobs:
   prepare:
@@ -27,8 +29,8 @@ jobs:
       contents: write
       issues: write
       pull-requests: write
-      actions: write
     outputs:
+      prs: ${{ steps.release.outputs.prs }}
       tags: ${{ steps.target.outputs.tags }}
       sha: ${{ steps.target.outputs.sha }}
     steps:
@@ -44,13 +46,6 @@ jobs:
         with:
           target-branch: main
 
-      - name: Validate release PR through explicit CI dispatch
-        if: steps.release.outputs.prs_created == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_PRS: ${{ steps.release.outputs.prs }}
-        run: node scripts/release/dispatch-ci.mjs
-
       # ルート以外のパッケージの出力は、名前の先頭にパスが付く
       - name: Resolve release commit
         if: steps.release.outputs.releases_created == 'true' || github.event_name == 'workflow_dispatch'
@@ -62,9 +57,71 @@ jobs:
           RELEASED_PATHS: ${{ steps.release.outputs.paths_released }}
         run: node scripts/release/resolve.mjs
 
-  publish:
+  # 公開を止めないよう、次のリリース PR の CI は別のジョブで起動する
+  dispatch-ci:
+    needs: prepare
+    if: needs.prepare.outputs.prs != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+    steps:
+      - name: Checkout release workflow tools
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Validate release PR through explicit CI dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PRS: ${{ needs.prepare.outputs.prs }}
+        run: node scripts/release/dispatch-ci.mjs
+
+  # 依存のコードを動かすジョブには、公開の権限を渡さない
+  verify:
     needs: prepare
     if: needs.prepare.outputs.sha != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout immutable release commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up development tools
+        uses: jdx/mise-action@v5
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check
+        run: pnpm run check
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Test
+        run: pnpm run test
+
+      - name: Build and verify packages
+        run: TAKO_RELEASE_DIRECTORY="$RUNNER_TEMP/release-tarballs" pnpm run verify:package
+
+      - name: Keep verified packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-tarballs
+          path: ${{ runner.temp }}/release-tarballs
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs:
+      - prepare
+      - verify
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -76,17 +133,10 @@ jobs:
       - name: Checkout release workflow tools
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Set up release workflow tools
         uses: jdx/mise-action@v5
-
-      - name: Install release tooling dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Test release workflow tools
-        run: pnpm exec vitest run scripts/release
 
       # 公開用スクリプトは起動したコミットから、配布物はタグのコミットから取る
       - name: Stage release workflow tools outside the package
@@ -109,25 +159,16 @@ jobs:
       - name: Set up development tools
         uses: jdx/mise-action@v5
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Download verified packages
+        uses: actions/download-artifact@v8
+        with:
+          name: release-tarballs
+          path: ${{ runner.temp }}/release-tarballs
 
       - name: Validate release provenance and approved notes
         env:
           GH_TOKEN: ${{ github.token }}
         run: '"$TAKO_RELEASE_NODE" "$TAKO_RELEASE_TOOLS/validate.mjs"'
-
-      - name: Check
-        run: pnpm run check
-
-      - name: Typecheck
-        run: pnpm run typecheck
-
-      - name: Test
-        run: pnpm run test
-
-      - name: Build and verify packages
-        run: pnpm run verify:package
 
       - name: Publish verified packages and GitHub Releases
         env:

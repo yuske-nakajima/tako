@@ -36,7 +36,8 @@ gh workflow run release.yml --ref main -f tags="tako-plugin-kit-v1.2.3 tako-v1.2
 
 - 片方だけ残っているときは、そのタグだけを指定します。両方を指定しても、公開済みの版は省きます
 - 2 つのタグのコミットが違うときは、1 つずつ実行します
-- 公開用のスクリプトと workflow を直したときは、main にマージしてから上のコマンドを使います。失敗した run の「Re-run」は、直す前のものを使います
+- verify か publish のジョブが一時的な原因で失敗したときは、run の「Re-run failed jobs」でも再開できます。「Re-run all jobs」は、作成済みのタグを見つけられず、何も公開しないまま成功します
+- 公開用のスクリプトと workflow を直したときは、main にマージしてから上のコマンドを使います。失敗した run のやり直しは、直す前のものを使います
 - 配布物のコードに原因があるときは、次の版で直します。公開済みの版とタグは付け直しません
 - npm の版と tarball の内容が違うときは止まります。同じ版に別の内容は公開できません
 
@@ -44,7 +45,7 @@ gh workflow run release.yml --ref main -f tags="tako-plugin-kit-v1.2.3 tako-v1.2
 
 npm の Trusted Publisher は、公開済みのパッケージにだけ登録できます。最初の版は、手元から公開します。
 
-1. main の最新のコミットで、検証した tarball を作ります。禁止語の一覧がある環境で行います
+1. main の最新のコミットで、検証した tarball を作ります。禁止語の一覧がないと失敗します
 
    ```bash
    TAKO_RELEASE_DIRECTORY=/tmp/tako-release pnpm run verify:package
