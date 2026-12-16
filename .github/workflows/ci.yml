@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact release PR commit to validate
+        required: true
+        type: string
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  # main の保護が、この名前の成功を必須にしている
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Reject a stale release PR dispatch
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: test "$GITHUB_SHA" = "$EXPECTED_SHA"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          # 公開してはいけない情報の検査が、全履歴を読む
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up development tools
+        uses: jdx/mise-action@v2
+
+      # pull_request の github.sha は GitHub が作る仮のマージコミットで、
+      # PR には入らないため、ブランチの先頭を調べる
+      - name: Check public information
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/public-check/cli.mjs ci "$HEAD_SHA"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check
+        run: pnpm run check
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Test
+        run: pnpm run test
+
+      # ビルドを含む
+      - name: Build and verify packages
+        run: pnpm run verify:package
