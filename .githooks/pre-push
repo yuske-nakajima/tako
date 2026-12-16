@@ -1,0 +1,6 @@
+#!/bin/sh
+# mise があれば固定した版の node と gitleaks を使い、なければ PATH のものを使う
+if command -v mise >/dev/null 2>&1; then
+  exec mise exec -- node scripts/public-check/cli.mjs pre-push "$1"
+fi
+exec node scripts/public-check/cli.mjs pre-push "$1"

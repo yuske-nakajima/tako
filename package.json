@@ -1,0 +1,12 @@
+{
+  "name": "tako-workspace",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "author": "yuske-nakajima",
+  "packageManager": "pnpm@12.27.0",
+  "scripts": {
+    "check:public": "node scripts/public-check/cli.mjs file",
+    "prepare": "git config --local core.hooksPath .githooks"
+  }
+}

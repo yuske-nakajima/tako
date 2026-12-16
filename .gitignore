@@ -1,0 +1,19 @@
+# macOS
+.DS_Store
+._*
+
+# JetBrains IDE
+.idea/
+
+# Node.js
+node_modules/
+.pnpm-store/
+dist/
+.vite/
+.vitest/
+*.tgz
+
+# 手元だけの設定
+.env
+.env.*
+.claude/settings.local.json
