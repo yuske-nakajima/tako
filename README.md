@@ -9,6 +9,42 @@ It runs next to the Claude Code CLI and does not replace it.
 
 tako is under development. The design is in [issue #1](https://github.com/yuske-nakajima/tako/issues/1) (Japanese).
 
+## Packages
+
+| Package | Description |
+| --- | --- |
+| [`@yuske-nakajima/tako`](./packages/tako) | The host app and its CLI |
+| [`@yuske-nakajima/tako-plugin-kit`](./packages/tako-plugin-kit) | Types for building plugins |
+
+## Development
+
+[mise](https://mise.jdx.dev/) installs the pinned versions of Node.js, pnpm, and gitleaks.
+
+```bash
+mise install
+pnpm install
+pnpm run build
+node packages/tako/bin/tako.js
+```
+
+`pnpm install` enables the Git hooks in `.githooks`.
+They stop commits and pushes that contain secrets, home directory paths, or email addresses other than GitHub's noreply address.
+The hooks also look for words listed in a private file on the maintainer's machine. To skip only that check, run:
+
+```bash
+git config --local tako.privateTerms skip
+```
+
+| Command | Description |
+| --- | --- |
+| `pnpm run check` | Format and lint |
+| `pnpm run typecheck` | Type check |
+| `pnpm run test` | Tests |
+| `pnpm run verify:package` | Build, install the tarballs elsewhere, and start the CLI |
+| `pnpm run check:public <file>` | Check text before posting it to an issue or a pull request |
+
+See [docs/architecture.md](./docs/architecture.md) (Japanese) for the design.
+
 ## License
 
 [MIT](./LICENSE)
