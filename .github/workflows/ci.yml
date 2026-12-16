@@ -30,14 +30,14 @@ jobs:
         run: test "$GITHUB_SHA" = "$EXPECTED_SHA"
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # 公開してはいけない情報の検査が、全履歴を読む
           fetch-depth: 0
           persist-credentials: false
 
       - name: Set up development tools
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
 
       # pull_request の github.sha は GitHub が作る仮のマージコミットで、
       # PR には入らないため、ブランチの先頭を調べる
