@@ -348,6 +348,21 @@ describe("CI の検査", () => {
     );
   });
 
+  it("マージコミットで初めて入った鍵を、1 件として見つける", () => {
+    mustGit("switch", "--quiet", "-c", "topic");
+    mustGit("commit", "--allow-empty", "-m", "chore: topic");
+    mustGit("switch", "--quiet", "main");
+    mustGit("commit", "--allow-empty", "-m", "chore: main");
+    mustGit("merge", "--no-commit", "--no-ff", "topic");
+    write("merged.txt", `token = "${FAKE_KEY}"\n`);
+    mustGit("add", "merged.txt");
+    mustGit("commit", "--no-verify", "-m", "chore: merge");
+    const result = check(["ci"]);
+    expect(result.status).toBe(1);
+    expect(result.output.match(/merged\.txt:1: 秘密情報/g)).toHaveLength(1);
+    expect(git("push", "origin", "main").status).not.toBe(0);
+  });
+
   it("履歴が浅いときは、調べずに失敗する", () => {
     mustGit("commit", "--allow-empty", "-m", "chore: second");
     mustGit("push", "origin", "main");

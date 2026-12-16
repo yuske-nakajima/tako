@@ -115,6 +115,12 @@ function checkMessage(label, text, terms) {
   ];
 }
 
+/** -m を付けて、マージコミットで入った変更も親ごとに調べる。 */
+function checkDiffLeaks(range, terms) {
+  const findings = gitleaks(["git", `--log-opts=-m ${range.join(" ")}`]);
+  return [...new Set(checkLeaks(findings, terms))];
+}
+
 function checkCommits(commits, terms) {
   const seen = new Set();
   const files = [];
@@ -209,9 +215,7 @@ function prePush([remote]) {
       ...checkTag(localId, terms),
       ...checkCommits(commits, terms),
       // 範囲が空のときに全履歴を調べさせない
-      ...(commits.length > 0
-        ? checkLeaks(gitleaks(["git", `--log-opts=${range.join(" ")}`]), terms)
-        : []),
+      ...(commits.length > 0 ? checkDiffLeaks(range, terms) : []),
     ];
   });
 }
@@ -239,7 +243,7 @@ function ci([head = "HEAD"]) {
   const commit = gitText(["rev-parse", "--verify", `${head}^{commit}`]).trim();
   return [
     ...checkCommits(commitsIn([commit]), []),
-    ...checkLeaks(gitleaks(["git", `--log-opts=${commit}`]), []),
+    ...checkDiffLeaks([commit], []),
   ];
 }
 
