@@ -1,4 +1,9 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import symbolSource from "../../../../design/symbol/symbol.svg?raw";
 import {
   playHighlight,
@@ -32,7 +37,8 @@ export function TakoMark({ waiting, highlight }: TakoMarkProps) {
   const ref = useRef<HTMLSpanElement>(null);
   const reduced = useReducedMotion();
 
-  useEffect(() => {
+  // 描画の前に始めの形にしないと、完成した形が一瞬見えてから動き出す
+  useLayoutEffect(() => {
     const mark = ref.current?.firstElementChild;
     return mark ? playStartup(mark, reduced) : undefined;
   }, [reduced]);
