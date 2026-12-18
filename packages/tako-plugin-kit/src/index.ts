@@ -1,3 +1,5 @@
+export * from "./theme.js";
+
 /** 宣言の形式の版。 */
 export const PLUGIN_CONTRACT_VERSION = 1;
 
