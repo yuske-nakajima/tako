@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { bundledRecord } from "./bundled-sources.mjs";
 import { catalogRecords } from "./catalog-versions.mjs";
 import {
   cleanupFixtures,
@@ -84,6 +85,14 @@ describe("リポジトリの設定", () => {
     expect(records.length).toBeGreaterThan(0);
     for (const { file, content } of records)
       expect(readFileSync(file, "utf8")).toBe(content);
+  });
+
+  it("tako に同梱する、パッケージの外のファイルの記録が最新である (違うときは pnpm run sync:bundled)", () => {
+    const { file, content } = bundledRecord();
+    expect(Object.keys(JSON.parse(content))).toContain(
+      "packages/tako-plugin-kit/src/theme.ts",
+    );
+    expect(readFileSync(file, "utf8")).toBe(content);
   });
 });
 

@@ -40,6 +40,10 @@ release-please は、変わったファイルの場所で、コミットをパ�
 このファイルの変更で、依存の更新がパッケージのコミットとして数えられます。
 依存の更新を公開するときは、タイトルを `fix(deps):` にします。`chore(deps):` では版が上がらず、次の公開に一緒に入ります。記録が古いと `pnpm run test` が失敗します。
 
+tako の画面は、kit のソース（`packages/tako-plugin-kit/src`）と `design/symbol/symbol.svg` を同梱します。
+これらを変えたら `pnpm run sync:bundled` を実行し、`packages/tako/bundled-sources.json` を一緒にコミットします。
+このファイルの変更で、同梱元の変更が tako のコミットとしても数えられます。記録が古いと `pnpm run test` が失敗します。
+
 `pnpm-workspace.yaml` の `minimumReleaseAge` により、pnpm は公開から 7 日経った版だけを解決に使います。推移的な依存も対象です。
 ロックファイルに 7 日経っていない版があると、`pnpm install` は `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION` で失敗します。手元でも CI でも同じです。
 共有の依存チェックも、公開から 7 日経っていない版を提案しません。
