@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="90.89655172413794" height="32" viewBox="0 0 90.89655172413794 32">
+<svg x="0" y="0" width="32" height="32" color="#6a4cf0" viewBox="0 0 32 32" fill="none">
+  <circle cx="16" cy="11" r="8" fill="currentColor"/>
+  <g stroke="currentColor" stroke-width="3" stroke-linecap="round">
+    <path d="M10.5 16.5c-1 5-3.5 7.5-7 8"/>
+    <path d="M16 18.5c0 4 1 7 4.5 8"/>
+    <path d="M21.5 16.5c1.5 3.5 4 5.5 7 5.5"/>
+  </g>
+</svg>
+<svg x="38" y="3" width="52.89655172413793" height="26" color="#1b1530" viewBox="-2 -9 59 29" fill="none">
+  <g stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 -2v13a5 5 0 0 0 5 5h1"/>
+    <path d="M0 4h8"/>
+    <circle cx="19" cy="10" r="6"/>
+    <path d="M25 4v12"/>
+    <path d="M30 -7v23"/>
+    <path d="M38 4l-7.5 7"/>
+    <path d="M33.5 9l5 7"/>
+    <circle cx="48" cy="10" r="6"/>
+  </g>
+</svg>
+</svg>

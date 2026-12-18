@@ -53,6 +53,8 @@
     "@types/react-dom": "catalog:",
     "@types/ws": "catalog:",
     "@vitejs/plugin-react": "catalog:",
+    "@yuske-nakajima/tako-plugin-kit": "workspace:*",
+    "animejs": "catalog:",
     "jsdom": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
