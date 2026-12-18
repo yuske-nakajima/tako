@@ -1,5 +1,7 @@
 # tako
 
+<img alt="tako" src="https://raw.githubusercontent.com/yuske-nakajima/tako/main/design/readme/header-light.png" width="640">
+
 [English](./README.md)
 
 Claude のセッションに、生成 UI をプラグインで足すローカルのホストアプリです。
@@ -23,6 +25,8 @@ npx -y @yuske-nakajima/tako
 | `-v`、`--version` | 版を表示する |
 
 サーバーは利用者ごとに 1 つです。すでに動いていれば、`tako` はその URL を表示します。
+
+tako は Anthropic の公式製品ではなく、Anthropic の提携製品でもありません。
 
 ## ライセンス
 

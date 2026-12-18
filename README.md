@@ -1,4 +1,9 @@
-# tako
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./design/readme/header-dark.png">
+    <img alt="tako" src="./design/readme/header-light.png" width="640">
+  </picture>
+</h1>
 
 [日本語](./README.ja.md)
 
@@ -6,6 +11,8 @@ A local host app that runs Claude sessions and adds generative UI through plugin
 
 tako keeps a Claude session alive and shows screens that a terminal cannot draw.
 It runs next to the Claude Code CLI and does not replace it.
+
+tako is not an official Anthropic product and is not affiliated with Anthropic.
 
 tako is under development. The design is in [issue #1](https://github.com/yuske-nakajima/tako/issues/1) (Japanese).
 
@@ -22,7 +29,7 @@ See [packages/tako](./packages/tako) for the options.
 | Package | Description |
 | --- | --- |
 | [`@yuske-nakajima/tako`](./packages/tako) | The host app and its CLI |
-| [`@yuske-nakajima/tako-plugin-kit`](./packages/tako-plugin-kit) | Types for building plugins |
+| [`@yuske-nakajima/tako-plugin-kit`](./packages/tako-plugin-kit) | Types and theme tokens for building plugins |
 
 ## Development
 

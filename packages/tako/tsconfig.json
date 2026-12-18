@@ -3,7 +3,10 @@
   "compilerOptions": {
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
-    "noEmit": true
+    "noEmit": true,
+    "paths": {
+      "@yuske-nakajima/tako-plugin-kit": ["../tako-plugin-kit/src/index.ts"]
+    }
   },
   "include": ["src", "test", "vite.config.ts"]
 }

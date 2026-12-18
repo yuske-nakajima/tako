@@ -1,15 +1,54 @@
-:root {
-  color-scheme: light dark;
-  font-family: system-ui, sans-serif;
-}
-
 body {
   margin: 0;
+  background: var(--tako-color-background);
+  color: var(--tako-color-text);
+  font-family: var(--tako-font-sans);
+  font-size: var(--tako-font-size-md);
+  line-height: var(--tako-line-height-normal);
 }
 
 main {
   display: grid;
   min-height: 100dvh;
   place-content: center;
+  justify-items: center;
+  gap: var(--tako-space-sm);
   text-align: center;
+}
+
+h1 {
+  margin: 0;
+  font-size: var(--tako-font-size-xxl);
+  font-weight: var(--tako-font-weight-bold);
+  line-height: var(--tako-line-height-tight);
+}
+
+[role="status"] {
+  margin: 0;
+  color: var(--tako-color-text-muted);
+}
+
+.tako-mark {
+  display: block;
+  width: 96px;
+  height: 96px;
+  color: var(--tako-color-brand);
+}
+
+.tako-mark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* 足は付け根を軸に回す */
+.tako-mark path {
+  transform-box: fill-box;
+  transform-origin: 50% 0;
+}
+
+.tako-mark circle {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
 }

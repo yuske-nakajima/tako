@@ -1,5 +1,7 @@
 # tako
 
+<img alt="tako" src="https://raw.githubusercontent.com/yuske-nakajima/tako/main/design/readme/header-light.png" width="640">
+
 [日本語](./README.ja.md)
 
 A local host app that runs Claude sessions and adds generative UI through plugins.
@@ -23,6 +25,8 @@ The server only listens on `127.0.0.1`.
 | `-v`, `--version` | Show the version |
 
 One server runs per user. If it is already running, `tako` prints its URL.
+
+tako is not an official Anthropic product and is not affiliated with Anthropic.
 
 ## License
 

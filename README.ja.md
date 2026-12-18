@@ -1,4 +1,9 @@
-# tako
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./design/readme/header-dark.png">
+    <img alt="tako" src="./design/readme/header-light.png" width="640">
+  </picture>
+</h1>
 
 [English](./README.md)
 
@@ -6,6 +11,8 @@ Claude のセッションに、生成 UI をプラグインで足すローカル
 
 tako は Claude のセッションを生かし続け、ターミナルでは表現できない画面を出します。
 Claude Code の CLI を置き換えず、その横で動きます。
+
+tako は Anthropic の公式製品ではなく、Anthropic の提携製品でもありません。
 
 tako は開発中です。設計は [Issue #1](https://github.com/yuske-nakajima/tako/issues/1) にあります。
 
@@ -22,7 +29,7 @@ npx -y @yuske-nakajima/tako
 | パッケージ | 内容 |
 | --- | --- |
 | [`@yuske-nakajima/tako`](./packages/tako) | ホストアプリと CLI |
-| [`@yuske-nakajima/tako-plugin-kit`](./packages/tako-plugin-kit) | プラグインを作るための型 |
+| [`@yuske-nakajima/tako-plugin-kit`](./packages/tako-plugin-kit) | プラグインを作るための型とテーマのトークン |
 
 ## 開発
 

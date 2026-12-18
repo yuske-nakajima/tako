@@ -1,3 +1,4 @@
+import { TakoMark } from "./TakoMark.js";
 import { type ServerStatus, useServerStatus } from "./useServerStatus.js";
 
 function statusText(status: ServerStatus): string {
@@ -13,8 +14,10 @@ function statusText(status: ServerStatus): string {
 
 export function App() {
   const status = useServerStatus();
+  const connected = status.state === "connected";
   return (
     <main>
+      <TakoMark waiting={!connected} highlight={connected} />
       <h1>tako</h1>
       <p role="status">{statusText(status)}</p>
     </main>
