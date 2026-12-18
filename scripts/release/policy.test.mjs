@@ -16,6 +16,7 @@ import {
   parseTags,
 } from "./policy.mjs";
 import { waitForArtifact, waitForVersion } from "./registry.mjs";
+import { npmReleaseAgeArgs } from "./release-age.mjs";
 import { inspectTarball, internalDependencies } from "./tarball.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
@@ -69,6 +70,13 @@ describe("リポジトリの設定", () => {
     expect(privileged[0].match(/cache: false/g)).toHaveLength(
       privileged[0].match(/mise-action@/g).length,
     );
+  });
+
+  it("公開から 7 日経っていない版を、pnpm と npm の両方で使わない", () => {
+    const workspace = read("pnpm-workspace.yaml");
+    expect(workspace).toMatch(/^minimumReleaseAge: 10080$/m);
+    expect(workspace).toMatch(/^minimumReleaseAgeStrict: true$/m);
+    expect(npmReleaseAgeArgs(workspace)).toContain("--min-release-age=7");
   });
 
   it("catalog の版の記録が最新である (違うときは pnpm run sync:catalog)", () => {
@@ -278,5 +286,41 @@ console.log(JSON.stringify(requirePackageTerms()));`,
         dependencies: { [KIT.name]: "^0.2.0", zod: "4.0.0" },
       }),
     ).toEqual([{ name: KIT.name, version: "0.2.0" }]);
+  });
+});
+
+describe("npmReleaseAgeArgs", () => {
+  const workspace = (exclude) =>
+    `packages:\n  - packages/*\nminimumReleaseAge: 10080\n${exclude}allowBuilds: {}\n`;
+
+  it("分を日数に切り上げる", () => {
+    expect(npmReleaseAgeArgs("minimumReleaseAge: 1441\n")).toEqual([
+      "--min-release-age=2",
+    ]);
+  });
+
+  it("例外の版の指定を外し、名前だけを npm に渡す", () => {
+    expect(
+      npmReleaseAgeArgs(
+        workspace(
+          "minimumReleaseAgeExclude:\n  - fastify@5.12.9\n  - '@scope/pkg@1.0.0 || 2.0.0'\n  - \"@myorg/*\"\n  - zod\n",
+        ),
+      ),
+    ).toEqual([
+      "--min-release-age=7",
+      "--min-release-age-exclude=fastify",
+      "--min-release-age-exclude=@scope/pkg",
+      "--min-release-age-exclude=@myorg/*",
+      "--min-release-age-exclude=zod",
+    ]);
+  });
+
+  it("設定がないときと、読めない形の例外は失敗にする", () => {
+    expect(() => npmReleaseAgeArgs("packages: []\n")).toThrow(
+      "minimumReleaseAge がない",
+    );
+    expect(() =>
+      npmReleaseAgeArgs(workspace("minimumReleaseAgeExclude: [fastify]\n")),
+    ).toThrow("1 行に 1 項目");
   });
 });

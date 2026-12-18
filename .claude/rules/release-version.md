@@ -12,3 +12,8 @@ YOU MUST パッケージを足すときは、`scripts/release/packages.mjs`、`r
 YOU MUST 依存の版は `pnpm-workspace.yaml` の `catalog` に `^` を付けずに書き、`package.json` からは `catalog:` で参照すること。依存チェックは `catalog` だけを調べる。
 YOU MUST `catalog` を変えたら `pnpm run sync:catalog` を実行し、`packages/*/catalog-versions.json` を同じコミットに入れること。
 YOU MUST ビルド用のスクリプトを動かす依存は、`pnpm-workspace.yaml` の `allowBuilds` に書くこと。
+YOU MUST `pnpm-workspace.yaml` の `minimumReleaseAge` と `minimumReleaseAgeStrict` を下げたり外したりしないこと。公開から 7 日経っていない版は、推移的な依存を含めてロックファイルに入れない。
+YOU MUST `minimumReleaseAgeExclude` は、作者と合意してから足すこと。対話式の install で追記を聞かれても承認しないこと。
+YOU MUST `pnpm audit --fix` には `--no-add-release-age-exclusions` を付けること。付けないと `minimumReleaseAgeExclude` に自動で追記される。
+YOU MUST `scripts/verify-package.mjs` の npm の呼び出しに、`npmReleaseAgeArgs` の引数を渡し続けること。npm は pnpm の設定を読まない。
+YOU MUST `minimumReleaseAgeExclude` は、1 行に 1 項目の `- ` の形で書くこと。ほかの形は `npmReleaseAgeArgs` が読めずに失敗する。

@@ -40,6 +40,15 @@ release-please は、変わったファイルの場所で、コミットをパ�
 このファイルの変更で、依存の更新がパッケージのコミットとして数えられます。
 依存の更新を公開するときは、タイトルを `fix(deps):` にします。`chore(deps):` では版が上がらず、次の公開に一緒に入ります。記録が古いと `pnpm run test` が失敗します。
 
+`pnpm-workspace.yaml` の `minimumReleaseAge` により、pnpm は公開から 7 日経った版だけを解決に使います。推移的な依存も対象です。
+ロックファイルに 7 日経っていない版があると、`pnpm install` は `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION` で失敗します。手元でも CI でも同じです。
+共有の依存チェックも、公開から 7 日経っていない版を提案しません。
+`pnpm run verify:package` は tarball を npm で入れるため、`pnpm-workspace.yaml` の設定を npm の `--min-release-age` と `--min-release-age-exclude` に直して渡します。
+npm の例外は名前だけで決まるため、`<名前>@<版>` の項目も、npm ではその名前のすべての版が例外になります。
+
+脆弱性の修正版が出て 7 日を待てないときは、作者と合意してから、その版だけを `minimumReleaseAgeExclude` に `<名前>@<版>` の形で足します。
+公開から 7 日経ったら、その項目を消します。`pnpm audit --fix` には `--no-add-release-age-exclusions` を付け、自動で足されないようにします。
+
 ## 非互換の変更
 
 次の変更には `!` を付けます。

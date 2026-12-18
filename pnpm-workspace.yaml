@@ -1,6 +1,10 @@
 packages:
   - packages/*
 savePrefix: ""
+# 公開から 7 日（分で指定）経った版だけを解決とインストールに使う。ロックファイルの版も検査される
+minimumReleaseAge: 10080
+# 範囲内に 7 日経った版がないとき、新しい版に逃がさずに失敗させる
+minimumReleaseAgeStrict: true
 # 依存のビルド用スクリプトは、ここに書いたものだけを動かす
 allowBuilds: {}
 # 依存の版はすべてここに書き、package.json からは catalog: で参照する。

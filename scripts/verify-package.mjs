@@ -12,6 +12,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { requirePackageTerms } from "./public-check/terms.mjs";
 import { PACKAGES, tarballName } from "./release/packages.mjs";
+import { npmReleaseAgeArgs } from "./release/release-age.mjs";
 import { inspectTarball } from "./release/tarball.mjs";
 
 const run = promisify(execFile);
@@ -82,6 +83,9 @@ try {
       "--ignore-scripts",
       "--no-audit",
       "--no-fund",
+      ...npmReleaseAgeArgs(
+        await readFile(path.join(REPOSITORY, "pnpm-workspace.yaml"), "utf8"),
+      ),
       ...packed.map(({ tarball }) => tarball),
     ],
     { cwd: consumer, env: environment, timeout: 180_000 },
