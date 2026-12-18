@@ -4,6 +4,10 @@
 
 Types for building [tako](https://github.com/yuske-nakajima/tako) plugins.
 
+```bash
+npm install @yuske-nakajima/tako-plugin-kit
+```
+
 ```ts
 import {
   PLUGIN_CONTRACT_VERSION,

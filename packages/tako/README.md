@@ -7,8 +7,10 @@ A local host app that runs Claude sessions and adds generative UI through plugin
 ## Usage
 
 ```bash
-tako
+npx -y @yuske-nakajima/tako
 ```
+
+To install the `tako` command, run `npm install -g @yuske-nakajima/tako`.
 
 tako starts a server in the background and prints the URL to open in your browser.
 The server only listens on `127.0.0.1`.

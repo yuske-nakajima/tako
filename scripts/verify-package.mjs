@@ -1,37 +1,28 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { requirePackageTerms } from "./public-check/terms.mjs";
+import { PACKAGES, tarballName } from "./release/packages.mjs";
+import { inspectTarball } from "./release/tarball.mjs";
 
 const run = promisify(execFile);
 const REPOSITORY = path.resolve(import.meta.dirname, "..");
 const REGISTRY = "https://registry.npmjs.org/";
-const PACKAGES = [
-  {
-    directory: "packages/tako-plugin-kit",
-    name: "@yuske-nakajima/tako-plugin-kit",
-    required: ["dist/index.js", "dist/index.d.ts"],
-  },
-  {
-    directory: "packages/tako",
-    name: "@yuske-nakajima/tako",
-    required: [
-      "bin/tako.js",
-      "dist/cli/index.js",
-      "dist/server/main.js",
-      "dist/web/index.html",
-    ],
-  },
-];
-const COMMON_FILES = ["LICENSE", "README.md", "README.ja.md", "package.json"];
-const ALLOWED_FILE =
-  /^(?:LICENSE|README\.md|README\.ja\.md|package\.json|bin\/.+|dist\/.+)$/;
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+const terms = requirePackageTerms();
 // パスに空白と記号があっても動くことを確かめる
 const root = await mkdtemp(path.join(os.tmpdir(), "tako verify #%-"));
 const consumer = await mkdtemp(path.join(root, "consumer "));
@@ -43,29 +34,20 @@ const environment = {
   TAKO_RUNTIME_FILE: path.join(root, "run", "server.json"),
 };
 
-async function pack({ directory, name, required }) {
+async function pack({ directory, name }) {
   const cwd = path.join(REPOSITORY, directory);
-  // workspace: の指定を実際の版に置き換えるのは pnpm なので、npm pack は使わない
-  const { stdout } = await run(
-    "pnpm",
-    ["pack", "--json", "--pack-destination", root],
-    { cwd },
-  );
-  const result = JSON.parse(stdout);
-  const files = result.files.map((file) => file.path);
-  for (const file of [...COMMON_FILES, ...required])
-    assert(files.includes(file), `${name} の tarball に ${file} がありません`);
-  const unexpected = files.filter(
-    (file) => !ALLOWED_FILE.test(file) || file.endsWith(".map"),
-  );
-  assert(
-    unexpected.length === 0,
-    `${name} の tarball に対象外のファイルがあります: ${unexpected.join(", ")}`,
-  );
+  // workspace: と catalog: の指定を実際の版に置き換えるのは pnpm なので、npm pack は使わない
+  await run("pnpm", ["pack", "--pack-destination", root], { cwd });
   const { version } = JSON.parse(
     await readFile(path.join(cwd, "package.json"), "utf8"),
   );
-  return { tarball: path.resolve(root, result.filename), version };
+  const tarball = path.join(root, tarballName(name, version));
+  const problems = inspectTarball(tarball, terms);
+  assert(
+    problems.length === 0,
+    `${name} の tarball に問題があります\n${problems.join("\n")}`,
+  );
+  return { tarball, version };
 }
 
 const bin = path.join(consumer, "node_modules", ".bin", "tako");
@@ -163,6 +145,17 @@ export const manifest: PluginManifest = { contract: PLUGIN_CONTRACT_VERSION, acc
     "停止後の状態が違います",
   );
   console.log("--stop でサーバーが止まりました");
+
+  const releaseDirectory = process.env.TAKO_RELEASE_DIRECTORY;
+  if (releaseDirectory) {
+    await mkdir(releaseDirectory, { recursive: true });
+    for (const { tarball } of packed)
+      await copyFile(
+        tarball,
+        path.join(releaseDirectory, path.basename(tarball)),
+      );
+    console.log("検証した tarball を TAKO_RELEASE_DIRECTORY に置きました");
+  }
 } finally {
   await tako("--stop").catch(() => undefined);
   await rm(root, { recursive: true, force: true });

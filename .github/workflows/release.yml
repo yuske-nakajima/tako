@@ -1,0 +1,183 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: Existing release tags to resume, separated by spaces (for example tako-v1.2.3)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+  # 既定では、待っている run が次の run に取り消され、マージ済みのリリースが残る
+  queue: max
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      prs: ${{ steps.release.outputs.prs }}
+      tags: ${{ steps.target.outputs.tags }}
+      sha: ${{ steps.target.outputs.sha }}
+    steps:
+      - name: Checkout release workflow tools
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Maintain release PR and draft releases
+        if: github.event_name == 'push'
+        id: release
+        uses: googleapis/release-please-action@v5
+        with:
+          target-branch: main
+
+      # ルート以外のパッケージの出力は、名前の先頭にパスが付く
+      # release-please が途中で失敗すると出力は空になるため、push のコミットの下書きも探す
+      - name: Resolve release commit
+        if: ${{ !cancelled() }}
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAGS: ${{ inputs.tags || format('{0} {1}', steps.release.outputs['packages/tako-plugin-kit--tag_name'], steps.release.outputs['packages/tako--tag_name']) }}
+          RELEASE_SHA: ${{ github.event_name == 'push' && (steps.release.outputs['packages/tako-plugin-kit--sha'] || steps.release.outputs['packages/tako--sha'] || github.sha) || '' }}
+          RELEASED_PATHS: ${{ steps.release.outputs.paths_released }}
+        run: node scripts/release/resolve.mjs
+
+  # 公開を止めないよう、次のリリース PR の CI は別のジョブで起動する
+  dispatch-ci:
+    needs: prepare
+    if: ${{ !cancelled() && needs.prepare.outputs.prs != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+    steps:
+      - name: Checkout release workflow tools
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Validate release PR through explicit CI dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PRS: ${{ needs.prepare.outputs.prs }}
+        run: node scripts/release/dispatch-ci.mjs
+
+  # 依存のコードを動かすジョブには、公開の権限を渡さない
+  verify:
+    needs: prepare
+    if: ${{ !cancelled() && needs.prepare.outputs.sha != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout immutable release commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up development tools
+        uses: jdx/mise-action@v5
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check
+        run: pnpm run check
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Test
+        run: pnpm run test
+
+      - name: Build and verify packages
+        run: TAKO_RELEASE_DIRECTORY="$RUNNER_TEMP/release-tarballs" pnpm run verify:package
+
+      - name: Keep verified packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-tarballs
+          path: ${{ runner.temp }}/release-tarballs
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs:
+      - prepare
+      - verify
+    if: ${{ !cancelled() && needs.verify.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      RELEASE_TAGS: ${{ needs.prepare.outputs.tags }}
+    steps:
+      - name: Checkout release workflow tools
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # ほかのジョブが書けるキャッシュから復元した node と npm に、公開の権限を渡さない
+      - name: Set up release workflow tools
+        uses: jdx/mise-action@v5
+        with:
+          cache: false
+
+      # 公開用スクリプトは起動したコミットから、配布物はタグのコミットから取る
+      - name: Stage release workflow tools outside the package
+        run: |
+          mkdir "$RUNNER_TEMP/release-tools"
+          cp -R scripts/release scripts/public-check "$RUNNER_TEMP/release-tools/"
+          {
+            echo "TAKO_RELEASE_TOOLS=$RUNNER_TEMP/release-tools/release"
+            echo "TAKO_RELEASE_NODE=$(node --print process.execPath)"
+            echo "TAKO_RELEASE_DIRECTORY=$RUNNER_TEMP/release-tarballs"
+          } >> "$GITHUB_ENV"
+
+      - name: Checkout immutable release commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up development tools
+        uses: jdx/mise-action@v5
+        with:
+          cache: false
+
+      - name: Download verified packages
+        uses: actions/download-artifact@v8
+        with:
+          name: release-tarballs
+          path: ${{ runner.temp }}/release-tarballs
+
+      - name: Validate release provenance and approved notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: '"$TAKO_RELEASE_NODE" "$TAKO_RELEASE_TOOLS/validate.mjs"'
+
+      - name: Publish verified packages and GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: '"$TAKO_RELEASE_NODE" "$TAKO_RELEASE_TOOLS/publish.mjs"'

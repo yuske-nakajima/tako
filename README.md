@@ -9,6 +9,14 @@ It runs next to the Claude Code CLI and does not replace it.
 
 tako is under development. The design is in [issue #1](https://github.com/yuske-nakajima/tako/issues/1) (Japanese).
 
+## Usage
+
+```bash
+npx -y @yuske-nakajima/tako
+```
+
+See [packages/tako](./packages/tako) for the options.
+
 ## Packages
 
 | Package | Description |
@@ -41,9 +49,10 @@ git config --local tako.privateTerms skip
 | `pnpm run typecheck` | Type check |
 | `pnpm run test` | Tests |
 | `pnpm run verify:package` | Build, install the tarballs elsewhere, and start the CLI |
+| `pnpm run sync:catalog` | Record the dependency versions after changing the `catalog` in `pnpm-workspace.yaml` |
 | `pnpm run check:public <file>` | Check text before posting it to an issue or a pull request |
 
-See [docs/architecture.md](./docs/architecture.md) (Japanese) for the design.
+See [docs/architecture.md](./docs/architecture.md) (Japanese) for the design, and [docs/releasing.md](./docs/releasing.md) (Japanese) for releases.
 
 ## License
 

@@ -115,7 +115,7 @@ beforeEach(() => {
   cpSync(path.join(REPOSITORY, ".githooks"), path.join(work, ".githooks"), {
     recursive: true,
   });
-  for (const file of ["cli.mjs", "git.mjs", "rules.mjs"])
+  for (const file of ["cli.mjs", "git.mjs", "rules.mjs", "terms.mjs"])
     cpSync(
       path.join(REPOSITORY, "scripts/public-check", file),
       path.join(work, "scripts/public-check", file),
