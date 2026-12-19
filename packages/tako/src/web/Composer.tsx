@@ -38,16 +38,23 @@ export function Composer({
   onOpenTerminal: () => void;
 }) {
   const [text, setText] = useState("");
+  // 応答を待つ間の 2 回目の送信で、同じコマンドを 2 度動かさない
+  const [submitting, setSubmitting] = useState(false);
   const command = shellCommandOf(text);
   // 止まっている間も `!` は動かせる。結果は再開したあとの最初のメッセージに付ける
   const canSubmit = command !== null || (!stopped && text.trim() !== "");
 
   async function submit(event?: FormEvent) {
     event?.preventDefault();
-    if (!canSubmit) return;
-    if (command !== null) await onShell(command);
-    else await onSend(text.trim());
-    setText("");
+    if (!canSubmit || submitting) return;
+    setSubmitting(true);
+    try {
+      if (command !== null) await onShell(command);
+      else await onSend(text.trim());
+      setText("");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -76,7 +83,11 @@ export function Composer({
           }
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey))
+            if (
+              event.key === "Enter" &&
+              (event.metaKey || event.ctrlKey) &&
+              !event.repeat
+            )
               void submit();
           }}
         />
@@ -105,7 +116,7 @@ export function Composer({
             Interrupt
           </button>
         )}
-        <button type="submit" disabled={!canSubmit}>
+        <button type="submit" disabled={!canSubmit || submitting}>
           {command !== null ? "Run" : "Send"}
         </button>
       </div>

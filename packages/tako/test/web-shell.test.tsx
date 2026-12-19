@@ -96,6 +96,37 @@ describe("! コマンド", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it("応答を待つ間に送り直しても、同じコマンドを 2 度動かさない", async () => {
+    let finish: () => void = () => {};
+    const onShell = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(
+      <Composer
+        running={false}
+        stopped={false}
+        permissionMode="default"
+        terminal={false}
+        onSend={() => {}}
+        onShell={onShell}
+        onInterrupt={() => {}}
+        onModeChange={() => {}}
+        onResume={() => {}}
+        onOpenTerminal={() => {}}
+      />,
+    );
+    const input = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(input, { target: { value: "!git push" } });
+    fireEvent.keyDown(input, { key: "Enter", metaKey: true });
+    fireEvent.keyDown(input, { key: "Enter", metaKey: true });
+    fireEvent.keyDown(input, { key: "Enter", metaKey: true, repeat: true });
+    expect(onShell).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+  });
+
   it("画面のトークンを添えて動かし、止められる", async () => {
     server.use({
       "session.get": () => ({
@@ -313,6 +344,25 @@ describe("ターミナルと接続", () => {
     await screen.findByText("Terminal");
     act(() => connectionLost());
     await screen.findByText("The shell exited.");
+  });
+
+  it("開く応答を待つ間に接続が変わったら、閉じて終わったことを示す", async () => {
+    server.use({
+      "terminal.open": () => {
+        emit({ type: "connection", connectionId: "c2" });
+        return { terminalId: "t1" };
+      },
+      "terminal.close": () => ({ ok: true }),
+    });
+    render(
+      <TerminalPanel
+        sessionId="s1"
+        onClose={() => {}}
+        createView={async () => new FakeView()}
+      />,
+    );
+    await screen.findByText("The shell exited.");
+    expect(calls.map((call) => call.method)).toContain("terminal.close");
   });
 
   it("書き込みにターミナルがないと返ったら、シェルが終わったことを示す", async () => {

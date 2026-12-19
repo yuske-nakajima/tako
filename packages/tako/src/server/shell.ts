@@ -60,8 +60,9 @@ export const runShell: ShellRunner = (command, cwd, handlers) => {
       exit(code);
     }, SHELL_DRAIN_MS).unref();
   });
+  // シェルが終わったあとも、`cmd &` で裏に残したプロセスがグループに残りうるので送る
   const signal = (name: NodeJS.Signals) => {
-    if (exited || child.pid === undefined) return;
+    if (child.pid === undefined) return;
     try {
       if (process.platform === "win32") child.kill(name);
       else process.kill(-child.pid, name);

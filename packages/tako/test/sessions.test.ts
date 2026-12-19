@@ -673,4 +673,34 @@ describe("! コマンド", () => {
     shells[0]?.handlers.onExit(143);
     expect(events.length).toBe(count);
   });
+
+  it("止めても終わるまでは動いているとみなし、次のメッセージに付けない", async () => {
+    const { sessionId, query } = await start();
+    await query.nextInput();
+    const runId = await manager.runShell(sessionId, "slow");
+    shells[0]?.handlers.onOutput("stdout", "part\n");
+    manager.stopShell(sessionId, runId);
+    const entry = () =>
+      manager
+        .get(sessionId)
+        .then((snapshot) => snapshot.entries.find((item) => item.id === runId));
+    expect(await entry()).toMatchObject({ status: "running" });
+    manager.send(sessionId, "first");
+    expect(await query.nextInput()).toBe("first");
+    shells[0]?.handlers.onOutput("stdout", "rest\n");
+    shells[0]?.handlers.onExit(null);
+    expect(await entry()).toMatchObject({
+      status: "stopped",
+      stdout: "part\nrest\n",
+      sent: false,
+    });
+  });
+
+  it("閉じるときは、終わった `!` のプロセスグループも止める", async () => {
+    const { sessionId } = await start();
+    await manager.runShell(sessionId, "daemon &");
+    shells[0]?.handlers.onExit(0);
+    await manager.close(sessionId);
+    expect(shells[0]?.stops).toBe(1);
+  });
 });

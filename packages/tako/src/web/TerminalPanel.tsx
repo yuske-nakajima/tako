@@ -158,10 +158,13 @@ export function TerminalPanel({
           cols: view.cols,
           rows: view.rows,
         });
-        if (disposed) {
+        // 応答を待つ間に接続が変わっていたら、サーバーはもうこのターミナルを閉じている
+        const reconnected = currentConnectionId() !== ownConnection;
+        if (disposed || reconnected) {
           await callWithPageToken("terminal.close", {
             terminalId: result.terminalId,
-          });
+          }).catch(() => {});
+          if (!disposed) setStatus("exited");
           return;
         }
         terminalId = result.terminalId;

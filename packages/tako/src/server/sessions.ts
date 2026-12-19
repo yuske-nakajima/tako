@@ -71,6 +71,13 @@ class Session {
   closed = false;
   /** `!` で動かしているコマンド。 */
   readonly shells = new Map<string, ShellRun>();
+  /** 止める操作を受けた `!`。終わったときに stopped にする。 */
+  readonly stopRequested = new Set<string>();
+  /**
+   * 動かしたすべての `!`。`cmd &` で裏に残したプロセスは、シェルが終わったあとも
+   * 同じプロセスグループに残るので、閉じるときと tako を止めるときにまとめて止める。
+   */
+  readonly shellGroups: ShellRun[] = [];
   historyLoaded = false;
   /** 読み込み中の履歴。同時に読み込んで、あとから終わった読み込みが会話を上書きしないようにする。 */
   historyLoading: Promise<void> | null = null;
@@ -598,7 +605,7 @@ export class SessionManager {
     session.closing = true;
     session.closed = true;
     this.#closedSeq.set(session.id, session.seq);
-    for (const run of session.shells.values()) run.stop();
+    for (const run of session.shellGroups) run.stop();
     session.shells.clear();
     session.inbox?.end();
     session.query?.close();
@@ -645,10 +652,12 @@ export class SessionManager {
       },
       onExit: (exitCode) => {
         session.shells.delete(id);
+        const stopped = session.stopRequested.delete(id);
         if (current().status === "running")
-          update({ status: "exited", exitCode });
+          update({ status: stopped ? "stopped" : "exited", exitCode });
       },
     });
+    session.shellGroups.push(run);
     if (current().status === "running") session.shells.set(id, run);
     return id;
   }
@@ -657,12 +666,9 @@ export class SessionManager {
     const session = this.#get(sessionId);
     const run = session.shells.get(runId);
     if (!run) throw notFound();
-    const entry = session.transcript.get(runId);
-    if (entry?.kind === "shell" && entry.status === "running")
-      this.#emit(session, [
-        session.transcript.put({ ...entry, status: "stopped" }),
-      ]);
-    // 終わるまで残し、もう一度止める操作と、閉じるときの停止が届くようにする
+    // 終わるまでは running のままにする。次のメッセージに途中の出力を付けず、
+    // 画面の停止のボタンも残して、もう一度押すとすぐに止められるようにする
+    session.stopRequested.add(runId);
     run.stop();
   }
 
@@ -705,7 +711,7 @@ export class SessionManager {
     this.#shuttingDown = true;
     for (const session of this.#sessions.values()) {
       // tako が終わると SIGKILL を待つ時計も止まるので、2 回呼んですぐに止める
-      for (const run of session.shells.values()) {
+      for (const run of session.shellGroups) {
         run.stop();
         run.stop();
       }

@@ -39,6 +39,25 @@ describe.skipIf(process.platform === "win32")("runShell", () => {
     expect(output().stdout).toBe("started\n");
   });
 
+  it("シェルが終わったあとも、裏に残したプロセスを止められる", async () => {
+    const { handle, exited, output } = run("sleep 30 & echo $!");
+    expect(await exited).toBe(0);
+    const pid = Number(output().stdout.trim());
+    expect(() => process.kill(pid, 0)).not.toThrow();
+    handle.stop();
+    handle.stop();
+    await expect
+      .poll(() => {
+        try {
+          process.kill(pid, 0);
+          return "alive";
+        } catch {
+          return "gone";
+        }
+      })
+      .toBe("gone");
+  });
+
   it("SIGTERM を無視するコマンドも、待ってから止める", async () => {
     const { handle, exited, output } = run(
       "trap '' TERM; echo ready; while true; do sleep 0.1; done",
