@@ -8,9 +8,13 @@ const noop = () => {};
 export default defineCatalog<{ entry: Entry; forkable: boolean }>({
   title: "Conversation entry",
   description:
-    "One item in a conversation: the user's message, Claude's reply, a tool step, or a notice.",
+    "One item in a conversation: the user's message, Claude's reply, a tool step, a ! command, or a notice.",
   render: ({ entry, forkable }) => (
-    <EntryView entry={entry} onFork={forkable ? noop : undefined} />
+    <EntryView
+      entry={entry}
+      onFork={forkable ? noop : undefined}
+      onStopShell={noop}
+    />
   ),
   stories: [
     {
@@ -71,6 +75,55 @@ export default defineCatalog<{ entry: Entry; forkable: boolean }>({
           input: { command: "rm -r build" },
           status: "denied",
           output: "The user denied this.",
+        },
+        forkable: false,
+      },
+    },
+    {
+      name: "! command running",
+      args: {
+        entry: {
+          kind: "shell",
+          id: "r1",
+          command: "pnpm test --watch",
+          stdout: " RUN  v5.1.2\n ✓ test/date.test.ts (12 tests)\n",
+          stderr: "",
+          status: "running",
+          exitCode: null,
+          sent: false,
+        },
+        forkable: false,
+      },
+    },
+    {
+      name: "! command finished",
+      note: "The output goes to Claude with the next message.",
+      args: {
+        entry: {
+          kind: "shell",
+          id: "r2",
+          command: "git status --short",
+          stdout: " M src/date.ts\n?? test/date.test.ts\n",
+          stderr: "",
+          status: "exited",
+          exitCode: 0,
+          sent: false,
+        },
+        forkable: false,
+      },
+    },
+    {
+      name: "! command failed",
+      args: {
+        entry: {
+          kind: "shell",
+          id: "r3",
+          command: "cat missing.txt",
+          stdout: "",
+          stderr: "cat: missing.txt: No such file or directory\n",
+          status: "exited",
+          exitCode: 1,
+          sent: true,
         },
         forkable: false,
       },

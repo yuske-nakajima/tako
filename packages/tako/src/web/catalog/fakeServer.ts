@@ -23,7 +23,14 @@ class FakeSocket extends EventTarget {
   constructor() {
     super();
     FakeSocket.open.add(this);
-    queueMicrotask(() => this.dispatchEvent(new Event("open")));
+    queueMicrotask(() => {
+      this.dispatchEvent(new Event("open"));
+      this.dispatchEvent(
+        new MessageEvent("message", {
+          data: JSON.stringify({ type: "connection", connectionId: "catalog" }),
+        }),
+      );
+    });
   }
 
   close() {

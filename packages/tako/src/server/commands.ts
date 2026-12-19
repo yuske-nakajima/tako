@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { APP_VERSION } from "../meta.js";
@@ -12,6 +13,7 @@ import {
 import type { AgentSdk } from "./agent.js";
 import { CommandError } from "./command-error.js";
 import { DEFAULT_SETTING_SOURCES, type SessionManager } from "./sessions.js";
+import type { TerminalManager } from "./terminal.js";
 
 export { CommandError } from "./command-error.js";
 
@@ -23,6 +25,14 @@ export interface CommandContext {
   shutdown: () => Promise<void> | void;
   sessions: SessionManager;
   sdk: AgentSdk;
+  terminals: TerminalManager;
+  /** 画面の /ws の接続が開いているか。 */
+  isConnected: (connectionId: string) => boolean;
+  /**
+   * 起動ごとに作るトークン。`!` とターミナルは許可の確認を通らないので、
+   * Host と Origin の検証に加えて、画面に埋め込んだこのトークンを求める。
+   */
+  pageToken: string;
 }
 
 export interface Commands {
@@ -56,7 +66,13 @@ async function requireDirectory(cwd: string): Promise<string> {
 
 /** すべての操作を、入力の検証を含めて受け持つ。通信の方式には依存しない。 */
 export function createCommands(context: CommandContext): Commands {
-  const { sessions } = context;
+  const { sessions, terminals } = context;
+  const expected = Buffer.from(context.pageToken);
+  const requireToken = (token: string) => {
+    const given = Buffer.from(token);
+    if (given.length !== expected.length || !timingSafeEqual(given, expected))
+      throw new CommandError(RPC_ERROR.unauthorized, "Invalid page token");
+  };
   const handlers: Handlers = {
     "server.health": () => ({
       name: "tako",
@@ -75,6 +91,7 @@ export function createCommands(context: CommandContext): Commands {
     },
     "agent.status": async () => ({
       executable: await context.sdk.findExecutable(),
+      terminal: await terminals.available(),
     }),
     "session.list": () => sessions.list(),
     "session.start": async (params) => ({
@@ -108,6 +125,44 @@ export function createCommands(context: CommandContext): Commands {
     }),
     "session.close": async ({ sessionId }) => {
       await sessions.close(sessionId);
+      terminals.closeFor(sessionId);
+      return { ok: true };
+    },
+    "shell.run": async ({ sessionId, command, token }) => {
+      requireToken(token);
+      return { runId: await sessions.runShell(sessionId, command) };
+    },
+    "shell.stop": ({ sessionId, runId, token }) => {
+      requireToken(token);
+      sessions.stopShell(sessionId, runId);
+      return { ok: true };
+    },
+    "terminal.open": async ({ sessionId, connectionId, cols, rows, token }) => {
+      requireToken(token);
+      // 切れた接続に結び付けると、閉じる契機がなくなる
+      if (!context.isConnected(connectionId))
+        throw new CommandError(RPC_ERROR.notFound, "Connection not found");
+      return {
+        terminalId: await terminals.open(
+          { sessionId, connectionId },
+          sessions.cwdOf(sessionId),
+          { cols, rows },
+        ),
+      };
+    },
+    "terminal.write": ({ terminalId, data, token }) => {
+      requireToken(token);
+      terminals.write(terminalId, data);
+      return { ok: true };
+    },
+    "terminal.resize": ({ terminalId, cols, rows, token }) => {
+      requireToken(token);
+      terminals.resize(terminalId, cols, rows);
+      return { ok: true };
+    },
+    "terminal.close": ({ terminalId, token }) => {
+      requireToken(token);
+      terminals.close(terminalId);
       return { ok: true };
     },
     "session.stopTask": async ({ sessionId, taskId }) => {

@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import {
+  appendOutput,
+  formatShellResults,
+  runShell,
+  SHELL_OUTPUT_LIMIT,
+} from "../src/server/shell.js";
+import { splitShellResults } from "../src/server/transcript.js";
+
+function run(command: string) {
+  let stdout = "";
+  let stderr = "";
+  let resolveExit: (code: number | null) => void = () => {};
+  const exited = new Promise<number | null>((resolve) => {
+    resolveExit = resolve;
+  });
+  const handle = runShell(command, process.cwd(), {
+    onOutput: (stream, text) => {
+      if (stream === "stdout") stdout += text;
+      else stderr += text;
+    },
+    onExit: resolveExit,
+  });
+  return { handle, exited, output: () => ({ stdout, stderr }) };
+}
+
+describe.skipIf(process.platform === "win32")("runShell", () => {
+  it("cwd で動かし、出力と終わりの番号を返す", async () => {
+    const { exited, output } = run("echo out; echo err >&2; exit 3");
+    expect(await exited).toBe(3);
+    expect(output()).toEqual({ stdout: "out\n", stderr: "err\n" });
+  });
+
+  it("SIGTERM を無視するコマンドも、待ってから止める", async () => {
+    const { handle, exited, output } = run(
+      "trap '' TERM; echo ready; while true; do sleep 0.1; done",
+    );
+    await expect.poll(() => output().stdout).toBe("ready\n");
+    const started = Date.now();
+    handle.stop();
+    expect(await exited).toBeNull();
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1_500);
+  });
+
+  it("2 回目の停止は、すぐに止める", async () => {
+    const { handle, exited, output } = run(
+      "trap '' TERM; echo ready; while true; do sleep 0.1; done",
+    );
+    await expect.poll(() => output().stdout).toBe("ready\n");
+    const started = Date.now();
+    handle.stop();
+    handle.stop();
+    expect(await exited).toBeNull();
+    expect(Date.now() - started).toBeLessThan(1_500);
+  });
+});
+
+describe("出力の扱い", () => {
+  it("上限を超えた出力を切り詰め、そのあとは変えない", () => {
+    const full = appendOutput("", "a".repeat(SHELL_OUTPUT_LIMIT + 5));
+    expect(full.startsWith("a".repeat(SHELL_OUTPUT_LIMIT))).toBe(true);
+    expect(full).toContain("truncated");
+    expect(appendOutput(full, "more")).toBe(full);
+  });
+
+  it("送る形と、履歴から読み戻す形が対になる", () => {
+    const runs = [
+      { command: "ls", stdout: "a\nb\n", stderr: "" },
+      { command: "cat x", stdout: "", stderr: "no such file\n" },
+    ];
+    expect(splitShellResults(`${formatShellResults(runs)}hello`)).toEqual({
+      runs,
+      text: "hello",
+    });
+    expect(splitShellResults("plain")).toEqual({ runs: [], text: "plain" });
+  });
+});

@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SessionManager } from "../src/server/sessions.js";
+import { SHELL_OUTPUT_LIMIT, type ShellHandlers } from "../src/server/shell.js";
 import type { ServerEvent } from "../src/shared/rpc-contract.js";
 import {
   assistantText,
@@ -20,12 +21,31 @@ let events: ServerEvent[];
 let errors: unknown[];
 let manager: SessionManager;
 
+interface FakeShell {
+  command: string;
+  cwd: string;
+  handlers: ShellHandlers;
+  stopped: boolean;
+  stops: number;
+}
+let shells: FakeShell[];
+
 async function createManager(): Promise<SessionManager> {
   return SessionManager.create({
     sdk,
     storeFile,
     publish: (event) => events.push(event),
     logError: (error) => errors.push(error),
+    runShell: (command, cwd, handlers) => {
+      const shell = { command, cwd, handlers, stopped: false, stops: 0 };
+      shells.push(shell);
+      return {
+        stop: () => {
+          shell.stopped = true;
+          shell.stops += 1;
+        },
+      };
+    },
   });
 }
 
@@ -35,6 +55,7 @@ beforeEach(async () => {
   sdk = createFakeSdk();
   events = [];
   errors = [];
+  shells = [];
   manager = await createManager();
 });
 
@@ -531,5 +552,125 @@ describe("閉じる", () => {
     expect(await answer).toMatchObject({ behavior: "deny" });
     expect((await manager.list()).open).toEqual([]);
     await expect(manager.get(sessionId)).rejects.toThrow(/not found/);
+  });
+});
+
+describe("! コマンド", () => {
+  it("cwd で動かして出力を流し、結果を次のメッセージの先頭に付けて送る", async () => {
+    const { sessionId, query } = await start();
+    await query.nextInput();
+    const runId = await manager.runShell(sessionId, "git status");
+    const [shell] = shells;
+    expect(shell).toMatchObject({ command: "git status", cwd: directory });
+    shell?.handlers.onOutput("stdout", "clean\n");
+    shell?.handlers.onOutput("stderr", "warn\n");
+    expect((await manager.get(sessionId)).entries.at(-1)).toMatchObject({
+      kind: "shell",
+      id: runId,
+      stdout: "clean\n",
+      stderr: "warn\n",
+      status: "running",
+      sent: false,
+    });
+    expect(sdk.queries).toHaveLength(1);
+    expect(query.received).toHaveLength(1);
+
+    shell?.handlers.onExit(0);
+    manager.send(sessionId, "what changed?");
+    const sent = await query.nextInput();
+    expect(sent).toContain("<local-command-caveat>");
+    expect(sent).toContain(
+      "<bash-input>git status</bash-input>\n<bash-stdout>clean\n</bash-stdout><bash-stderr>warn\n</bash-stderr>",
+    );
+    expect(sent.endsWith("\n\nwhat changed?")).toBe(true);
+    const entries = (await manager.get(sessionId)).entries;
+    expect(entries.find((entry) => entry.id === runId)).toMatchObject({
+      status: "exited",
+      exitCode: 0,
+      sent: true,
+    });
+    expect(entries.at(-1)).toMatchObject({
+      kind: "user",
+      text: "what changed?",
+    });
+
+    manager.send(sessionId, "again");
+    expect(await query.nextInput()).toBe("again");
+  });
+
+  it("動いている間に送ったメッセージには付けず、終わったあとの次に付ける", async () => {
+    const { sessionId, query } = await start();
+    await query.nextInput();
+    await manager.runShell(sessionId, "sleep 9");
+    manager.send(sessionId, "first");
+    expect(await query.nextInput()).toBe("first");
+    shells[0]?.handlers.onExit(0);
+    manager.send(sessionId, "second");
+    expect(await query.nextInput()).toContain(
+      "<bash-input>sleep 9</bash-input>",
+    );
+  });
+
+  it("途中で止められ、閉じると動いているコマンドを止める", async () => {
+    const { sessionId } = await start();
+    const runId = await manager.runShell(sessionId, "sleep 9");
+    manager.stopShell(sessionId, runId);
+    expect(shells[0]?.stopped).toBe(true);
+    shells[0]?.handlers.onExit(null);
+    expect(
+      (await manager.get(sessionId)).entries.find((e) => e.id === runId),
+    ).toMatchObject({ status: "stopped" });
+    await manager.runShell(sessionId, "sleep 10");
+    await manager.close(sessionId);
+    expect(shells[1]?.stopped).toBe(true);
+  });
+
+  it("履歴に送った結果を、コマンドと文に分けて示す", async () => {
+    const { sessionId, query } = await start();
+    await query.nextInput();
+    await manager.runShell(sessionId, "ls");
+    shells[0]?.handlers.onOutput("stdout", "a\n");
+    shells[0]?.handlers.onExit(0);
+    manager.send(sessionId, "hi");
+    const sent = await query.nextInput();
+    await manager.shutdown();
+    sdk.histories.set(sessionId, [
+      { type: "user", uuid: "h1", message: { role: "user", content: sent } },
+    ]);
+    manager = await createManager();
+    expect((await manager.get(sessionId)).entries).toMatchObject([
+      { kind: "shell", command: "ls", stdout: "a\n", sent: true },
+      { kind: "user", text: "hi" },
+    ]);
+  });
+
+  it("止めても終わるまでは残し、もう一度止められる", async () => {
+    const { sessionId } = await start();
+    const runId = await manager.runShell(sessionId, "trap '' TERM; sleep 99");
+    manager.stopShell(sessionId, runId);
+    manager.stopShell(sessionId, runId);
+    expect(shells[0]?.stops).toBe(2);
+    shells[0]?.handlers.onExit(null);
+    expect(() => manager.stopShell(sessionId, runId)).toThrow(/not found/i);
+  });
+
+  it("上限を超えたあとの出力では、イベントを送らない", async () => {
+    const { sessionId } = await start();
+    await manager.runShell(sessionId, "yes");
+    shells[0]?.handlers.onOutput("stdout", "y".repeat(SHELL_OUTPUT_LIMIT + 1));
+    const count = events.length;
+    shells[0]?.handlers.onOutput("stdout", "y\n");
+    shells[0]?.handlers.onOutput("stderr", "");
+    expect(events.length).toBe(count);
+  });
+
+  it("閉じたあとのコマンドの出力と終わりは、イベントを送らない", async () => {
+    const { sessionId } = await start();
+    await manager.runShell(sessionId, "sleep 5; echo done");
+    await manager.close(sessionId);
+    const count = events.length;
+    shells[0]?.handlers.onOutput("stdout", "done\n");
+    shells[0]?.handlers.onExit(143);
+    expect(events.length).toBe(count);
   });
 });

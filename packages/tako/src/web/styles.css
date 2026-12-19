@@ -403,3 +403,43 @@ pre {
 .hljs-deletion {
   color: var(--tako-color-danger);
 }
+
+.shell-card {
+  padding: var(--tako-space-sm);
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-sm);
+}
+
+.shell-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tako-space-sm);
+  margin: 0;
+  font-size: var(--tako-font-size-sm);
+}
+
+.shell-command {
+  font-family: var(--tako-font-mono);
+}
+
+.shell-stderr {
+  color: var(--tako-color-danger);
+}
+
+.composer[data-shell] textarea {
+  font-family: var(--tako-font-mono);
+}
+
+.terminal-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tako-space-xs);
+}
+
+.terminal-view {
+  height: 18rem;
+  padding: var(--tako-space-xs);
+  background: var(--tako-color-surface);
+  border-radius: var(--tako-radius-sm);
+}

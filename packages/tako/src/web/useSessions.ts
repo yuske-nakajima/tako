@@ -146,7 +146,7 @@ export function useSession(
           .catch(() => {});
         return;
       }
-      if (event.sessionId !== sessionId) return;
+      if (event.type !== "session" || event.sessionId !== sessionId) return;
       if (!current) {
         queued.push(event);
         return;

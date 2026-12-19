@@ -3,6 +3,12 @@ import { type ServerEvent, serverEventSchema } from "../shared/rpc-contract.js";
 type Listener = (event: ServerEvent) => void;
 
 const listeners = new Set<Listener>();
+let connectionId: string | null = null;
+
+/** 今の /ws の接続の識別子。つなぐ前は null。 */
+export function currentConnectionId(): string | null {
+  return connectionId;
+}
 
 /** サーバーのイベントを受け取る。返した関数で受け取りをやめる。 */
 export function onServerEvent(listener: Listener): () => void {
@@ -21,5 +27,7 @@ export function dispatchServerEvent(data: unknown): void {
   }
   const parsed = serverEventSchema.safeParse(value);
   if (!parsed.success) return;
+  if (parsed.data.type === "connection")
+    connectionId = parsed.data.connectionId;
   for (const listener of listeners) listener(parsed.data);
 }

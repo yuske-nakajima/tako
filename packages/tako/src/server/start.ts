@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ import {
   writeRuntimeRecord,
 } from "./runtime-record.js";
 import { SessionManager } from "./sessions.js";
+import { TerminalManager } from "./terminal.js";
 
 const HOST = "127.0.0.1";
 const WINNER_TIMEOUT_MS = 2_000;
@@ -100,8 +101,16 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     publish: (event) => events.publish(event),
     logError: (error) => console.error(error),
   });
+  const terminals = new TerminalManager({
+    publish: (event) => events.publish(event),
+  });
+  events.onDisconnect((connectionId) =>
+    terminals.closeForConnection(connectionId),
+  );
+  const pageToken = randomBytes(32).toString("base64url");
   const app = await createApp({
     events,
+    pageToken,
     webRoot:
       options.webRoot ??
       fileURLToPath(new URL("../../dist/web", import.meta.url)),
@@ -109,6 +118,9 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
       instanceId,
       sessions,
       sdk,
+      terminals,
+      isConnected: (connectionId) => events.has(connectionId),
+      pageToken,
       shutdown: async () => {
         try {
           await close();
@@ -119,6 +131,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     }),
   });
   async function close() {
+    terminals.closeAll();
     await sessions.shutdown();
     await app.close();
     await removeRuntimeRecord(options.runtimeFile, instanceId);

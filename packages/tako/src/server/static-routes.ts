@@ -20,6 +20,7 @@ const CONTENT_TYPES: Record<string, string> = {
 export function registerStaticRoutes(
   app: FastifyInstance,
   webRoot: string,
+  pageToken: string,
 ): void {
   const files = readdirSync(webRoot, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
@@ -34,9 +35,28 @@ export function registerStaticRoutes(
         : `/${path.relative(webRoot, file).split(path.sep).join("/")}`;
     const type =
       CONTENT_TYPES[path.extname(file)] ?? "application/octet-stream";
-    const body = readFileSync(file);
-    app.get(url, async (_request, reply) =>
-      reply.type(type).header("x-content-type-options", "nosniff").send(body),
-    );
+    const body =
+      file === index
+        ? withPageToken(readFileSync(file, "utf8"), pageToken)
+        : readFileSync(file);
+    app.get(url, async (_request, reply) => {
+      reply.type(type).header("x-content-type-options", "nosniff");
+      // 起動ごとのトークンを含むので、ほかの起動の画面を残さない
+      if (file === index) reply.header("cache-control", "no-store");
+      return reply.send(body);
+    });
   }
+}
+
+/**
+ * `!` とターミナルの操作に要るトークンを、画面に埋め込む。
+ * 別のオリジンのページは、Origin の検証で /rpc に送れず、この HTML も読めない。
+ */
+function withPageToken(html: string, pageToken: string): string {
+  if (!/^[\w-]+$/.test(pageToken))
+    throw new Error("トークンに使えない文字があります");
+  const meta = `<meta name="tako-page-token" content="${pageToken}" />`;
+  if (!html.includes("</head>"))
+    throw new Error("index.html に head がありません");
+  return html.replace("</head>", `    ${meta}\n  </head>`);
 }

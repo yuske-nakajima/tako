@@ -4,52 +4,76 @@ import {
   permissionModeSchema,
 } from "../shared/rpc-contract.js";
 
+/** `!` で始まる文は、Claude に送らずにシェルで動かす。 */
+export function shellCommandOf(text: string): string | null {
+  const value = text.trim();
+  if (!value.startsWith("!")) return null;
+  const command = value.slice(1).trim();
+  return command || null;
+}
+
 /** 送る文の入力欄と、中断、許可のモードの切り替え。 */
 export function Composer({
   running,
   stopped,
   permissionMode,
+  terminal,
   onSend,
+  onShell,
   onInterrupt,
   onModeChange,
   onResume,
+  onOpenTerminal,
 }: {
   running: boolean;
   stopped: boolean;
   permissionMode: PermissionMode;
+  /** ターミナルを開ける。 */
+  terminal: boolean;
   onSend: (text: string) => Promise<void> | void;
+  onShell: (command: string) => Promise<void> | void;
   onInterrupt: () => void;
   onModeChange: (mode: PermissionMode) => void;
   onResume: () => void;
+  onOpenTerminal: () => void;
 }) {
   const [text, setText] = useState("");
+  const command = shellCommandOf(text);
+  // 止まっている間も `!` は動かせる。結果は再開したあとの最初のメッセージに付ける
+  const canSubmit = command !== null || (!stopped && text.trim() !== "");
 
   async function submit(event?: FormEvent) {
     event?.preventDefault();
-    const value = text.trim();
-    if (!value || stopped) return;
-    await onSend(value);
+    if (!canSubmit) return;
+    if (command !== null) await onShell(command);
+    else await onSend(text.trim());
     setText("");
   }
 
-  if (stopped)
-    return (
-      <div className="composer">
-        <p>The session is stopped.</p>
-        <button type="button" onClick={onResume}>
-          Resume
-        </button>
-      </div>
-    );
-
   return (
-    <form className="composer" onSubmit={submit}>
+    <form
+      className="composer"
+      data-shell={command !== null || undefined}
+      onSubmit={submit}
+    >
+      {stopped && (
+        <div className="actions">
+          <p>The session is stopped.</p>
+          <button type="button" onClick={onResume}>
+            Resume
+          </button>
+        </div>
+      )}
       <label className="composer-input">
         <span className="visually-hidden">Message</span>
         <textarea
           value={text}
           rows={3}
-          placeholder="Message Claude (⌘ + Enter to send)"
+          placeholder={
+            stopped
+              ? "Run a shell command with ! (⌘ + Enter to run)"
+              : "Message Claude, or run a shell command with ! (⌘ + Enter to send)"
+          }
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey))
@@ -58,7 +82,7 @@ export function Composer({
         />
       </label>
       <div className="actions">
-        <label>
+        <label hidden={stopped}>
           <span>Mode</span>
           <select
             value={permissionMode}
@@ -71,13 +95,18 @@ export function Composer({
             ))}
           </select>
         </label>
+        {terminal && (
+          <button type="button" onClick={onOpenTerminal}>
+            Terminal
+          </button>
+        )}
         {running && (
           <button type="button" onClick={onInterrupt}>
             Interrupt
           </button>
         )}
-        <button type="submit" disabled={!text.trim()}>
-          Send
+        <button type="submit" disabled={!canSubmit}>
+          {command !== null ? "Run" : "Send"}
         </button>
       </div>
     </form>
