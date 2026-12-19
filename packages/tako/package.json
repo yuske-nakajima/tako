@@ -1,6 +1,6 @@
 {
   "name": "@yuske-nakajima/tako",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A local host app that runs Claude sessions and adds generative UI through plugins.",
   "type": "module",
   "license": "MIT",
