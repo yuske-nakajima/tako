@@ -4,11 +4,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const revert = vi.fn();
 const animate = vi.fn((..._args: unknown[]) => ({ revert }));
+const createDrawable = vi.fn(
+  (targets: unknown, ..._range: number[]) => targets,
+);
 
 vi.mock("animejs", async (importOriginal) => ({
   ...(await importOriginal<typeof import("animejs")>()),
   animate,
-  svg: { createDrawable: (targets: unknown) => targets },
+  svg: { createDrawable },
 }));
 
 const { playHighlight, playStartup, playWaiting, prefersReducedMotion } =
@@ -49,6 +52,11 @@ describe.each(Object.entries(plays))("%s", (_name, play) => {
     stop();
     expect(revert).toHaveBeenCalledTimes(animate.mock.calls.length);
   });
+});
+
+it("起動の動きの足は描き終えた状態で作り、止めたときに足が消えない", () => {
+  playStartup(mark(), false);
+  expect(createDrawable).toHaveBeenCalledWith(expect.any(Array), 0, 1);
 });
 
 it("OS の動きを減らす設定を読む", () => {

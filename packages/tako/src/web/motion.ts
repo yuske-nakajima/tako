@@ -50,7 +50,8 @@ export function playStartup(mark: Element, reduced: boolean): Stop {
       duration: duration("long"),
       ease: ease("enter"),
     }),
-    animate(svg.createDrawable(legs), {
+    // 止めたときに描き終えた形へ戻るよう、描き終えた状態で作る
+    animate(svg.createDrawable(legs, 0, 1), {
       draw: ["0 0", "0 1"],
       duration: duration("long"),
       delay: stagger(duration("short") / 2, { start: duration("medium") }),
