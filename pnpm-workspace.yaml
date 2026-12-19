@@ -6,7 +6,9 @@ minimumReleaseAge: 10080
 # 範囲内に 7 日経った版がないとき、新しい版に逃がさずに失敗させる
 minimumReleaseAgeStrict: true
 # 依存のビルド用スクリプトは、ここに書いたものだけを動かす
-allowBuilds: {}
+allowBuilds:
+  # 配布済みのバイナリがない環境では、install でビルドする
+  node-pty: true
 # 依存の版はすべてここに書き、package.json からは catalog: で参照する。
 # 共有の依存チェックは出力全体で更新の有無を判定するため、調べる先を 1 つに集める
 catalog:
@@ -20,12 +22,16 @@ catalog:
   "@types/react-dom": 19.3.0
   "@types/ws": 8.18.2
   "@vitejs/plugin-react": 6.3.1
+  "@xterm/addon-fit": 0.11.0
+  "@xterm/xterm": 6.0.0
   animejs: 4.5.0
   fastify: 5.12.8
   highlight.js: 11.11.2
   jsdom: 31.0.1
   lowlight: 3.3.0
   mermaid: 12.4.1
+  # 1.1.0 は spawn-helper に実行の権限がなく、macOS で起動できない
+  node-pty: 1.2.0-beta.19
   react: 19.3.1
   react-dom: 19.3.1
   react-markdown: 10.1.0
