@@ -1,0 +1,443 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { SessionManager } from "../src/server/sessions.js";
+import type { ServerEvent } from "../src/shared/rpc-contract.js";
+import {
+  assistantText,
+  createFakeSdk,
+  type FakeSdk,
+  success,
+  toolResult,
+  toolUse,
+} from "./fake-agent.js";
+
+let directory: string;
+let storeFile: string;
+let sdk: FakeSdk;
+let events: ServerEvent[];
+let errors: unknown[];
+let manager: SessionManager;
+
+async function createManager(): Promise<SessionManager> {
+  return SessionManager.create({
+    sdk,
+    storeFile,
+    publish: (event) => events.push(event),
+    logError: (error) => errors.push(error),
+  });
+}
+
+beforeEach(async () => {
+  directory = await mkdtemp(path.join(os.tmpdir(), "tako-sessions-"));
+  storeFile = path.join(directory, "sessions.json");
+  sdk = createFakeSdk();
+  events = [];
+  errors = [];
+  manager = await createManager();
+});
+
+afterEach(async () => {
+  await manager.shutdown();
+  await rm(directory, { recursive: true, force: true });
+  expect(errors).toEqual([]);
+});
+
+/** イベントが届くまで、メッセージの処理を進める。 */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+async function start(prompt = "hello") {
+  const created = sdk.nextQuery();
+  const sessionId = await manager.start({
+    cwd: directory,
+    prompt,
+    permissionMode: "default",
+    settingSources: ["user", "project", "local"],
+  });
+  const query = await created;
+  return { sessionId, query };
+}
+
+describe("会話", () => {
+  it("1 つの query に続けて送り、ターンの終わりで待ちに戻る", async () => {
+    const { sessionId, query } = await start("first");
+    expect(await query.nextInput()).toBe("first");
+    expect(query.options).toMatchObject({
+      cwd: directory,
+      sessionId,
+      executable: "/usr/local/bin/claude",
+      settingSources: ["user", "project", "local"],
+    });
+    expect((await manager.get(sessionId)).state.status).toBe("running");
+
+    query.emit(assistantText("u1", "m1", "answer"));
+    query.emit(success);
+    await settle();
+    const snapshot = await manager.get(sessionId);
+    expect(snapshot.state.status).toBe("idle");
+    expect(snapshot.entries).toMatchObject([
+      { kind: "user", text: "first" },
+      { kind: "assistant", text: "answer", messageId: "u1" },
+    ]);
+
+    manager.send(sessionId, "second");
+    expect(await query.nextInput()).toBe("second");
+    expect(sdk.queries).toHaveLength(1);
+  });
+
+  it("応答の途中でも送れて、中断を SDK に伝える", async () => {
+    const { sessionId, query } = await start();
+    await query.nextInput();
+    manager.send(sessionId, "more");
+    expect(await query.nextInput()).toBe("more");
+    await manager.interrupt(sessionId);
+    expect(query.interrupts).toBe(1);
+  });
+
+  it("書いている途中の文を同じ項目に重ね、書き終えた文で置き換える", async () => {
+    const { sessionId, query } = await start();
+    query.emit({
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: { type: "message_start", message: { id: "m1" } },
+    });
+    query.emit({
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text" },
+      },
+    });
+    for (const text of ["Hel", "lo"])
+      query.emit({
+        type: "stream_event",
+        parent_tool_use_id: null,
+        event: {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text },
+        },
+      });
+    await settle();
+    expect((await manager.get(sessionId)).entries.at(-1)).toMatchObject({
+      kind: "assistant",
+      id: "m1:t0",
+      text: "Hello",
+      streaming: true,
+    });
+    query.emit(assistantText("u1", "m1", "Hello!"));
+    await settle();
+    const entries = (await manager.get(sessionId)).entries;
+    expect(entries.filter((entry) => entry.kind === "assistant")).toEqual([
+      {
+        kind: "assistant",
+        id: "m1:t0",
+        text: "Hello!",
+        streaming: false,
+        messageId: "u1",
+      },
+    ]);
+  });
+
+  it("イベントの番号を 1 つずつ増やし、画面が取りこぼしに気づけるようにする", async () => {
+    const { sessionId, query } = await start();
+    query.emit(assistantText("u1", "m1", "a"));
+    query.emit(success);
+    await settle();
+    const seqs = events
+      .filter((event) => event.type === "session")
+      .map((event) => event.seq);
+    expect(seqs).toEqual(seqs.map((_, index) => index + 1));
+    expect((await manager.get(sessionId)).seq).toBe(seqs.at(-1));
+  });
+});
+
+describe("ツールと許可の確認", () => {
+  it("許可、拒否、入力を直した許可を、そのまま SDK に返す", async () => {
+    const { sessionId, query } = await start();
+    const answers = [
+      query.ask("Bash", { command: "ls" }, "t1"),
+      query.ask("Bash", { command: "rm -r x" }, "t2"),
+      query.ask("Write", { path: "a.txt" }, "t3"),
+    ];
+    await settle();
+    const pending = (await manager.get(sessionId)).state.permissions;
+    expect(pending.map((request) => request.toolUseId)).toEqual([
+      "t1",
+      "t2",
+      "t3",
+    ]);
+    const [allow, deny, edit] = pending.map((request) => request.id);
+    manager.respond(sessionId, allow as string, { behavior: "allow" });
+    manager.respond(sessionId, deny as string, {
+      behavior: "deny",
+      message: "No",
+    });
+    manager.respond(sessionId, edit as string, {
+      behavior: "allow",
+      updatedInput: { path: "b.txt" },
+    });
+    expect(await Promise.all(answers)).toEqual([
+      { behavior: "allow" },
+      { behavior: "deny", message: "No" },
+      { behavior: "allow", updatedInput: { path: "b.txt" } },
+    ]);
+    expect((await manager.get(sessionId)).state.permissions).toEqual([]);
+  });
+
+  it("拒否したツールは、結果が失敗でも拒否として示す", async () => {
+    const { sessionId, query } = await start();
+    query.emit(toolUse("u1", "m1", "t1", "Bash", { command: "ls" }));
+    query.emit(toolUse("u2", "m2", "t2", "Bash", { command: "rm x" }));
+    const answer = query.ask("Bash", { command: "rm x" }, "t2");
+    await settle();
+    const [request] = (await manager.get(sessionId)).state.permissions;
+    manager.respond(sessionId, request?.id as string, {
+      behavior: "deny",
+      message: "No",
+    });
+    await answer;
+    query.emit(toolResult("t1", "file.txt"));
+    query.emit(toolResult("t2", "denied", true));
+    await settle();
+    const tools = (await manager.get(sessionId)).entries.filter(
+      (entry) => entry.kind === "tool",
+    );
+    expect(tools).toMatchObject([
+      { id: "t1", status: "success", output: "file.txt" },
+      { id: "t2", status: "denied" },
+    ]);
+  });
+
+  it("自動で許可されたツールも、実行の直前の通知で示す", async () => {
+    const { sessionId, query } = await start();
+    query.options.onToolStart("t9", "Read", { file_path: "a" });
+    const entries = (await manager.get(sessionId)).entries;
+    expect(entries.at(-1)).toMatchObject({
+      kind: "tool",
+      id: "t9",
+      name: "Read",
+      status: "running",
+    });
+  });
+
+  it("SDK が取り消した確認は、一覧から外す", async () => {
+    const { sessionId, query } = await start();
+    const controller = new AbortController();
+    const answer = query.ask("Bash", {}, "t1", controller.signal);
+    await settle();
+    controller.abort();
+    expect(await answer).toMatchObject({ behavior: "deny" });
+    expect((await manager.get(sessionId)).state.permissions).toEqual([]);
+  });
+});
+
+describe("再読み込みと再起動", () => {
+  it("確認待ちは、画面を開き直しても取得できる", async () => {
+    const { sessionId, query } = await start();
+    void query.ask("Bash", { command: "ls" }, "t1");
+    await settle();
+    expect((await manager.get(sessionId)).state.permissions).toHaveLength(1);
+    expect((await manager.list()).open[0]?.waiting).toBe(true);
+  });
+
+  it("tako を再起動しても、一覧、履歴、答えられなくなった確認が残る", async () => {
+    const { sessionId, query } = await start();
+    void query.ask("Bash", { command: "ls" }, "t1");
+    await settle();
+    await manager.shutdown();
+    const stored = JSON.parse(await readFile(storeFile, "utf8"));
+    expect(stored.sessions[0].permissions).toHaveLength(1);
+
+    sdk.histories.set(sessionId, [
+      { type: "user", uuid: "h1", message: { role: "user", content: "hello" } },
+      {
+        type: "assistant",
+        uuid: "h2",
+        message: { content: [{ type: "text", text: "hi" }] },
+      },
+    ]);
+    manager = await createManager();
+    const snapshot = await manager.get(sessionId);
+    expect(snapshot.state.status).toBe("stopped");
+    expect(snapshot.state.permissions).toMatchObject([
+      { toolUseId: "t1", stale: true },
+    ]);
+    expect(snapshot.entries).toMatchObject([
+      { kind: "user", text: "hello" },
+      { kind: "assistant", text: "hi", messageId: "h2" },
+    ]);
+    expect(() =>
+      manager.respond(sessionId, snapshot.state.permissions[0]?.id as string, {
+        behavior: "allow",
+      }),
+    ).toThrow(/Resume/);
+
+    const resumed = sdk.nextQuery();
+    await manager.resume(sessionId);
+    expect((await resumed).options.resume).toBe(sessionId);
+    expect((await manager.get(sessionId)).state).toMatchObject({
+      status: "idle",
+      permissions: [],
+    });
+  });
+
+  it("プロセスが落ちたセッションだけを止まった状態にし、再開で戻せる", async () => {
+    const first = await start("a");
+    const second = await start("b");
+    first.query.fail(new Error("boom"));
+    await settle();
+    expect((await manager.get(first.sessionId)).state).toMatchObject({
+      status: "stopped",
+      problem: { kind: "crashed", message: "boom" },
+    });
+    expect((await manager.get(second.sessionId)).state.status).toBe("running");
+    expect(() => manager.send(first.sessionId, "x")).toThrow(/stopped/);
+
+    const resumed = sdk.nextQuery();
+    await manager.resume(first.sessionId);
+    await resumed;
+    expect((await manager.get(first.sessionId)).state).toMatchObject({
+      status: "idle",
+      problem: null,
+    });
+  });
+});
+
+describe("ターミナルとの行き来", () => {
+  it("ターミナルで始めたセッションを、履歴ごと tako で続ける", async () => {
+    sdk.sessions = [
+      {
+        sessionId: "terminal-1",
+        summary: "from terminal",
+        lastModified: 1,
+        cwd: directory,
+      },
+    ];
+    sdk.histories.set("terminal-1", [
+      { type: "user", uuid: "h1", message: { role: "user", content: "hi" } },
+    ]);
+    expect((await manager.list()).past).toEqual([
+      {
+        id: "terminal-1",
+        cwd: directory,
+        title: "from terminal",
+        lastModified: 1,
+      },
+    ]);
+    const created = sdk.nextQuery();
+    await manager.resume("terminal-1");
+    const query = await created;
+    expect(query.options).toMatchObject({
+      resume: "terminal-1",
+      cwd: directory,
+    });
+    expect((await manager.get("terminal-1")).entries).toMatchObject([
+      { kind: "user", text: "hi" },
+    ]);
+    expect((await manager.list()).past).toEqual([]);
+  });
+
+  it("tako で始めたセッションは、tako が決めた識別子で SDK に保存させる", async () => {
+    const { sessionId, query } = await start();
+    expect(query.options.sessionId).toBe(sessionId);
+    expect(query.options.resume).toBeUndefined();
+  });
+});
+
+describe("枝分かれ", () => {
+  it("同じ返答から 2 つに分け、どちらからも同じ組を返す", async () => {
+    const { sessionId } = await start();
+    sdk.histories.set(sessionId, [
+      { type: "user", uuid: "h1", message: { role: "user", content: "q" } },
+      {
+        type: "assistant",
+        uuid: "h2",
+        message: { content: [{ type: "text", text: "a" }] },
+      },
+    ]);
+    const fork = await manager.fork(sessionId, "h2");
+    expect((await manager.get(fork)).entries).toMatchObject([
+      { kind: "user", text: "q" },
+      { kind: "assistant", text: "a" },
+    ]);
+    expect(manager.branches(sessionId)).toEqual([
+      { messageId: "h2", sessionIds: [sessionId, fork] },
+    ]);
+    expect(manager.branches(fork)).toEqual([
+      { messageId: `${fork}:h2`, sessionIds: [sessionId, fork] },
+    ]);
+  });
+});
+
+describe("未認証と claude がないとき", () => {
+  it("claude が見つからなければ、始めずに理由を返す", async () => {
+    sdk.executable = null;
+    await expect(
+      manager.start({
+        cwd: directory,
+        prompt: "x",
+        permissionMode: "default",
+        settingSources: [],
+      }),
+    ).rejects.toThrow(/not found/);
+    expect(sdk.queries).toEqual([]);
+  });
+
+  it("認証の失敗を、セッションの問題として示す", async () => {
+    const { sessionId, query } = await start();
+    query.emit({
+      ...assistantText("u1", "m1", "Invalid API key"),
+      error: "authentication_failed",
+    });
+    await settle();
+    expect((await manager.get(sessionId)).state.problem).toMatchObject({
+      kind: "unauthenticated",
+    });
+  });
+});
+
+describe("裏のタスク", () => {
+  it("一覧と進み具合を示し、止める操作を SDK に伝える", async () => {
+    const { sessionId, query } = await start();
+    query.emit({
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: [
+        { task_id: "k1", task_type: "local_bash", description: "npm test" },
+        { task_id: "k2", task_type: "watch", description: "x", ambient: true },
+      ],
+    });
+    query.emit({
+      type: "system",
+      subtype: "task_progress",
+      task_id: "k1",
+      description: "running 3 tests",
+    });
+    await settle();
+    expect((await manager.get(sessionId)).state.tasks).toEqual([
+      {
+        id: "k1",
+        type: "local_bash",
+        description: "npm test",
+        progress: "running 3 tests",
+      },
+    ]);
+    await manager.stopTask(sessionId, "k1");
+    expect(query.stoppedTasks).toEqual(["k1"]);
+  });
+});
+
+describe("閉じる", () => {
+  it("プロセスを止めて一覧から外し、落ちたものとして扱わない", async () => {
+    const { sessionId, query } = await start();
+    await manager.close(sessionId);
+    await settle();
+    expect(query.closed).toBe(true);
+    expect((await manager.list()).open).toEqual([]);
+    await expect(manager.get(sessionId)).rejects.toThrow(/not found/);
+  });
+});

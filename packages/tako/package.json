@@ -43,6 +43,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "catalog:",
     "@fastify/websocket": "catalog:",
     "fastify": "catalog:",
     "zod": "catalog:"
@@ -56,8 +57,12 @@
     "@yuske-nakajima/tako-plugin-kit": "workspace:*",
     "animejs": "catalog:",
     "jsdom": "catalog:",
+    "mermaid": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "react-markdown": "catalog:",
+    "rehype-highlight": "catalog:",
+    "remark-gfm": "catalog:",
     "vite": "catalog:",
     "ws": "catalog:"
   }

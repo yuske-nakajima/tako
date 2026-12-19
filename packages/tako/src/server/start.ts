@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { FastifyInstance } from "fastify";
+import { type AgentSdk, createAgentSdk } from "./agent.js";
 import { createApp } from "./app.js";
 import { createCommands } from "./commands.js";
+import { EventHub } from "./event-hub.js";
 import { probeServer, unresponsiveMessage } from "./probe.js";
 import {
   type RuntimeRecord,
@@ -12,6 +15,7 @@ import {
   withRuntimeLock,
   writeRuntimeRecord,
 } from "./runtime-record.js";
+import { SessionManager } from "./sessions.js";
 
 const HOST = "127.0.0.1";
 const WINNER_TIMEOUT_MS = 2_000;
@@ -24,6 +28,8 @@ export interface StartOptions {
   fallback: boolean;
   runtimeFile: string;
   webRoot?: string;
+  /** 省略時は実際の Agent SDK。 */
+  sdk?: AgentSdk;
   /** 停止の操作でサーバーを閉じたあとに呼ぶ。 */
   onShutdown?: () => void;
 }
@@ -85,12 +91,24 @@ function claim(
 /** サーバーを起動して記録を置く。すでに動いていれば、新しいほうを閉じて既存の記録を返す。 */
 export async function startServer(options: StartOptions): Promise<StartResult> {
   const instanceId = randomUUID();
+  const events = new EventHub();
+  const sdk = options.sdk ?? createAgentSdk();
+  const sessions = await SessionManager.create({
+    sdk,
+    // サーバーの記録と同じ場所に置き、開発中の起動を利用者の記録から分ける
+    storeFile: path.join(path.dirname(options.runtimeFile), "sessions.json"),
+    publish: (event) => events.publish(event),
+    logError: (error) => console.error(error),
+  });
   const app = await createApp({
+    events,
     webRoot:
       options.webRoot ??
       fileURLToPath(new URL("../../dist/web", import.meta.url)),
     commands: createCommands({
       instanceId,
+      sessions,
+      sdk,
       shutdown: async () => {
         try {
           await close();
@@ -101,6 +119,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     }),
   });
   async function close() {
+    await sessions.shutdown();
     await app.close();
     await removeRuntimeRecord(options.runtimeFile, instanceId);
   }

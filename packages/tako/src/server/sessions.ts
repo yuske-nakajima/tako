@@ -1,0 +1,557 @@
+import { randomUUID } from "node:crypto";
+import {
+  type Entry,
+  type ForkOrigin,
+  type PastSession,
+  type PermissionMode,
+  type PermissionRequest,
+  RPC_ERROR,
+  type ServerEvent,
+  type SessionProblem,
+  type SessionSnapshot,
+  type SessionState,
+  type SessionSummary,
+  type SettingSource,
+} from "../shared/rpc-contract.js";
+import type {
+  AgentQuery,
+  AgentSdk,
+  AgentUserMessage,
+  PermissionDecision,
+} from "./agent.js";
+import { CommandError } from "./command-error.js";
+import { Inbox } from "./inbox.js";
+import {
+  readSessions,
+  type StoredSession,
+  writeSessions,
+} from "./session-store.js";
+import { Transcript } from "./transcript.js";
+
+/** ターミナルの claude と同じく、利用者の設定をすべて読む。 */
+export const DEFAULT_SETTING_SOURCES: SettingSource[] = [
+  "user",
+  "project",
+  "local",
+];
+
+const TITLE_LIMIT = 80;
+
+interface PendingPermission {
+  request: PermissionRequest;
+  resolve: (decision: PermissionDecision) => void;
+}
+
+class Session {
+  readonly id: string;
+  readonly cwd: string;
+  title: string;
+  forkOf: ForkOrigin | null;
+  permissionMode: PermissionMode;
+  readonly settingSources: SettingSource[];
+  status: SessionState["status"] = "stopped";
+  problem: SessionProblem | null = null;
+  readonly transcript = new Transcript();
+  /** 答えを待っている確認と、tako の再起動で答えられなくなった確認。 */
+  readonly permissions = new Map<string, PendingPermission>();
+  query: AgentQuery | null = null;
+  inbox: Inbox<AgentUserMessage> | null = null;
+  /** 利用者が止めた。プロセスの終わりを、落ちたものとして扱わない。 */
+  closing = false;
+  historyLoaded = false;
+  seq = 0;
+
+  constructor(stored: StoredSession) {
+    this.id = stored.id;
+    this.cwd = stored.cwd;
+    this.title = stored.title;
+    this.forkOf = stored.forkOf;
+    this.permissionMode = stored.permissionMode;
+    this.settingSources = stored.settingSources;
+    for (const request of stored.permissions)
+      this.permissions.set(request.id, {
+        request: { ...request, stale: true },
+        resolve: () => {},
+      });
+  }
+
+  stored(): StoredSession {
+    return {
+      id: this.id,
+      cwd: this.cwd,
+      title: this.title,
+      forkOf: this.forkOf,
+      permissionMode: this.permissionMode,
+      settingSources: this.settingSources,
+      permissions: [...this.permissions.values()].map(({ request }) => request),
+    };
+  }
+
+  state(): SessionState {
+    return {
+      status: this.status,
+      problem: this.problem,
+      permissionMode: this.permissionMode,
+      permissions: [...this.permissions.values()].map(({ request }) => request),
+      tasks: this.transcript.tasks(),
+    };
+  }
+
+  summary(): SessionSummary {
+    return {
+      id: this.id,
+      cwd: this.cwd,
+      title: this.title,
+      status: this.status,
+      waiting: [...this.permissions.values()].some(
+        ({ request }) => !request.stale,
+      ),
+      forkOf: this.forkOf,
+    };
+  }
+}
+
+export interface SessionManagerOptions {
+  sdk: AgentSdk;
+  /** 開いたセッションの記録を置くファイル。 */
+  storeFile: string;
+  publish: (event: ServerEvent) => void;
+  logError: (error: unknown) => void;
+}
+
+function titleOf(prompt: string): string {
+  const line = prompt.trim().split("\n")[0] ?? "";
+  return line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT)}…` : line;
+}
+
+function userMessage(text: string): AgentUserMessage {
+  return {
+    type: "user",
+    message: { role: "user", content: text },
+    parent_tool_use_id: null,
+  };
+}
+
+function notFound(): CommandError {
+  return new CommandError(RPC_ERROR.notFound, "Session not found");
+}
+
+/**
+ * tako で開いたセッションを持ち、SDK の query を生かし続ける。
+ * 画面を閉じてもセッションは続き、状態の変化はイベントで画面に送る。
+ */
+export class SessionManager {
+  readonly #options: SessionManagerOptions;
+  readonly #sessions = new Map<string, Session>();
+  #saving: Promise<void> = Promise.resolve();
+  /** tako の停止で止めている。確認待ちを、次の起動のために記録に残す。 */
+  #shuttingDown = false;
+
+  private constructor(options: SessionManagerOptions) {
+    this.#options = options;
+  }
+
+  /** 記録を読み込む。記録にあるセッションは、プロセスが動いていない状態で並ぶ。 */
+  static async create(options: SessionManagerOptions): Promise<SessionManager> {
+    const manager = new SessionManager(options);
+    for (const stored of await readSessions(options.storeFile))
+      manager.#sessions.set(stored.id, new Session(stored));
+    return manager;
+  }
+
+  #get(sessionId: string): Session {
+    const session = this.#sessions.get(sessionId);
+    if (!session) throw notFound();
+    return session;
+  }
+
+  #save(): Promise<void> {
+    const sessions = [...this.#sessions.values()].map((session) =>
+      session.stored(),
+    );
+    this.#saving = this.#saving
+      .catch(() => {})
+      .then(() => writeSessions(this.#options.storeFile, sessions))
+      .catch(this.#options.logError);
+    return this.#saving;
+  }
+
+  /** 保存の書き込みが終わるまで待つ。 */
+  flush(): Promise<void> {
+    return this.#saving;
+  }
+
+  #emit(
+    session: Session,
+    entries: Entry[],
+    { state = false, reset = false } = {},
+  ): void {
+    if (entries.length === 0 && !state && !reset) return;
+    session.seq += 1;
+    this.#options.publish({
+      type: "session",
+      sessionId: session.id,
+      seq: session.seq,
+      entries,
+      state: state ? session.state() : null,
+      reset,
+    });
+    if (state) this.#options.publish({ type: "sessions" });
+  }
+
+  async #executable(): Promise<string> {
+    const executable = await this.#options.sdk.findExecutable();
+    if (!executable)
+      throw new CommandError(
+        RPC_ERROR.conflict,
+        "Claude Code (claude) was not found in PATH",
+      );
+    return executable;
+  }
+
+  #launch(
+    session: Session,
+    executable: string,
+    mode: { sessionId: string } | { resume: string },
+  ): void {
+    const inbox = new Inbox<AgentUserMessage>();
+    session.inbox = inbox;
+    session.closing = false;
+    session.problem = null;
+    session.status = "idle";
+    // 再開すると、前のプロセスで待っていた確認には答えられない
+    for (const [id, pending] of session.permissions)
+      if (pending.request.stale) session.permissions.delete(id);
+    const query = this.#options.sdk.query(inbox, {
+      cwd: session.cwd,
+      permissionMode: session.permissionMode,
+      settingSources: session.settingSources,
+      executable,
+      ...mode,
+      canUseTool: (ask) => this.#ask(session, ask),
+      onToolStart: (toolUseId, toolName, input) =>
+        this.#emit(
+          session,
+          session.transcript.toolStarted(toolUseId, toolName, input),
+        ),
+    });
+    session.query = query;
+    void this.#consume(session, query);
+  }
+
+  async #consume(session: Session, query: AgentQuery): Promise<void> {
+    let failure: unknown = null;
+    try {
+      for await (const message of query) {
+        const update = session.transcript.apply(message);
+        let state = update.tasks !== null;
+        if (update.turnEnded && session.status === "running") {
+          session.status = "idle";
+          state = true;
+        }
+        if (update.problem) {
+          session.problem = update.problem;
+          state = true;
+        }
+        this.#emit(session, update.entries, { state });
+      }
+    } catch (error) {
+      failure = error;
+    }
+    // 再開で新しい query に入れ替わったあとに、前の query の終わりを反映しない
+    if (session.query !== query || this.#shuttingDown) return;
+    session.query = null;
+    session.inbox = null;
+    session.status = "stopped";
+    session.transcript.clearTasks();
+    const entries = session.transcript.closeStreaming();
+    for (const [id, pending] of session.permissions) {
+      pending.resolve({ behavior: "deny", message: "The session stopped." });
+      session.permissions.delete(id);
+    }
+    if (!session.closing && !session.problem) {
+      const message =
+        failure instanceof Error
+          ? failure.message
+          : "Claude Code exited unexpectedly.";
+      session.problem = { kind: "crashed", message };
+      entries.push(session.transcript.notice("error", message));
+    }
+    this.#emit(session, entries, { state: true });
+    void this.#save();
+  }
+
+  #ask(
+    session: Session,
+    ask: Parameters<Parameters<AgentSdk["query"]>[1]["canUseTool"]>[0],
+  ): Promise<PermissionDecision> {
+    const request: PermissionRequest = {
+      id: randomUUID(),
+      toolName: ask.toolName,
+      toolUseId: ask.toolUseId,
+      input: ask.input,
+      title: ask.title,
+      description: ask.description,
+      stale: false,
+    };
+    return new Promise<PermissionDecision>((resolve) => {
+      const settle = (decision: PermissionDecision) => {
+        if (!session.permissions.delete(request.id)) return;
+        resolve(decision);
+        this.#emit(session, [], { state: true });
+        void this.#save();
+      };
+      session.permissions.set(request.id, { request, resolve: settle });
+      ask.signal.addEventListener(
+        "abort",
+        () => settle({ behavior: "deny", message: "Cancelled." }),
+        { once: true },
+      );
+      this.#emit(session, [], { state: true });
+      void this.#save();
+    });
+  }
+
+  async start(params: {
+    cwd: string;
+    prompt: string;
+    permissionMode: PermissionMode;
+    settingSources: SettingSource[];
+  }): Promise<string> {
+    const executable = await this.#executable();
+    const session = new Session({
+      id: randomUUID(),
+      cwd: params.cwd,
+      title: titleOf(params.prompt),
+      forkOf: null,
+      permissionMode: params.permissionMode,
+      settingSources: params.settingSources,
+      permissions: [],
+    });
+    session.historyLoaded = true;
+    this.#sessions.set(session.id, session);
+    this.#launch(session, executable, { sessionId: session.id });
+    this.#sendTo(session, params.prompt);
+    await this.#save();
+    return session.id;
+  }
+
+  async #loadHistory(session: Session): Promise<void> {
+    const messages = await this.#options.sdk.getSessionMessages(
+      session.id,
+      session.cwd,
+    );
+    session.transcript.loadHistory(messages);
+    session.historyLoaded = true;
+  }
+
+  /** 止まったセッションか、tako の外で始めたセッションを、続けられる状態にする。 */
+  async resume(sessionId: string): Promise<string> {
+    let session = this.#sessions.get(sessionId);
+    if (session?.query) return sessionId;
+    if (!session) {
+      const info = (await this.#options.sdk.listSessions()).find(
+        (item) => item.sessionId === sessionId,
+      );
+      if (!info?.cwd) throw notFound();
+      session = new Session({
+        id: sessionId,
+        cwd: info.cwd,
+        title: info.summary,
+        forkOf: null,
+        permissionMode: "default",
+        settingSources: DEFAULT_SETTING_SOURCES,
+        permissions: [],
+      });
+      this.#sessions.set(sessionId, session);
+    }
+    const executable = await this.#executable();
+    await this.#loadHistory(session);
+    this.#launch(session, executable, { resume: sessionId });
+    this.#emit(session, session.transcript.entries(), {
+      state: true,
+      reset: true,
+    });
+    await this.#save();
+    return sessionId;
+  }
+
+  async get(sessionId: string): Promise<SessionSnapshot> {
+    const session = this.#get(sessionId);
+    if (!session.historyLoaded) await this.#loadHistory(session);
+    return {
+      summary: session.summary(),
+      state: session.state(),
+      entries: session.transcript.entries(),
+      seq: session.seq,
+    };
+  }
+
+  #sendTo(session: Session, text: string): void {
+    if (!session.inbox)
+      throw new CommandError(RPC_ERROR.conflict, "The session is stopped");
+    const entry = session.transcript.addUser(randomUUID(), text);
+    session.inbox.push(userMessage(text));
+    session.status = "running";
+    this.#emit(session, [entry], { state: true });
+  }
+
+  send(sessionId: string, text: string): void {
+    this.#sendTo(this.#get(sessionId), text);
+  }
+
+  #live(sessionId: string): { session: Session; query: AgentQuery } {
+    const session = this.#get(sessionId);
+    if (!session.query)
+      throw new CommandError(RPC_ERROR.conflict, "The session is stopped");
+    return { session, query: session.query };
+  }
+
+  async interrupt(sessionId: string): Promise<void> {
+    const { session, query } = this.#live(sessionId);
+    await query.interrupt();
+    this.#emit(session, [session.transcript.notice("info", "Interrupted.")]);
+  }
+
+  async setPermissionMode(
+    sessionId: string,
+    mode: PermissionMode,
+  ): Promise<PermissionMode> {
+    const { session, query } = this.#live(sessionId);
+    session.permissionMode = (await query.setPermissionMode(mode)) ?? mode;
+    this.#emit(session, [], { state: true });
+    await this.#save();
+    return session.permissionMode;
+  }
+
+  respond(
+    sessionId: string,
+    requestId: string,
+    decision: PermissionDecision,
+  ): void {
+    const session = this.#get(sessionId);
+    const pending = session.permissions.get(requestId);
+    if (!pending) throw notFound();
+    if (pending.request.stale)
+      throw new CommandError(
+        RPC_ERROR.conflict,
+        "The request ended when tako stopped. Resume the session.",
+      );
+    if (decision.behavior === "deny" && pending.request.toolUseId)
+      this.#emit(
+        session,
+        session.transcript.markDenied(pending.request.toolUseId),
+      );
+    pending.resolve(decision);
+  }
+
+  async fork(sessionId: string, messageId: string): Promise<string> {
+    const source = this.#get(sessionId);
+    const forkId = await this.#options.sdk.forkSession(
+      source.id,
+      source.cwd,
+      messageId,
+    );
+    const history = await this.#options.sdk.getSessionMessages(
+      forkId,
+      source.cwd,
+    );
+    // 枝の起点の返答を、元のセッションでの識別子にそろえる
+    const root =
+      source.forkOf && source.forkOf.localMessageId === messageId
+        ? source.forkOf
+        : null;
+    const session = new Session({
+      id: forkId,
+      cwd: source.cwd,
+      title: source.title,
+      forkOf: {
+        sessionId: root?.sessionId ?? source.id,
+        messageId: root?.messageId ?? messageId,
+        localMessageId: history.at(-1)?.uuid ?? null,
+      },
+      permissionMode: source.permissionMode,
+      settingSources: source.settingSources,
+      permissions: [],
+    });
+    this.#sessions.set(forkId, session);
+    await this.resume(forkId);
+    return forkId;
+  }
+
+  branches(sessionId: string): { messageId: string; sessionIds: string[] }[] {
+    const session = this.#get(sessionId);
+    const all = [...this.#sessions.values()];
+    const group = (origin: string, messageId: string) => [
+      origin,
+      ...all
+        .filter(
+          (item) =>
+            item.forkOf?.sessionId === origin &&
+            item.forkOf.messageId === messageId,
+        )
+        .map((item) => item.id),
+    ];
+    const points: { messageId: string; sessionIds: string[] }[] = [];
+    if (session.forkOf?.localMessageId)
+      points.push({
+        messageId: session.forkOf.localMessageId,
+        sessionIds: group(session.forkOf.sessionId, session.forkOf.messageId),
+      });
+    const own = new Set(
+      all
+        .filter((item) => item.forkOf?.sessionId === session.id)
+        .map((item) => item.forkOf?.messageId ?? ""),
+    );
+    for (const messageId of own)
+      points.push({ messageId, sessionIds: group(session.id, messageId) });
+    return points;
+  }
+
+  async close(sessionId: string): Promise<void> {
+    const session = this.#get(sessionId);
+    session.closing = true;
+    session.inbox?.end();
+    session.query?.close();
+    this.#sessions.delete(sessionId);
+    this.#options.publish({ type: "sessions" });
+    await this.#save();
+  }
+
+  async stopTask(sessionId: string, taskId: string): Promise<void> {
+    await this.#live(sessionId).query.stopTask(taskId);
+  }
+
+  async list(): Promise<{ open: SessionSummary[]; past: PastSession[] }> {
+    const open = [...this.#sessions.values()].map((session) =>
+      session.summary(),
+    );
+    let past: PastSession[] = [];
+    try {
+      past = (await this.#options.sdk.listSessions())
+        .filter((info) => !this.#sessions.has(info.sessionId))
+        .map((info) => ({
+          id: info.sessionId,
+          cwd: info.cwd,
+          title: info.summary,
+          lastModified: info.lastModified,
+        }));
+    } catch (error) {
+      this.#options.logError(error);
+    }
+    return { open, past };
+  }
+
+  /** すべてのプロセスを止める。記録は残すので、次の起動で止まったセッションとして並ぶ。 */
+  async shutdown(): Promise<void> {
+    this.#shuttingDown = true;
+    for (const session of this.#sessions.values()) {
+      session.closing = true;
+      session.inbox?.end();
+      session.query?.close();
+    }
+    // 開いたセッションがなければ、記録のファイルを作らない
+    if (this.#sessions.size > 0) await this.#save();
+    else await this.#saving;
+  }
+}
