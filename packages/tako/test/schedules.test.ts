@@ -79,6 +79,7 @@ let errors: unknown[];
 let failStart: Error | null;
 let manager: ScheduleManager;
 let closeListeners: ((sessionId: string, snapshot: SessionSnapshot) => void)[];
+let forkListeners: ((sourceId: string, forkId: string) => void)[];
 
 function snapshotOf(run: FakeRun): SessionSnapshot {
   return {
@@ -161,6 +162,9 @@ const sessions: ScheduleSessions = {
   onClose(listener) {
     closeListeners.push(listener);
   },
+  onFork(listener) {
+    forkListeners.push(listener);
+  },
 };
 
 function create(): Promise<ScheduleManager> {
@@ -191,6 +195,7 @@ beforeEach(async () => {
   errors = [];
   failStart = null;
   closeListeners = [];
+  forkListeners = [];
   manager = await create();
 });
 
@@ -368,9 +373,25 @@ describe("ScheduleManager", () => {
     await manager.create(DAILY);
     now = local(2026, 12, 16, 9, 0);
     await manager.tick();
-    expect(manager.scheduledSessions()).toEqual(
-      new Map([["s1", ["Read", "Bash"]]]),
-    );
+    expect(manager.scheduledSessions()).toEqual({
+      listed: new Set(["s1"]),
+      tools: new Map([["s1", ["Read", "Bash"]]]),
+    });
+  });
+
+  it("回のセッションの枝も、回のツールに絞り、過去の一覧には並べる", async () => {
+    await manager.create(DAILY);
+    now = local(2026, 12, 16, 9, 0);
+    await manager.tick();
+    for (const listener of forkListeners) listener("s1", "fork-1");
+    for (const listener of forkListeners) listener("mine", "fork-2");
+    expect(manager.scheduledSessions()).toEqual({
+      listed: new Set(["s1"]),
+      tools: new Map([
+        ["s1", ["Read", "Bash"]],
+        ["fork-1", ["Read", "Bash"]],
+      ]),
+    });
   });
 
   it("予定のツールを書き換えても消しても、回のセッションは始めたときのツールを保つ", async () => {
@@ -381,9 +402,10 @@ describe("ScheduleManager", () => {
     await manager.delete(id);
     await manager.stop();
     manager = await create();
-    expect(manager.scheduledSessions()).toEqual(
-      new Map([["s1", ["Read", "Bash"]]]),
-    );
+    expect(manager.scheduledSessions()).toEqual({
+      listed: new Set(),
+      tools: new Map([["s1", ["Read", "Bash"]]]),
+    });
   });
 
   it("覚えておく回のセッションは、古いものから忘れる", async () => {
@@ -394,7 +416,7 @@ describe("ScheduleManager", () => {
       if (run) run.state = { status: "idle" };
       await manager.tick();
     }
-    const sessions = manager.scheduledSessions();
+    const sessions = manager.scheduledSessions().tools;
     expect(sessions.size).toBe(SCHEDULE_SESSION_LIMIT);
     expect(sessions.has("s1")).toBe(false);
     expect(sessions.has(`s${SCHEDULE_SESSION_LIMIT + 2}`)).toBe(true);

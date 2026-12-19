@@ -15,7 +15,11 @@ import {
 import { CommandError } from "./command-error.js";
 import { nextRunAfter } from "./schedule-time.js";
 import { writeJsonFile } from "./session-store.js";
-import { DEFAULT_SETTING_SOURCES, type SessionActivity } from "./sessions.js";
+import {
+  DEFAULT_SETTING_SOURCES,
+  type ScheduledSessions,
+  type SessionActivity,
+} from "./sessions.js";
 
 /** 1 つの予定に残す、新しい順の回の数。 */
 export const SCHEDULE_RUN_LIMIT = 20;
@@ -40,6 +44,7 @@ export interface ScheduleSessions {
   onClose(
     listener: (sessionId: string, snapshot: SessionSnapshot) => void,
   ): void;
+  onFork(listener: (sourceId: string, forkId: string) => void): void;
 }
 
 export interface ScheduleManagerOptions {
@@ -139,6 +144,9 @@ export class ScheduleManager {
     options.sessions.onClose((sessionId, snapshot) =>
       manager.#sessionClosed(sessionId, snapshot),
     );
+    options.sessions.onFork((sourceId, forkId) =>
+      manager.#forked(sourceId, forkId),
+    );
     const now = manager.#now();
     const stored = await manager.#read();
     for (const [sessionId, tools] of stored.sessionTools)
@@ -234,9 +242,23 @@ export class ScheduleManager {
   }
 
   /** 記録に残る回のセッションと、その予定の使えるツール。 */
-  /** 回のセッションと、始めたときの使えるツール。予定を消しても、開き直したときに絞り続ける。 */
-  scheduledSessions(): Map<string, string[] | null> {
-    return new Map(this.#sessionTools);
+  /**
+   * 記録に残る回のセッションと、回とその枝の使えるツール。
+   * ツールは予定を消しても残し、開き直したときに絞り続ける。
+   */
+  scheduledSessions(): ScheduledSessions {
+    const listed = new Set<string>();
+    for (const schedule of this.#schedules.values())
+      for (const run of schedule.runs)
+        if (run.sessionId) listed.add(run.sessionId);
+    return { listed, tools: new Map(this.#sessionTools) };
+  }
+
+  /** 回のセッションの枝も、回のツールに絞る。 */
+  #forked(sourceId: string, forkId: string): void {
+    if (!this.#sessionTools.has(sourceId)) return;
+    this.#rememberSession(forkId, this.#sessionTools.get(sourceId) ?? null);
+    void this.#save();
   }
 
   #rememberSession(sessionId: string, tools: string[] | null): void {
