@@ -225,6 +225,17 @@ describe("ツールと許可の確認", () => {
     expect((await manager.get(sessionId)).state.permissions).toEqual([]);
   });
 
+  it("起動の回数と、許可を求めた回数を数える", async () => {
+    const { sessionId, query } = await start();
+    expect(manager.activity(sessionId)).toEqual({
+      launches: 1,
+      permissionsAsked: 0,
+    });
+    void query.ask("Bash", { command: "ls" }, "t1");
+    await settle();
+    expect(manager.activity(sessionId).permissionsAsked).toBe(1);
+  });
+
   it("拒否したツールは、結果が失敗でも拒否として示す", async () => {
     const { sessionId, query } = await start();
     query.emit(toolUse("u1", "m1", "t1", "Bash", { command: "ls" }));

@@ -64,6 +64,10 @@ class Session {
   /** 利用者が閉じた。再開の途中で閉じたときに、あとから起動しない。 */
   closed = false;
   historyLoaded = false;
+  /** プロセスを起動した回数。利用者が開き直したかを、定期実行が見分ける。 */
+  launches = 0;
+  /** このプロセスで許可を求めた回数。 */
+  permissionsAsked = 0;
   /** 読み込み中の履歴。同時に読み込んで、あとから終わった読み込みが会話を上書きしないようにする。 */
   historyLoading: Promise<void> | null = null;
   seq = 0;
@@ -252,6 +256,8 @@ export class SessionManager {
   ): void {
     const inbox = new Inbox<AgentUserMessage>();
     session.inbox = inbox;
+    session.launches += 1;
+    session.permissionsAsked = 0;
     session.closing = false;
     session.problem = null;
     session.status = "idle";
@@ -345,6 +351,7 @@ export class SessionManager {
         return;
       }
       session.permissions.set(request.id, { request, resolve: settle });
+      session.permissionsAsked += 1;
       ask.signal.addEventListener(
         "abort",
         () => settle({ behavior: "deny", message: "Cancelled." }),
@@ -443,6 +450,15 @@ export class SessionManager {
     });
     await this.#save();
     return session.id;
+  }
+
+  /** 定期実行が、終わった回のセッションを閉じてよいか見分けるための数。 */
+  activity(sessionId: string): { launches: number; permissionsAsked: number } {
+    const session = this.#get(sessionId);
+    return {
+      launches: session.launches,
+      permissionsAsked: session.permissionsAsked,
+    };
   }
 
   async get(sessionId: string): Promise<SessionSnapshot> {

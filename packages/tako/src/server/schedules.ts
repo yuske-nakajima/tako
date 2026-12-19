@@ -35,6 +35,7 @@ export interface ScheduleSessions {
     title: string;
   }): Promise<string>;
   get(sessionId: string): Promise<SessionSnapshot>;
+  activity(sessionId: string): { launches: number; permissionsAsked: number };
   close(sessionId: string): Promise<void>;
 }
 
@@ -110,8 +111,8 @@ export class ScheduleManager {
   #timer: NodeJS.Timeout | null = null;
   #ticking: Promise<void> | null = null;
   #saving: Promise<void> = Promise.resolve();
-  /** 確認待ちになった回。利用者が答えに入ったので、終わってもセッションを閉じない。 */
-  readonly #answered = new Set<string>();
+  /** 回を始めたときの、セッションのプロセスの起動回数。違えば利用者が開き直している。 */
+  readonly #launches = new Map<string, number>();
 
   private constructor(options: ScheduleManagerOptions) {
     this.#options = options;
@@ -131,11 +132,13 @@ export class ScheduleManager {
           schedule.frequency,
           now,
         ).toISOString();
-      // セッションを始める前に止まった回は、追える相手がない
+      // tako が止まるとセッションのプロセスも終わるので、動いていた回は続かない
       for (const run of schedule.runs)
-        if (isActive(run) && !run.sessionId) {
+        if (isActive(run)) {
           run.status = "failed";
-          run.reason = "tako stopped before the run started";
+          run.reason = run.sessionId
+            ? "tako stopped before the run finished"
+            : "tako stopped before the run started";
         }
       manager.#schedules.set(schedule.id, schedule);
     }
@@ -349,8 +352,15 @@ export class ScheduleManager {
     }
   }
 
+  /** 古い回から消す。動いている回は追い続けるため消さない。 */
   #record(schedule: Schedule, run: ScheduleRun): void {
-    schedule.runs = [run, ...schedule.runs].slice(0, SCHEDULE_RUN_LIMIT);
+    const runs = [run, ...schedule.runs];
+    while (runs.length > SCHEDULE_RUN_LIMIT) {
+      const oldest = runs.findLastIndex((item) => !isActive(item));
+      if (oldest < 0) break;
+      runs.splice(oldest, 1);
+    }
+    schedule.runs = runs;
   }
 
   async #run(schedule: Schedule): Promise<ScheduleRun> {
@@ -364,7 +374,7 @@ export class ScheduleManager {
     };
     this.#record(schedule, run);
     try {
-      run.sessionId = await this.#options.sessions.start({
+      const sessionId = await this.#options.sessions.start({
         cwd: schedule.cwd,
         prompt: schedule.prompt,
         permissionMode: "default",
@@ -372,6 +382,11 @@ export class ScheduleManager {
         tools: schedule.tools,
         title: schedule.name,
       });
+      run.sessionId = sessionId;
+      this.#launches.set(
+        run.id,
+        this.#options.sessions.activity(sessionId).launches,
+      );
     } catch (error) {
       run.status = "failed";
       run.reason = reasonOf(error);
@@ -383,11 +398,21 @@ export class ScheduleManager {
   async #follow(run: ScheduleRun): Promise<boolean> {
     if (!run.sessionId) return false;
     let snapshot: SessionSnapshot;
+    let activity: { launches: number; permissionsAsked: number };
     try {
       snapshot = await this.#options.sessions.get(run.sessionId);
+      activity = this.#options.sessions.activity(run.sessionId);
     } catch {
+      this.#launches.delete(run.id);
       run.status = "failed";
       run.reason = "The session was closed before it finished";
+      return true;
+    }
+    if (activity.launches !== this.#launches.get(run.id)) {
+      // 止まったセッションを利用者が開き直した。回のプロセスは終わっている
+      this.#launches.delete(run.id);
+      run.status = "failed";
+      run.reason = "The session stopped before the run finished";
       return true;
     }
     const { state } = snapshot;
@@ -395,7 +420,6 @@ export class ScheduleManager {
     const failure = state.problem?.message ?? turnError(snapshot);
     if (state.permissions.some((request) => !request.stale)) {
       run.status = "waiting";
-      this.#answered.add(run.id);
     } else if (state.status === "running" || state.tasks.length > 0) {
       // 裏で動いている作業が残るうちは、終わったとみなさない
       run.status = "running";
@@ -404,13 +428,14 @@ export class ScheduleManager {
       run.reason = failure;
       run.result = lastReply(snapshot);
       // 終わった回のプロセスは残さない。会話は、過去のセッションの一覧から開ける。
-      // 利用者が加わった会話は、利用者が閉じるまで残す
-      if (!this.#answered.has(run.id) && !userJoined(snapshot))
+      // 確認に答えたり話しかけたりした会話は、利用者が閉じるまで残す
+      if (activity.permissionsAsked === 0 && !userJoined(snapshot))
         await this.#options.sessions.close(run.sessionId).catch((error) => {
           this.#options.logError(error);
         });
-      this.#answered.delete(run.id);
+      this.#launches.delete(run.id);
     } else {
+      this.#launches.delete(run.id);
       run.status = "failed";
       run.reason = failure ?? "The session stopped";
     }

@@ -63,6 +63,8 @@ interface FakeRun {
   reply: string | null;
   /** 予定の文のあとに続く項目。 */
   extra: Entry[];
+  launches: number;
+  permissionsAsked: number;
   closed: boolean;
 }
 
@@ -84,6 +86,8 @@ const sessions: ScheduleSessions = {
       state: { status: "running" },
       reply: null,
       extra: [],
+      launches: 1,
+      permissionsAsked: 0,
       closed: false,
     };
     started.push(run);
@@ -127,6 +131,11 @@ const sessions: ScheduleSessions = {
       seq: 0,
     };
     return snapshot;
+  },
+  activity(sessionId) {
+    const run = started.find((item) => item.id === sessionId);
+    if (!run || run.closed) throw new Error("Session not found");
+    return { launches: run.launches, permissionsAsked: run.permissionsAsked };
   },
   async close(sessionId) {
     const run = started.find((item) => item.id === sessionId);
@@ -221,6 +230,7 @@ describe("ScheduleManager", () => {
     await manager.tick();
     const [run] = started;
     if (!run) throw new Error("no run");
+    run.permissionsAsked = 1;
     run.state = {
       status: "running",
       permissions: [
@@ -458,6 +468,7 @@ describe("ScheduleManager", () => {
     await manager.tick();
     const [answered] = started;
     if (!answered) throw new Error("no run");
+    answered.permissionsAsked = 1;
     answered.state = {
       permissions: [
         {
@@ -486,6 +497,62 @@ describe("ScheduleManager", () => {
     await manager.tick();
     expect(manager.list()[0]?.runs[0]?.status).toBe("done");
     expect(joined.closed).toBe(false);
+  });
+
+  it("確認に答えたのが確かめる間のことでも、セッションを閉じない", async () => {
+    await manager.create(DAILY);
+    now = local(2026, 12, 16, 9, 0);
+    await manager.tick();
+    const [run] = started;
+    if (!run) throw new Error("no run");
+    run.permissionsAsked = 1;
+    run.state = { status: "idle" };
+    await manager.tick();
+    expect(manager.list()[0]?.runs[0]?.status).toBe("done");
+    expect(run.closed).toBe(false);
+  });
+
+  it("止まったセッションを利用者が開き直したら、回を失敗にして閉じない", async () => {
+    await manager.create(DAILY);
+    now = local(2026, 12, 16, 9, 0);
+    await manager.tick();
+    const [run] = started;
+    if (!run) throw new Error("no run");
+    run.launches = 2;
+    run.state = { status: "idle" };
+    await manager.tick();
+    expect(manager.list()[0]?.runs[0]).toMatchObject({
+      status: "failed",
+      reason: "The session stopped before the run finished",
+    });
+    expect(run.closed).toBe(false);
+  });
+
+  it("確認待ちが長く続いても、動いている回を記録から外さず、重ねて始めない", async () => {
+    await manager.create({
+      ...DAILY,
+      frequency: { kind: "interval", minutes: 5 },
+    });
+    for (let step = 1; step <= SCHEDULE_RUN_LIMIT + 5; step += 1) {
+      now = new Date(local(2026, 12, 16, 8, 0).getTime() + step * 5 * 60_000);
+      await manager.tick();
+    }
+    const runs = manager.list()[0]?.runs ?? [];
+    expect(started).toHaveLength(1);
+    expect(runs).toHaveLength(SCHEDULE_RUN_LIMIT);
+    expect(runs.at(-1)).toMatchObject({ status: "running", sessionId: "s1" });
+  });
+
+  it("tako が止まったときに動いていた回は、起動し直したときに失敗にする", async () => {
+    await manager.create(DAILY);
+    now = local(2026, 12, 16, 9, 0);
+    await manager.tick();
+    await manager.stop();
+    manager = await create();
+    expect(manager.list()[0]?.runs[0]).toMatchObject({
+      status: "failed",
+      reason: "tako stopped before the run finished",
+    });
   });
 
   it("記録を書けなくても止まらず、失敗を知らせる", async () => {
