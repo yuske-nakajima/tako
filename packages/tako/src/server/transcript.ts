@@ -46,7 +46,10 @@ const AUTH_ERRORS = new Set([
 /** 1 つのメッセージを組み立てた結果。 */
 export interface TranscriptUpdate {
   entries: Entry[];
-  /** ターンが終わった。 */
+  /**
+   * ターンが終わり、利用者が送ってまだ始まっていない文が残っていない。
+   * 続けて送った文は 1 つのターンにまとまることがあるので、送った数ではなく result の残りの数で決める。
+   */
   turnEnded: boolean;
   problem: SessionProblem | null;
   tasks: BackgroundTask[] | null;
@@ -269,7 +272,10 @@ export class Transcript {
           this.#toolResults(blocksOf(message.message), changed);
         break;
       case "result": {
-        turnEnded = true;
+        turnEnded = !(
+          typeof message.queued_turn_count === "number" &&
+          message.queued_turn_count > 0
+        );
         changed.push(...this.closeStreaming());
         if (message.subtype !== "success" || message.is_error === true) {
           const errors = Array.isArray(message.errors)

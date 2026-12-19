@@ -86,13 +86,13 @@ describe("会話", () => {
     expect(sdk.queries).toHaveLength(1);
   });
 
-  it("続けて送った文の結果がすべて届くまで、動いている状態を保つ", async () => {
+  it("まだ始まっていない文が残る result では、動いている状態を保つ", async () => {
     const { sessionId, query } = await start("a");
     manager.send(sessionId, "b");
-    query.emit(success);
+    query.emit({ ...success, queued_turn_count: 1 });
     await settle();
     expect((await manager.get(sessionId)).state.status).toBe("running");
-    query.emit(success);
+    query.emit({ ...success, queued_turn_count: 0 });
     await settle();
     expect((await manager.get(sessionId)).state.status).toBe("idle");
   });
@@ -510,6 +510,17 @@ describe("裏のタスク", () => {
 });
 
 describe("閉じる", () => {
+  it("閉じてから再開しても、イベントの番号を戻さない", async () => {
+    const { sessionId } = await start();
+    const before = (await manager.get(sessionId)).seq;
+    await manager.close(sessionId);
+    sdk.sessions = [
+      { sessionId, summary: "x", lastModified: 1, cwd: directory },
+    ];
+    await manager.resume(sessionId);
+    expect((await manager.get(sessionId)).seq).toBeGreaterThan(before);
+  });
+
   it("プロセスを止めて一覧から外し、落ちたものとして扱わない", async () => {
     const { sessionId, query } = await start();
     const answer = query.ask("Bash", { command: "ls" }, "t1");

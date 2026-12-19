@@ -62,8 +62,6 @@ class Session {
   closing = false;
   /** 利用者が閉じた。再開の途中で閉じたときに、あとから起動しない。 */
   closed = false;
-  /** 送ったが、まだ結果の届いていない文の数。0 になったら待ちに戻る。 */
-  pendingTurns = 0;
   historyLoaded = false;
   /** 読み込み中の履歴。同時に読み込んで、あとから終わった読み込みが会話を上書きしないようにする。 */
   historyLoading: Promise<void> | null = null;
@@ -173,6 +171,11 @@ export class SessionManager {
   readonly #sessions = new Map<string, Session>();
   /** 再開の途中のセッション。同時の再開で、プロセスを 2 つ起動しないようにする。 */
   readonly #resuming = new Map<string, Promise<string>>();
+  /**
+   * 閉じたセッションの最後のイベントの番号。閉じてから再開しても番号を戻さず、
+   * 開いたままの画面が新しいイベントを古いものとして捨てないようにする。
+   */
+  readonly #closedSeq = new Map<string, number>();
   #saving: Promise<void> = Promise.resolve();
   /** tako の停止で止めている。確認待ちを、次の起動のために記録に残す。 */
   #shuttingDown = false;
@@ -275,12 +278,9 @@ export class SessionManager {
       for await (const message of query) {
         const update = session.transcript.apply(message);
         let state = update.tasks !== null;
-        if (update.turnEnded) {
-          session.pendingTurns = Math.max(0, session.pendingTurns - 1);
-          if (session.pendingTurns === 0 && session.status === "running") {
-            session.status = "idle";
-            state = true;
-          }
+        if (update.turnEnded && session.status === "running") {
+          session.status = "idle";
+          state = true;
         }
         if (update.problem) {
           session.problem = update.problem;
@@ -296,7 +296,6 @@ export class SessionManager {
     session.query = null;
     session.inbox = null;
     session.status = "stopped";
-    session.pendingTurns = 0;
     session.transcript.clearTasks();
     const entries = session.transcript.closeStreaming();
     for (const [id, pending] of session.permissions) {
@@ -427,6 +426,8 @@ export class SessionManager {
     const executable = await this.#executable();
     await this.#loadHistory(session);
     if (session.closed || this.#shuttingDown) throw notFound();
+    session.seq = Math.max(session.seq, this.#closedSeq.get(session.id) ?? 0);
+    this.#closedSeq.delete(session.id);
     this.#sessions.set(session.id, session);
     this.#launch(session, executable, { resume: session.id });
     this.#emit(session, session.transcript.entries(), {
@@ -453,7 +454,6 @@ export class SessionManager {
       throw new CommandError(RPC_ERROR.conflict, "The session is stopped");
     const entry = session.transcript.addUser(randomUUID(), text);
     session.inbox.push(userMessage(text));
-    session.pendingTurns += 1;
     session.status = "running";
     this.#emit(session, [entry], { state: true });
   }
@@ -573,6 +573,7 @@ export class SessionManager {
     const session = this.#get(sessionId);
     session.closing = true;
     session.closed = true;
+    this.#closedSeq.set(session.id, session.seq);
     session.inbox?.end();
     session.query?.close();
     this.#sessions.delete(sessionId);

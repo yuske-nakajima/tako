@@ -48,6 +48,8 @@ export function App() {
   const lists = useSessionLists(connection);
   const [selected, select] = useSelectedSession();
   const [executable, setExecutable] = useState<string | null | undefined>();
+  // 再開のたびに増やし、同じセッションを選んだままでも読み直させる
+  const [resumed, setResumed] = useState(0);
 
   useEffect(() => {
     if (connection === null) return;
@@ -86,6 +88,7 @@ export function App() {
             try {
               await rpcCall("session.resume", { sessionId });
               select(sessionId);
+              setResumed((count) => count + 1);
             } catch {}
           }}
         />
@@ -93,7 +96,7 @@ export function App() {
       <main className="main">
         {selected ? (
           <SessionPane
-            key={selected}
+            key={`${selected}:${resumed}`}
             sessionId={selected}
             connection={connection}
             onNavigate={select}
