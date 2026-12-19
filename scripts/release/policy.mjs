@@ -125,20 +125,3 @@ export function publicationAction(status, metadata, artifact) {
     );
   return "skip";
 }
-
-/**
- * CI を起動してよいリリース PR かを確かめ、ブランチとコミットを返す。
- * @throws {Error} このリポジトリの、開いているリリース PR でないとき
- */
-export function releasePullRequest(pr, repository) {
-  if (
-    pr.state !== "open" ||
-    pr.base?.ref !== "main" ||
-    pr.head?.repo?.full_name !== repository ||
-    !SHA_PATTERN.test(pr.head?.sha ?? "") ||
-    !pr.head?.ref?.startsWith("release-please--") ||
-    !pr.labels?.some((label) => label.name === "autorelease: pending")
-  )
-    throw new Error("このリポジトリの、開いているリリース PR ではありません");
-  return { branch: pr.head.ref, sha: pr.head.sha };
-}

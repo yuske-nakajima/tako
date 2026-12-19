@@ -5,7 +5,8 @@
 
 ```text
 通常の PR を main へ squash マージ
-  → リリース PR の作成・更新と、そのコミットの CI
+  → リリース PR の作成・更新
+  → リリース PR の CI を承認し、成功を待つ
   → リリース PR をマージ
   → GitHub Release の下書きとタグを、パッケージごとに作成
   → タグのコミットで検証し、tarball を作る
@@ -16,8 +17,12 @@
 
 1. リリース PR の版と `CHANGELOG.md` を確かめます。1 つのリリース PR に、版が上がるパッケージがすべて入ります
 2. 文章を直すときは、リリース PR のブランチの `CHANGELOG.md` を直します。GitHub Release の本文はこのファイルから作ります。main に別の変更が入るとリリース PR は作り直されるため、マージの直前に直します
-3. CI の成功を確かめて、リリース PR をマージします
-4. Actions の Release の成功、npm の版、GitHub Release の公開を確かめます
+3. リリース PR のマージ欄で「Approve workflows to run」を押し、CI の成功を待ちます。リリース PR は `GITHUB_TOKEN` で作られるため、その CI は承認されるまで動きません
+4. CI の成功を確かめて、リリース PR をマージします
+5. Actions の Release の成功、npm の版、GitHub Release の公開を確かめます
+
+CI の承認は、run ごとに要ります。release-please がリリース PR に新しいコミットを積んだときは、マージの前に最新のコミットの CI を承認し直します。
+承認した CI が失敗したときは、run を再実行するか、原因を直す通常の PR を main にマージします。後者では release-please がリリース PR を更新するので、新しいコミットの CI を承認します。
 
 npm への公開では、次のことを確かめてから進みます。
 
@@ -65,7 +70,7 @@ npm の Trusted Publisher は、公開済みのパッケージにだけ登録で
 ## GitHub と npm の設定
 
 GitHub の Settings → Actions → General で「Allow GitHub Actions to create and approve pull requests」を有効にします。
-リリース PR の作成に使います。`GITHUB_TOKEN` で作った PR は CI を起動しないため、Release の workflow がコミットを指定して CI を起動します。
+release-please が `GITHUB_TOKEN` でリリース PR を作るのに使います。CI の承認には使いません。
 
 npm では、2 つのパッケージの Settings → Trusted Publisher に、それぞれ次を登録します。
 
