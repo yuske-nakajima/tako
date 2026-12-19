@@ -37,6 +37,8 @@ export interface AgentQueryOptions {
   resume?: string;
   permissionMode: PermissionMode;
   settingSources: SettingSource[];
+  /** 使える組み込みのツール。null は Claude Code の既定のまま。 */
+  tools: string[] | null;
   executable: string;
   canUseTool: (ask: PermissionAsk) => Promise<PermissionDecision>;
   /** ツールを実行する直前に、自動で許可したものも含めて呼ぶ。 */
@@ -119,6 +121,7 @@ export function createAgentSdk(): AgentSdk {
             pathToClaudeCodeExecutable: options.executable,
             permissionMode: options.permissionMode,
             settingSources: options.settingSources,
+            ...(options.tools ? { tools: options.tools } : {}),
             includePartialMessages: true,
             ...(options.sessionId ? { sessionId: options.sessionId } : {}),
             ...(options.resume ? { resume: options.resume } : {}),

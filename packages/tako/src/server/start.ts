@@ -15,6 +15,7 @@ import {
   withRuntimeLock,
   writeRuntimeRecord,
 } from "./runtime-record.js";
+import { ScheduleManager } from "./schedules.js";
 import { SessionManager } from "./sessions.js";
 
 const HOST = "127.0.0.1";
@@ -100,6 +101,12 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     publish: (event) => events.publish(event),
     logError: (error) => console.error(error),
   });
+  const schedules = await ScheduleManager.create({
+    storeFile: path.join(path.dirname(options.runtimeFile), "schedules.json"),
+    sessions,
+    publish: (event) => events.publish(event),
+    logError: (error) => console.error(error),
+  });
   const app = await createApp({
     events,
     webRoot:
@@ -108,6 +115,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     commands: createCommands({
       instanceId,
       sessions,
+      schedules,
       sdk,
       shutdown: async () => {
         try {
@@ -119,6 +127,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     }),
   });
   async function close() {
+    await schedules.stop();
     await sessions.shutdown();
     await app.close();
     await removeRuntimeRecord(options.runtimeFile, instanceId);
@@ -134,7 +143,11 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     }
     const record = { instanceId, pid: process.pid, port };
     const existing = await claim(options.runtimeFile, record);
-    if (!existing) return { record, close };
+    if (!existing) {
+      // 同時に起動して負けたサーバーが、同じ予定を動かさないよう、残ったときだけ始める
+      schedules.start();
+      return { record, close };
+    }
     await app.close();
     return { record: existing, close: null };
   } catch (error) {

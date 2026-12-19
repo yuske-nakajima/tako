@@ -1,6 +1,7 @@
 import type {
   Entry,
   PermissionRequest,
+  Schedule,
   SessionSnapshot,
   SessionState,
   SessionSummary,
@@ -121,6 +122,70 @@ export function sampleSnapshot(
 }
 
 /** 画面全体の見本に答える偽のサーバー。開いたセッション 1 つと、ターミナルで始めたセッション 1 つを持つ。 */
+/** 定期実行の見本。回の記録は、動いた順の新しいほうが先。 */
+export function sampleSchedules(): Schedule[] {
+  return [
+    {
+      id: "d1",
+      name: "Morning dependency check",
+      prompt: "Check for outdated dependencies and summarize what to update.",
+      cwd: SAMPLE_CWD,
+      tools: ["Read", "Grep", "Bash"],
+      frequency: { kind: "daily", time: "09:00" },
+      enabled: true,
+      plugin: null,
+      nextRunAt: "2026-12-20T00:00:00.000Z",
+      runs: [
+        {
+          id: "r3",
+          startedAt: "2026-12-19T00:00:00.000Z",
+          status: "waiting",
+          sessionId: "s1",
+          result: null,
+          reason: null,
+        },
+        {
+          id: "r2",
+          startedAt: "2026-12-18T00:00:00.000Z",
+          status: "done",
+          sessionId: "s2",
+          result: "All dependencies are up to date except `vite` (8.1 → 8.2).",
+          reason: null,
+        },
+        {
+          id: "r1",
+          startedAt: "2026-12-17T00:00:00.000Z",
+          status: "failed",
+          sessionId: "s3",
+          result: null,
+          reason: "authentication_failed",
+        },
+      ],
+    },
+    {
+      id: "d2",
+      name: "Weekly report",
+      prompt: "Write a summary of this week's merged pull requests.",
+      cwd: SAMPLE_CWD,
+      tools: null,
+      frequency: { kind: "weekly", day: 5, time: "17:30" },
+      enabled: false,
+      plugin: "example-reports",
+      nextRunAt: null,
+      runs: [
+        {
+          id: "r4",
+          startedAt: "2026-12-12T08:30:00.000Z",
+          status: "skipped",
+          sessionId: null,
+          result: null,
+          reason: "The previous run has not finished",
+        },
+      ],
+    },
+  ];
+}
+
 export function appHandlers({
   executable,
   state,
@@ -157,5 +222,8 @@ export function appHandlers({
     "session.start": () => ({ sessionId: "s1" }),
     "permission.respond": () => ({ ok: true as const }),
     "session.stopTask": () => ({ ok: true as const }),
+    "schedule.list": () => ({ schedules: sampleSchedules() }),
+    "schedule.update": () => ({ ok: true as const }),
+    "schedule.run": () => ({ runId: "r5" }),
   };
 }

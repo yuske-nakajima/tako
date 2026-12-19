@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { rpcCall } from "../shared/rpc-client.js";
 import { NewSessionForm } from "./NewSessionForm.js";
+import { SchedulesPane } from "./SchedulesPane.js";
 import { SessionList } from "./SessionList.js";
 import { SessionPane } from "./SessionPane.js";
 import { SetupNotice } from "./SetupNotice.js";
@@ -9,6 +10,7 @@ import { type ServerStatus, useServerStatus } from "./useServerStatus.js";
 import { useSessionLists } from "./useSessions.js";
 
 const SESSION_HASH = /^#\/session\/(.+)$/;
+const SCHEDULES_HASH = "#/schedules";
 
 function statusText(status: ServerStatus): string {
   switch (status.state) {
@@ -21,24 +23,43 @@ function statusText(status: ServerStatus): string {
   }
 }
 
-function sessionFromHash(): string | null {
+type Route =
+  | { view: "session"; sessionId: string }
+  | { view: "schedules" }
+  | { view: "none" };
+
+function routeFromHash(): Route {
+  if (window.location.hash === SCHEDULES_HASH) return { view: "schedules" };
   const match = SESSION_HASH.exec(window.location.hash);
-  return match?.[1] ? decodeURIComponent(match[1]) : null;
+  return match?.[1]
+    ? { view: "session", sessionId: decodeURIComponent(match[1]) }
+    : { view: "none" };
 }
 
-/** 選んだセッションは URL の hash に持ち、再読み込みしても同じセッションを開く。 */
-function useSelectedSession(): [string | null, (id: string | null) => void] {
-  const [selected, setSelected] = useState(sessionFromHash);
+function hashOf(route: Route): string {
+  switch (route.view) {
+    case "session":
+      return `/session/${encodeURIComponent(route.sessionId)}`;
+    case "schedules":
+      return SCHEDULES_HASH.slice(1);
+    case "none":
+      return "";
+  }
+}
+
+/** 開いている画面は URL の hash に持ち、再読み込みしても同じ画面を開く。 */
+function useRoute(): [Route, (route: Route) => void] {
+  const [route, setRoute] = useState(routeFromHash);
   useEffect(() => {
-    const update = () => setSelected(sessionFromHash());
+    const update = () => setRoute(routeFromHash());
     window.addEventListener("hashchange", update);
     return () => window.removeEventListener("hashchange", update);
   }, []);
-  const select = useCallback((id: string | null) => {
-    window.location.hash = id ? `/session/${encodeURIComponent(id)}` : "";
-    setSelected(id);
+  const navigate = useCallback((next: Route) => {
+    window.location.hash = hashOf(next);
+    setRoute(next);
   }, []);
-  return [selected, select];
+  return [route, navigate];
 }
 
 export function App() {
@@ -46,7 +67,20 @@ export function App() {
   const connected = status.state === "connected";
   const connection = connected ? status.connection : null;
   const lists = useSessionLists(connection);
-  const [selected, select] = useSelectedSession();
+  const [route, navigate] = useRoute();
+  const selected = route.view === "session" ? route.sessionId : null;
+  const select = useCallback(
+    (sessionId: string | null) =>
+      navigate(sessionId ? { view: "session", sessionId } : { view: "none" }),
+    [navigate],
+  );
+  const resume = async (sessionId: string) => {
+    try {
+      await rpcCall("session.resume", { sessionId });
+      select(sessionId);
+      setResumed((count) => count + 1);
+    } catch {}
+  };
   const [executable, setExecutable] = useState<string | null | undefined>();
   // 再開のたびに増やし、同じセッションを選んだままでも読み直させる
   const [resumed, setResumed] = useState(0);
@@ -84,14 +118,15 @@ export function App() {
           past={lists.past}
           selected={selected}
           onSelect={select}
-          onResume={async (sessionId) => {
-            try {
-              await rpcCall("session.resume", { sessionId });
-              select(sessionId);
-              setResumed((count) => count + 1);
-            } catch {}
-          }}
+          onResume={resume}
         />
+        <button
+          type="button"
+          aria-current={route.view === "schedules" ? "page" : undefined}
+          onClick={() => navigate({ view: "schedules" })}
+        >
+          Scheduled runs
+        </button>
       </aside>
       <main className="main">
         {selected ? (
@@ -101,6 +136,8 @@ export function App() {
             connection={connection}
             onNavigate={select}
           />
+        ) : route.view === "schedules" ? (
+          <SchedulesPane connection={connection} onOpenSession={resume} />
         ) : (
           <p className="muted">Start a session or pick one from the list.</p>
         )}

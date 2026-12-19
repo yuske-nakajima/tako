@@ -51,6 +51,7 @@ class Session {
   forkOf: ForkOrigin | null;
   permissionMode: PermissionMode;
   readonly settingSources: SettingSource[];
+  readonly tools: string[] | null;
   status: SessionState["status"] = "stopped";
   problem: SessionProblem | null = null;
   readonly transcript = new Transcript();
@@ -74,6 +75,7 @@ class Session {
     this.forkOf = stored.forkOf;
     this.permissionMode = stored.permissionMode;
     this.settingSources = stored.settingSources;
+    this.tools = stored.tools;
     for (const request of stored.permissions)
       this.permissions.set(request.id, {
         request: { ...request, stale: true },
@@ -89,6 +91,7 @@ class Session {
       forkOf: this.forkOf,
       permissionMode: this.permissionMode,
       settingSources: this.settingSources,
+      tools: this.tools,
       permissions: [...this.permissions.values()].map(({ request }) => request),
     };
   }
@@ -259,6 +262,7 @@ export class SessionManager {
       cwd: session.cwd,
       permissionMode: session.permissionMode,
       settingSources: session.settingSources,
+      tools: session.tools,
       executable,
       ...mode,
       canUseTool: (ask) => this.#ask(session, ask),
@@ -356,15 +360,19 @@ export class SessionManager {
     prompt: string;
     permissionMode: PermissionMode;
     settingSources: SettingSource[];
+    tools?: string[] | null;
+    /** 一覧に出す名前。省くと最初の文から作る。 */
+    title?: string;
   }): Promise<string> {
     const executable = await this.#executable();
     const session = new Session({
       id: randomUUID(),
       cwd: params.cwd,
-      title: titleOf(params.prompt),
+      title: params.title ?? titleOf(params.prompt),
       forkOf: null,
       permissionMode: params.permissionMode,
       settingSources: params.settingSources,
+      tools: params.tools ?? null,
       permissions: [],
     });
     session.historyLoaded = true;
@@ -416,6 +424,7 @@ export class SessionManager {
         forkOf: null,
         permissionMode: "default",
         settingSources: DEFAULT_SETTING_SOURCES,
+        tools: null,
         permissions: [],
       }),
     );
@@ -534,6 +543,7 @@ export class SessionManager {
       },
       permissionMode: source.permissionMode,
       settingSources: source.settingSources,
+      tools: source.tools,
       permissions: [],
     });
     return this.#relaunch(session);

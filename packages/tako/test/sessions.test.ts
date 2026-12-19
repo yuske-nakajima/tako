@@ -86,6 +86,32 @@ describe("会話", () => {
     expect(sdk.queries).toHaveLength(1);
   });
 
+  it("使えるツールと名前を指定して始め、再起動して再開しても同じツールで動かす", async () => {
+    const created = sdk.nextQuery();
+    const sessionId = await manager.start({
+      cwd: directory,
+      prompt: "check",
+      permissionMode: "default",
+      settingSources: ["user", "project", "local"],
+      tools: ["Read", "Grep"],
+      title: "Daily check",
+    });
+    const query = await created;
+    expect(query.options.tools).toEqual(["Read", "Grep"]);
+    expect((await manager.get(sessionId)).summary.title).toBe("Daily check");
+
+    await manager.shutdown();
+    manager = await createManager();
+    const resumed = sdk.nextQuery();
+    await manager.resume(sessionId);
+    expect((await resumed).options.tools).toEqual(["Read", "Grep"]);
+  });
+
+  it("ツールを指定しないと、Claude Code の既定のまま始める", async () => {
+    const { query } = await start();
+    expect(query.options.tools).toBeNull();
+  });
+
   it("まだ始まっていない文が残る result では、動いている状態を保つ", async () => {
     const { sessionId, query } = await start("a");
     manager.send(sessionId, "b");
