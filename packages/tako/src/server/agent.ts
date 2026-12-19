@@ -91,13 +91,14 @@ export interface AgentSdk {
 
 /**
  * npm で入れた Windows の claude は claude.cmd で、Node の spawn は .cmd を shell なしで起動できない。
- * 同じディレクトリーにある、npm が入れた本体の JavaScript を使う。
+ * npm は shim と同じディレクトリーの node_modules にパッケージを置き、パッケージは本体を bin/claude.exe に置く。
  */
 const NPM_CLAUDE_ENTRY = path.join(
   "node_modules",
   "@anthropic-ai",
   "claude-code",
-  "cli.js",
+  "bin",
+  "claude.exe",
 );
 
 /** PATH から claude を探す。tako は claude を同梱しないので、利用者が入れたものだけを使う。 */
@@ -117,10 +118,7 @@ export async function findClaudeExecutable(
     if (!directory) continue;
     for (const candidate of candidates(directory)) {
       try {
-        await access(
-          candidate,
-          candidate.endsWith(".js") ? constants.R_OK : constants.X_OK,
-        );
+        await access(candidate, constants.X_OK);
         return candidate;
       } catch {}
     }
