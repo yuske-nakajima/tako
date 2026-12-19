@@ -96,6 +96,30 @@ describe.skipIf(process.platform === "win32")("runShell", () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(1_500);
   });
 
+  it("シェルが先に終わっても、SIGTERM を無視する裏のプロセスを待ってから止める", async () => {
+    const { handle, exited, output } = run(
+      "(trap '' TERM; sleep 30) & echo $!; sleep 30",
+    );
+    await expect.poll(() => output().stdout).not.toBe("");
+    const pid = Number(output().stdout.trim());
+    handle.stop();
+    await exited;
+    expect(() => process.kill(pid, 0)).not.toThrow();
+    await expect
+      .poll(
+        () => {
+          try {
+            process.kill(pid, 0);
+            return "alive";
+          } catch {
+            return "gone";
+          }
+        },
+        { timeout: 5_000 },
+      )
+      .toBe("gone");
+  });
+
   it("2 回目の停止は、すぐに止める", async () => {
     const { handle, exited, output } = run(
       "trap '' TERM; echo ready; while true; do sleep 0.1; done",

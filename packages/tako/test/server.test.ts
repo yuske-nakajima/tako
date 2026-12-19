@@ -97,7 +97,12 @@ function send(options: {
   method?: string;
   headers?: Record<string, string>;
   body?: string;
-}): Promise<{ status: number; body: string; type: string | undefined }> {
+}): Promise<{
+  status: number;
+  body: string;
+  type: string | undefined;
+  headers: Record<string, string | string[] | undefined>;
+}> {
   return new Promise((resolve, reject) => {
     const outgoing = request(
       {
@@ -114,6 +119,7 @@ function send(options: {
           status: response.statusCode ?? 0,
           body,
           type: response.headers["content-type"],
+          headers: response.headers,
         });
       },
     );
@@ -261,6 +267,15 @@ describe("画面の配信", () => {
       `<meta name="tako-page-token" content="${PAGE_TOKEN}" />`,
     );
   });
+
+  it.each(["/", "/assets/app.js"])(
+    "ほかのページの枠の中に読み込ませない: %s",
+    async (pathname) => {
+      const { headers } = await send({ path: pathname });
+      expect(headers["content-security-policy"]).toBe("frame-ancestors 'none'");
+      expect(headers["x-frame-options"]).toBe("DENY");
+    },
+  );
 
   it("画面とアセットを、種類を付けて返す", async () => {
     const page = await send({});

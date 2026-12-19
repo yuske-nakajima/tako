@@ -62,13 +62,15 @@ export const runShell: ShellRunner = (command, cwd, handlers) => {
         gone = true;
         if (pollTimer) clearInterval(pollTimer);
         pollTimer = null;
+        // シェルが先に終わっても、SIGTERM を無視して裏に残ったプロセスには SIGKILL を送るので、
+        // 待つ時計はグループが空になるまで止めない
+        if (killTimer) clearTimeout(killTimer);
       }
     }
   };
   const exit = (code: number | null) => {
     if (exited) return;
     exited = true;
-    if (killTimer) clearTimeout(killTimer);
     handlers.onExit(code);
   };
   child.on("error", (error) => {

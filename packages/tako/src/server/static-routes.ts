@@ -40,7 +40,12 @@ export function registerStaticRoutes(
         ? withPageToken(readFileSync(file, "utf8"), pageToken)
         : readFileSync(file);
     app.get(url, async (_request, reply) => {
-      reply.type(type).header("x-content-type-options", "nosniff");
+      reply
+        .type(type)
+        .header("x-content-type-options", "nosniff")
+        // 許可や `!` のボタンを、ほかのページの枠の中で押させない
+        .header("content-security-policy", "frame-ancestors 'none'")
+        .header("x-frame-options", "DENY");
       // 起動ごとのトークンを含むので、ほかの起動の画面を残さない
       if (file === index) reply.header("cache-control", "no-store");
       return reply.send(body);
