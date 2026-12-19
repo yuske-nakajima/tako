@@ -270,6 +270,21 @@ describe("許可の確認", () => {
     expect(screen.queryByText(/"command"/)).toBeNull();
   });
 
+  it("欄に分けなかった引数も、そのほかの入力として示す", () => {
+    render(
+      <PermissionPrompt
+        request={permission("Bash", {
+          command: "rm -rf build",
+          dangerouslyDisableSandbox: true,
+        })}
+        onAnswer={() => {}}
+      />,
+    );
+    expect(screen.getByText("Other input")).toBeDefined();
+    expect(screen.getByText(/"dangerouslyDisableSandbox": true/)).toBeDefined();
+    expect(screen.queryByText(/"command"/)).toBeNull();
+  });
+
   it("Write はパスと内容、Edit はパスと置き換えの前後を並べる", () => {
     const { unmount } = render(
       <PermissionPrompt

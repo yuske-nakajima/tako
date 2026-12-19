@@ -75,6 +75,7 @@ export const en = {
   "permission.oldString": "Replace",
   "permission.newString": "With",
   "permission.input": "Input",
+  "permission.otherInput": "Other input",
   "permission.editLabel": "Input (JSON, ⌘ + Enter to allow)",
   "permission.allow": "Allow",
   "permission.allowEdited": "Allow with changes",

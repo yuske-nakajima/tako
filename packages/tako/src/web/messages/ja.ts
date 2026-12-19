@@ -78,6 +78,7 @@ export const ja: Dictionary = {
   "permission.oldString": "置き換え前",
   "permission.newString": "置き換え後",
   "permission.input": "入力",
+  "permission.otherInput": "そのほかの入力",
   "permission.editLabel": "入力（JSON、⌘ + Enter で許可）",
   "permission.allow": "許可",
   "permission.allowEdited": "直して許可",

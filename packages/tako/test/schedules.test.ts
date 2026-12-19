@@ -469,6 +469,22 @@ describe("ScheduleManager", () => {
     });
   });
 
+  it("モードの欄がない保存済みの予定は default で動かし、選ばなかった予定は設定に任せる", async () => {
+    await manager.create({ ...DAILY, name: "old" });
+    await manager.create({ ...DAILY, name: "settings", permissionMode: null });
+    await manager.stop();
+    const stored = JSON.parse(await readFile(storeFile, "utf8"));
+    delete stored.schedules[0].permissionMode;
+    await writeFile(storeFile, JSON.stringify(stored));
+    manager = await create();
+    expect(
+      manager.list().map(({ name, permissionMode }) => [name, permissionMode]),
+    ).toEqual([
+      ["old", "default"],
+      ["settings", null],
+    ]);
+  });
+
   it("ツールの記録がない回は、読み込むときに予定のツールで補う", async () => {
     const id = await manager.create(DAILY);
     await manager.runNow(id);

@@ -39,7 +39,29 @@ function Field({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** ツールごとに、確かめたい引数を読みやすく並べる。知らないツールは JSON で出す。 */
+/** 欄に分けなかった引数。許す前にすべての引数を見られるよう、残りを JSON で出す。 */
+function Rest({
+  input,
+  shown,
+  t,
+}: {
+  input: Record<string, unknown>;
+  shown: string[];
+  t: Translate;
+}) {
+  const rest = Object.fromEntries(
+    Object.entries(input).filter(([key]) => !shown.includes(key)),
+  );
+  if (Object.keys(rest).length === 0) return null;
+  return (
+    <Field
+      label={t("permission.otherInput")}
+      value={JSON.stringify(rest, null, 2)}
+    />
+  );
+}
+
+/** ツールごとに、確かめたい引数を読みやすく並べ、残りの引数も示す。知らないツールは JSON で出す。 */
 export function PermissionInput({
   toolName,
   input,
@@ -59,6 +81,7 @@ export function PermissionInput({
           <Field label={t("permission.description")} value={description} />
         )}
         <Field label={t("permission.command")} value={command} />
+        <Rest input={input} shown={["description", "command"]} t={t} />
       </>
     );
   }
@@ -68,6 +91,7 @@ export function PermissionInput({
       <>
         <Field label={t("permission.path")} value={filePath} />
         <Field label={t("permission.content")} value={content} />
+        <Rest input={input} shown={["file_path", "content"]} t={t} />
       </>
     );
   const oldString = stringField(input, "old_string");
@@ -83,6 +107,11 @@ export function PermissionInput({
         <Field label={t("permission.path")} value={filePath} />
         <Field label={t("permission.oldString")} value={oldString} />
         <Field label={t("permission.newString")} value={newString} />
+        <Rest
+          input={input}
+          shown={["file_path", "old_string", "new_string"]}
+          t={t}
+        />
       </>
     );
   return (

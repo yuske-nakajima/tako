@@ -171,6 +171,9 @@ export class ScheduleManager {
         if (run.sessionId && !manager.#sessionTools.has(run.sessionId))
           manager.#sessionTools.set(run.sessionId, schedule.tools);
     for (const schedule of stored.schedules) {
+      // モードの欄がない予定は default で動いていたので、設定のモードに変わらないよう default にする
+      if (schedule.permissionMode === undefined)
+        schedule.permissionMode = "default";
       // tako が止まっていた間に過ぎた回は、後から動かさない
       if (!schedule.enabled) schedule.nextRunAt = null;
       else if (!schedule.nextRunAt || new Date(schedule.nextRunAt) <= now)
@@ -353,6 +356,7 @@ export class ScheduleManager {
     const schedule: Schedule = {
       id: randomUUID(),
       ...fields,
+      permissionMode: fields.permissionMode ?? null,
       plugin,
       nextRunAt: this.#nextRunAt(fields.frequency, fields.enabled),
       runs: [],
