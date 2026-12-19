@@ -42,10 +42,21 @@ h1 {
   overflow: visible;
 }
 
-/* 足は付け根を軸に回す */
+/* 足は付け根を軸に回す。座標は symbol.svg の viewBox の単位で、各 path の始点 */
 .tako-mark path {
-  transform-box: fill-box;
-  transform-origin: 50% 0;
+  transform-box: view-box;
+}
+
+.tako-mark path:nth-of-type(1) {
+  transform-origin: 10.5px 16.5px;
+}
+
+.tako-mark path:nth-of-type(2) {
+  transform-origin: 16px 18.5px;
+}
+
+.tako-mark path:nth-of-type(3) {
+  transform-origin: 21.5px 16.5px;
 }
 
 .tako-mark circle {
