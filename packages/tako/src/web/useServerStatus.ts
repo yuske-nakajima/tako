@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { rpcCall } from "../shared/rpc-client.js";
+import { dispatchServerEvent } from "./server-events.js";
 
 const RECONNECT_INTERVAL_MS = 2_000;
 
 export type ServerStatus =
   | { state: "connecting" }
-  | { state: "connected"; version: string }
+  /** connection は、つなぎ直すたびに増える。画面は、増えたら状態を読み直す。 */
+  | { state: "connected"; version: string; connection: number }
   | { state: "disconnected" };
 
 /** WebSocket の接続でサーバーの生死を追い、切れたら間隔を空けてつなぎ直す。 */
@@ -16,16 +18,22 @@ export function useServerStatus(): ServerStatus {
     let disposed = false;
     let socket: WebSocket | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let connections = 0;
 
     function connect() {
       const current = new WebSocket(`ws://${window.location.host}/ws`);
       socket = current;
+      current.addEventListener("message", (event) =>
+        dispatchServerEvent(event.data),
+      );
       current.addEventListener("open", async () => {
         try {
           const { version } = await rpcCall("server.health", {});
           // 応答を待つ間に切れた接続の結果で、切断の表示を上書きしない
-          if (!disposed && current.readyState === WebSocket.OPEN)
-            setStatus({ state: "connected", version });
+          if (!disposed && current.readyState === WebSocket.OPEN) {
+            connections += 1;
+            setStatus({ state: "connected", version, connection: connections });
+          }
         } catch {
           current.close();
         }

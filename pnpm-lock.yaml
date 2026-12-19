@@ -219,9 +219,15 @@ catalogs:
     fastify:
       specifier: 5.12.8
       version: 5.12.8
+    highlight.js:
+      specifier: 11.11.2
+      version: 11.11.2
     jsdom:
       specifier: 31.0.1
       version: 31.0.1
+    lowlight:
+      specifier: 3.3.0
+      version: 3.3.0
     mermaid:
       specifier: 12.4.1
       version: 12.4.1
@@ -234,9 +240,6 @@ catalogs:
     react-markdown:
       specifier: 10.1.0
       version: 10.1.0
-    rehype-highlight:
-      specifier: 7.0.2
-      version: 7.0.2
     remark-gfm:
       specifier: 4.0.1
       version: 4.0.1
@@ -312,9 +315,15 @@ importers:
       animejs:
         specifier: 'catalog:'
         version: 4.5.0
+      highlight.js:
+        specifier: 'catalog:'
+        version: 11.11.2
       jsdom:
         specifier: 'catalog:'
         version: 31.0.1
+      lowlight:
+        specifier: 'catalog:'
+        version: 3.3.0
       mermaid:
         specifier: 'catalog:'
         version: 12.4.1
@@ -327,9 +336,6 @@ importers:
       react-markdown:
         specifier: 'catalog:'
         version: 10.1.0(@types/react@19.3.3)(react@19.3.1)
-      rehype-highlight:
-        specifier: 'catalog:'
-        version: 7.0.2
       remark-gfm:
         specifier: 'catalog:'
         version: 4.0.1
@@ -1623,9 +1629,6 @@ packages:
   hast-util-to-jsx-runtime@2.3.7:
     resolution: {integrity: sha512-F7DNV2NMcTxA4GqPVHnXzX+mpoPHAIY9rJAVH3CZ1FdBZOcBUEjUuvMkMpHVs/sicEtznh9tMGj5WUR9S4E2rg==}
 
-  hast-util-to-text@4.0.5:
-    resolution: {integrity: sha512-zQdBtSMatDIbQeO3FuKwl6O+FAol/HtTa8lT4HYd1+w+t+yYqcySxpj9k7+VBNnXBuHiD/ctVUJgyEgIZB2a9Q==}
-
   hast-util-whitespace@3.0.0:
     resolution: {integrity: sha512-88JUN06ipLwsnv+dVn+OIYOvAuvBMy/Qoi6O7mQHxdPXpjy+Cd6xRkWwux7DKO+4sYILtLBRIKgsdpS2gQc7qw==}
 
@@ -2166,9 +2169,6 @@ packages:
 
   real-require@1.0.0:
     resolution: {integrity: sha512-P4nbQYQfePJxRSmY+v/KINxVucm4NF3p3s7pJveMTtom52FR4YGltUQLB8idDXwDDWW+eYrWDFbuzUnjoWHF7g==}
-
-  rehype-highlight@7.0.2:
-    resolution: {integrity: sha512-k158pK7wdC2qL3M5NcZROZ2tR/l7zOzjxXd5VGdcfIyoijjQqpHd3JKtYSBDpDZ38UI2WJWuFAtkMDxmx5kstA==}
 
   remark-gfm@4.0.1:
     resolution: {integrity: sha512-1quofZ2RQ9EWdeN34S79+KExV1764+wCUGop5CPL1WGdD0ocPpu91lzPGbwWMECpEpd42kJGQwzRfyov9j4yNg==}
@@ -3745,10 +3745,6 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  hast-util-to-text@4.0.5:
-    dependencies:
-      '@types/hast': 3.0.5
-
   hast-util-whitespace@3.0.0:
     dependencies:
       '@types/hast': 3.0.5
@@ -4496,14 +4492,6 @@ snapshots:
       util-deprecate: 1.0.2
 
   real-require@1.0.0: {}
-
-  rehype-highlight@7.0.2:
-    dependencies:
-      '@types/hast': 3.0.5
-      hast-util-to-text: 4.0.5
-      lowlight: 3.3.0
-      unist-util-visit: 5.2.0
-      vfile: 6.0.3
 
   remark-gfm@4.0.1:
     dependencies:

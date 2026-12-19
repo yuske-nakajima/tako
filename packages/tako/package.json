@@ -40,6 +40,7 @@
   },
   "scripts": {
     "build": "node ../../scripts/clean-dist.mjs && vite build && tsc -p tsconfig.build.json",
+    "dev:catalog": "vite --config vite.catalog.config.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -56,12 +57,13 @@
     "@vitejs/plugin-react": "catalog:",
     "@yuske-nakajima/tako-plugin-kit": "workspace:*",
     "animejs": "catalog:",
+    "highlight.js": "catalog:",
     "jsdom": "catalog:",
+    "lowlight": "catalog:",
     "mermaid": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "react-markdown": "catalog:",
-    "rehype-highlight": "catalog:",
     "remark-gfm": "catalog:",
     "vite": "catalog:",
     "ws": "catalog:"

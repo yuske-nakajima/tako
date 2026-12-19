@@ -7,31 +7,349 @@ body {
   line-height: var(--tako-line-height-normal);
 }
 
-main {
+/* 画面の配置と見た目は最小限にとどめ、値はテーマの変数だけで書く */
+.app {
   display: grid;
-  min-height: 100dvh;
-  place-content: center;
-  justify-items: center;
-  gap: var(--tako-space-sm);
-  text-align: center;
+  grid-template-columns: minmax(240px, 320px) 1fr;
+  height: 100dvh;
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tako-space-lg);
+  padding: var(--tako-space-lg);
+  overflow-y: auto;
+  border-right: 1px solid var(--tako-color-border);
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--tako-space-lg);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--tako-space-md);
 }
 
 h1 {
   margin: 0;
-  font-size: var(--tako-font-size-xxl);
+  font-size: var(--tako-font-size-xl);
   font-weight: var(--tako-font-weight-bold);
   line-height: var(--tako-line-height-tight);
 }
 
-[role="status"] {
+h2 {
   margin: 0;
+  font-size: var(--tako-font-size-lg);
+  font-weight: var(--tako-font-weight-medium);
+}
+
+p {
+  margin: 0;
+}
+
+.muted,
+[role="status"] {
   color: var(--tako-color-text-muted);
+}
+
+.error {
+  color: var(--tako-color-danger);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+input,
+select,
+textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--tako-space-xs) var(--tako-space-sm);
+  background: var(--tako-color-background);
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-sm);
+}
+
+textarea[aria-invalid="true"] {
+  border-color: var(--tako-color-danger);
+}
+
+button {
+  padding: var(--tako-space-xs) var(--tako-space-md);
+  background: var(--tako-color-surface);
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-sm);
+  cursor: pointer;
+}
+
+button[type="submit"] {
+  background: var(--tako-color-brand);
+  border-color: var(--tako-color-brand);
+  color: var(--tako-color-on-brand);
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+button.small {
+  padding: 0 var(--tako-space-sm);
+  font-size: var(--tako-font-size-sm);
+}
+
+label {
+  display: grid;
+  gap: var(--tako-space-xs);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--tako-space-sm);
+}
+
+.actions label {
+  display: flex;
+  align-items: center;
+}
+
+.actions select {
+  width: auto;
+}
+
+pre,
+code {
+  font-family: var(--tako-font-mono);
+  font-size: var(--tako-font-size-sm);
+}
+
+pre {
+  margin: 0;
+  padding: var(--tako-space-sm);
+  overflow-x: auto;
+  background: var(--tako-color-surface);
+  border-radius: var(--tako-radius-sm);
+}
+
+.new-session {
+  display: grid;
+  gap: var(--tako-space-sm);
+}
+
+.session-list ul {
+  display: grid;
+  gap: var(--tako-space-xs);
+  margin: var(--tako-space-sm) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.session-item {
+  display: grid;
+  width: 100%;
+  text-align: start;
+}
+
+.session-item[aria-current="page"] {
+  border-color: var(--tako-color-brand);
+}
+
+.session-meta,
+.session-cwd {
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.conversation {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--tako-space-md);
+  min-height: 0;
+}
+
+.conversation-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--tako-space-md);
+}
+
+.conversation-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--tako-space-md);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.entry-user .entry-text {
+  padding: var(--tako-space-sm) var(--tako-space-md);
+  white-space: pre-wrap;
+  background: var(--tako-color-surface);
+  border-radius: var(--tako-radius-md);
+}
+
+.entry-notice {
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-text-muted);
+}
+
+.entry-notice[data-level="error"] {
+  color: var(--tako-color-danger);
+}
+
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown a {
+  color: var(--tako-color-brand);
+}
+
+.markdown table {
+  border-collapse: collapse;
+}
+
+.markdown th,
+.markdown td {
+  padding: var(--tako-space-xs) var(--tako-space-sm);
+  border: 1px solid var(--tako-color-border);
+}
+
+.mermaid svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.tool-card {
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-md);
+}
+
+.tool-card summary {
+  display: flex;
+  align-items: center;
+  gap: var(--tako-space-sm);
+  padding: var(--tako-space-xs) var(--tako-space-sm);
+  cursor: pointer;
+}
+
+.tool-name {
+  font-weight: var(--tako-font-weight-medium);
+}
+
+.tool-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-status {
+  margin-left: auto;
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-text-muted);
+}
+
+.tool-card[data-status="success"] .tool-status {
+  color: var(--tako-color-success);
+}
+
+.tool-card[data-status="error"] .tool-status,
+.tool-card[data-status="denied"] .tool-status {
+  color: var(--tako-color-danger);
+}
+
+.tool-body {
+  display: grid;
+  gap: var(--tako-space-xs);
+  padding: var(--tako-space-sm);
+}
+
+.tool-label,
+.task-list-title {
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-text-muted);
+}
+
+.permission,
+.setup-notice {
+  display: grid;
+  gap: var(--tako-space-sm);
+  padding: var(--tako-space-md);
+  border: 1px solid var(--tako-color-brand);
+  border-radius: var(--tako-radius-md);
+}
+
+.permission-title {
+  font-weight: var(--tako-font-weight-medium);
+}
+
+.permission-stale {
+  color: var(--tako-color-text-muted);
+}
+
+.branch-switcher {
+  display: flex;
+  align-items: center;
+  gap: var(--tako-space-xs);
+  font-size: var(--tako-font-size-sm);
+}
+
+.task-list ul {
+  display: grid;
+  gap: var(--tako-space-xs);
+  margin: var(--tako-space-xs) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--tako-space-sm);
+}
+
+.composer {
+  display: grid;
+  gap: var(--tako-space-sm);
 }
 
 .tako-mark {
   display: block;
-  width: 96px;
-  height: 96px;
+  width: 40px;
+  height: 40px;
   color: var(--tako-color-brand);
 }
 
@@ -62,4 +380,26 @@ h1 {
 .tako-mark circle {
   transform-box: fill-box;
   transform-origin: 50% 50%;
+}
+
+/* rehype-highlight が付けるクラス。色はテーマの変数から選ぶ */
+.hljs-keyword,
+.hljs-built_in,
+.hljs-type {
+  color: var(--tako-color-brand);
+}
+
+.hljs-string,
+.hljs-attr {
+  color: var(--tako-color-success);
+}
+
+.hljs-comment {
+  color: var(--tako-color-text-muted);
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-deletion {
+  color: var(--tako-color-danger);
 }
