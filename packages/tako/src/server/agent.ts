@@ -1,6 +1,10 @@
 import { access, constants } from "node:fs/promises";
 import path from "node:path";
-import type { PermissionMode, SettingSource } from "../shared/rpc-contract.js";
+import {
+  type PermissionMode,
+  permissionModeSchema,
+  type SettingSource,
+} from "../shared/rpc-contract.js";
 
 /** SDK のメッセージ。形はサーバーの組み立てで確かめながら読む。 */
 export type AgentMessage = { type: string } & Record<string, unknown>;
@@ -162,17 +166,23 @@ export function createAgentSdk(): AgentSdk {
         },
         async setPermissionMode(mode) {
           const response = await (await pending).setPermissionMode(mode);
-          const effective = (response as { mode?: unknown } | undefined)?.mode;
-          return typeof effective === "string"
-            ? (effective as PermissionMode)
-            : null;
+          // claude が返すモードは求めたものと違うことがあり、tako が扱わないモードもありうる
+          const parsed = permissionModeSchema.safeParse(
+            (response as { mode?: unknown } | undefined)?.mode,
+          );
+          return parsed.success ? parsed.data : null;
         },
         async stopTask(taskId) {
           await (await pending).stopTask(taskId);
         },
         close() {
           if (started) started.close();
-          else void pending.then((query) => query.close());
+          // 起動に失敗した query は、閉じるものがない。失敗は読み出し側が受け取る
+          else
+            pending.then(
+              (query) => query.close(),
+              () => {},
+            );
         },
       };
     },

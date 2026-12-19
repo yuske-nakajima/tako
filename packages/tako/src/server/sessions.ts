@@ -60,6 +60,10 @@ class Session {
   inbox: Inbox<AgentUserMessage> | null = null;
   /** 利用者が止めた。プロセスの終わりを、落ちたものとして扱わない。 */
   closing = false;
+  /** 利用者が閉じた。再開の途中で閉じたときに、あとから起動しない。 */
+  closed = false;
+  /** 送ったが、まだ結果の届いていない文の数。0 になったら待ちに戻る。 */
+  pendingTurns = 0;
   historyLoaded = false;
   /** 読み込み中の履歴。同時に読み込んで、あとから終わった読み込みが会話を上書きしないようにする。 */
   historyLoading: Promise<void> | null = null;
@@ -271,9 +275,12 @@ export class SessionManager {
       for await (const message of query) {
         const update = session.transcript.apply(message);
         let state = update.tasks !== null;
-        if (update.turnEnded && session.status === "running") {
-          session.status = "idle";
-          state = true;
+        if (update.turnEnded) {
+          session.pendingTurns = Math.max(0, session.pendingTurns - 1);
+          if (session.pendingTurns === 0 && session.status === "running") {
+            session.status = "idle";
+            state = true;
+          }
         }
         if (update.problem) {
           session.problem = update.problem;
@@ -289,6 +296,7 @@ export class SessionManager {
     session.query = null;
     session.inbox = null;
     session.status = "stopped";
+    session.pendingTurns = 0;
     session.transcript.clearTasks();
     const entries = session.transcript.closeStreaming();
     for (const [id, pending] of session.permissions) {
@@ -329,6 +337,10 @@ export class SessionManager {
         this.#emit(session, [], { state: true });
         void this.#save();
       };
+      if (ask.signal.aborted) {
+        resolve({ behavior: "deny", message: "Cancelled." });
+        return;
+      }
       session.permissions.set(request.id, { request, resolve: settle });
       ask.signal.addEventListener(
         "abort",
@@ -414,6 +426,7 @@ export class SessionManager {
   async #relaunch(session: Session): Promise<string> {
     const executable = await this.#executable();
     await this.#loadHistory(session);
+    if (session.closed || this.#shuttingDown) throw notFound();
     this.#sessions.set(session.id, session);
     this.#launch(session, executable, { resume: session.id });
     this.#emit(session, session.transcript.entries(), {
@@ -440,6 +453,7 @@ export class SessionManager {
       throw new CommandError(RPC_ERROR.conflict, "The session is stopped");
     const entry = session.transcript.addUser(randomUUID(), text);
     session.inbox.push(userMessage(text));
+    session.pendingTurns += 1;
     session.status = "running";
     this.#emit(session, [entry], { state: true });
   }
@@ -558,6 +572,7 @@ export class SessionManager {
   async close(sessionId: string): Promise<void> {
     const session = this.#get(sessionId);
     session.closing = true;
+    session.closed = true;
     session.inbox?.end();
     session.query?.close();
     this.#sessions.delete(sessionId);

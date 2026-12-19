@@ -86,6 +86,17 @@ describe("会話", () => {
     expect(sdk.queries).toHaveLength(1);
   });
 
+  it("続けて送った文の結果がすべて届くまで、動いている状態を保つ", async () => {
+    const { sessionId, query } = await start("a");
+    manager.send(sessionId, "b");
+    query.emit(success);
+    await settle();
+    expect((await manager.get(sessionId)).state.status).toBe("running");
+    query.emit(success);
+    await settle();
+    expect((await manager.get(sessionId)).state.status).toBe("idle");
+  });
+
   it("応答の途中でも送れて、中断を SDK に伝える", async () => {
     const { sessionId, query } = await start();
     await query.nextInput();
@@ -224,6 +235,16 @@ describe("ツールと許可の確認", () => {
     });
   });
 
+  it("取り消し済みで届いた確認は、待たずに拒否する", async () => {
+    const { sessionId, query } = await start();
+    const controller = new AbortController();
+    controller.abort();
+    expect(await query.ask("Bash", {}, "t1", controller.signal)).toMatchObject({
+      behavior: "deny",
+    });
+    expect((await manager.get(sessionId)).state.permissions).toEqual([]);
+  });
+
   it("SDK が取り消した確認は、一覧から外す", async () => {
     const { sessionId, query } = await start();
     const controller = new AbortController();
@@ -326,6 +347,17 @@ it.each([
 });
 
 describe("再開の重なりと失敗", () => {
+  it("再開の途中で閉じたら、あとから起動しない", async () => {
+    const { sessionId, query } = await start();
+    query.fail(new Error("boom"));
+    await settle();
+    const resuming = manager.resume(sessionId).catch((error) => error);
+    await manager.close(sessionId);
+    expect(await resuming).toMatchObject({ message: "Session not found" });
+    expect(sdk.queries).toHaveLength(1);
+    expect((await manager.list()).open).toEqual([]);
+  });
+
   it("同じセッションを同時に再開しても、プロセスは 1 つ", async () => {
     const { sessionId, query } = await start();
     query.fail(new Error("boom"));

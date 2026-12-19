@@ -70,8 +70,9 @@ export class FakeQuery implements AgentQuery {
     // 実際の SDK と同じく、close で待っている確認をすべて取り消す
     const controller = new AbortController();
     this.#asking.push(controller);
-    if (signal)
-      signal.addEventListener("abort", () => controller.abort(), {
+    if (signal?.aborted) controller.abort();
+    else
+      signal?.addEventListener("abort", () => controller.abort(), {
         once: true,
       });
     return this.options.canUseTool({

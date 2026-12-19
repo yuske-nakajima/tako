@@ -21,10 +21,13 @@ export function useSessionLists(connection: number | null): SessionLists {
   useEffect(() => {
     if (connection === null) return;
     let disposed = false;
+    // 遅れて届いた古い応答で、新しい一覧を上書きしない
+    let latest = 0;
     const load = async () => {
+      const request = ++latest;
       try {
         const next = await rpcCall("session.list", {});
-        if (!disposed) setLists(next);
+        if (!disposed && request === latest) setLists(next);
       } catch {}
     };
     void load();
@@ -77,6 +80,7 @@ export function useSession(
     setError(null);
     if (sessionId === null || connection === null) return;
     let disposed = false;
+    let latestBranches = 0;
     let current: SessionSnapshot | null = null;
     // 全体を読む間に届いたイベント。読み終えてから、番号が新しいものだけを重ねる
     let queued: Extract<
@@ -84,21 +88,25 @@ export function useSession(
       { type: "session" }
     >[] = [];
 
+    let latestLoad = 0;
     const load = async () => {
+      const request = ++latestLoad;
+      const branchRequest = ++latestBranches;
       try {
         const [next, branchResult] = await Promise.all([
           rpcCall("session.get", { sessionId }),
           rpcCall("session.branches", { sessionId }),
         ]);
-        if (disposed) return;
+        // 読み直しが重なったときは、最後に頼んだものだけを使う
+        if (disposed || request !== latestLoad) return;
         current = next;
         for (const event of queued) apply(event);
         queued = [];
         setSnapshot(current);
-        setBranches(branchResult.points);
+        if (branchRequest === latestBranches) setBranches(branchResult.points);
         setError(null);
       } catch (reason) {
-        if (!disposed)
+        if (!disposed && request === latestLoad)
           setError(reason instanceof Error ? reason.message : String(reason));
       }
     };
@@ -129,9 +137,11 @@ export function useSession(
 
     const off = onServerEvent((event) => {
       if (event.type === "sessions") {
+        const request = ++latestBranches;
         rpcCall("session.branches", { sessionId })
           .then((result) => {
-            if (!disposed) setBranches(result.points);
+            if (!disposed && request === latestBranches)
+              setBranches(result.points);
           })
           .catch(() => {});
         return;
