@@ -175,7 +175,7 @@ export const scheduleRunSchema = z.object({
 });
 export type ScheduleRun = z.infer<typeof scheduleRunSchema>;
 
-const scheduleFields = {
+export const scheduleFields = {
   name: z.string().trim().min(1).max(80),
   prompt: z.string().trim().min(1),
   cwd: z.string().min(1),

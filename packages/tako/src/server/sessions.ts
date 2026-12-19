@@ -412,9 +412,7 @@ export class SessionManager {
     const session = this.#sessions.get(sessionId);
     if (session?.query) return sessionId;
     if (session) return this.#relaunch(session);
-    const info = (await this.#options.sdk.listSessions()).find(
-      (item) => item.sessionId === sessionId,
-    );
+    const info = await this.#options.sdk.findSession(sessionId);
     if (!info?.cwd) throw notFound();
     return this.#relaunch(
       new Session({

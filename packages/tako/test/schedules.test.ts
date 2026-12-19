@@ -1,4 +1,11 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -9,6 +16,7 @@ import {
   type ScheduleSessions,
 } from "../src/server/schedules.js";
 import type {
+  Entry,
   Frequency,
   ServerEvent,
   SessionSnapshot,
@@ -53,6 +61,8 @@ interface FakeRun {
   id: string;
   state: Partial<SessionState>;
   reply: string | null;
+  /** 予定の文のあとに続く項目。 */
+  extra: Entry[];
   closed: boolean;
 }
 
@@ -73,6 +83,7 @@ const sessions: ScheduleSessions = {
       id: `s${started.length + 1}`,
       state: { status: "running" },
       reply: null,
+      extra: [],
       closed: false,
     };
     started.push(run);
@@ -98,17 +109,21 @@ const sessions: ScheduleSessions = {
         tasks: [],
         ...run.state,
       },
-      entries: run.reply
-        ? [
-            {
-              kind: "assistant",
-              id: "a1",
-              text: run.reply,
-              streaming: false,
-              messageId: "m1",
-            },
-          ]
-        : [],
+      entries: [
+        { kind: "user", id: "u0", text: run.params.prompt },
+        ...(run.reply
+          ? [
+              {
+                kind: "assistant" as const,
+                id: "a1",
+                text: run.reply,
+                streaming: false,
+                messageId: "m1",
+              },
+            ]
+          : []),
+        ...run.extra,
+      ],
       seq: 0,
     };
     return snapshot;
@@ -183,7 +198,24 @@ describe("ScheduleManager", () => {
     expect(events).toContainEqual({ type: "schedules" });
   });
 
-  it("許可の確認を自動で答えず、確認待ちとして記録し、終わったら結果を残して閉じる", async () => {
+  it("終わった回は最後の返答を残し、セッションを閉じる", async () => {
+    await manager.create(DAILY);
+    now = local(2026, 12, 16, 9, 0);
+    await manager.tick();
+    const [run] = started;
+    if (!run) throw new Error("no run");
+    run.state = { status: "idle" };
+    run.reply = "Nothing to update.";
+    await manager.tick();
+    expect(manager.list()[0]?.runs[0]).toMatchObject({
+      status: "done",
+      result: "Nothing to update.",
+      reason: null,
+    });
+    expect(run.closed).toBe(true);
+  });
+
+  it("許可の確認を自動で答えず、確認待ちとして記録し、答えたあとの結果も残す", async () => {
     await manager.create(DAILY);
     now = local(2026, 12, 16, 9, 0);
     await manager.tick();
@@ -214,7 +246,7 @@ describe("ScheduleManager", () => {
       status: "done",
       result: "The build passed.",
     });
-    expect(run.closed).toBe(true);
+    expect(run.closed).toBe(false);
   });
 
   it("前の回が終わっていないうちに時刻が来たら、動かさずに飛ばしたことを記録する", async () => {
@@ -357,6 +389,167 @@ describe("ScheduleManager", () => {
       tools: [],
       enabled: true,
     });
+  });
+
+  it("裏で動いている作業が残るうちは、終わったとみなさず閉じない", async () => {
+    await manager.create(DAILY);
+    now = local(2026, 12, 16, 9, 0);
+    await manager.tick();
+    const [run] = started;
+    if (!run) throw new Error("no run");
+    run.state = {
+      status: "idle",
+      tasks: [
+        {
+          id: "b1",
+          type: "local_bash",
+          description: "pnpm build",
+          progress: null,
+        },
+      ],
+    };
+    await manager.tick();
+    expect(manager.list()[0]?.runs[0]?.status).toBe("running");
+    expect(run.closed).toBe(false);
+  });
+
+  it("失敗で終わったターンを、終わった回ではなく失敗として記録する", async () => {
+    await manager.create(DAILY);
+    now = local(2026, 12, 16, 9, 0);
+    await manager.tick();
+    const [run] = started;
+    if (!run) throw new Error("no run");
+    run.state = { status: "idle" };
+    run.extra = [
+      {
+        kind: "notice",
+        id: "n1",
+        level: "error",
+        text: "The turn ended: error_max_turns",
+      },
+    ];
+    await manager.tick();
+    expect(manager.list()[0]?.runs[0]).toMatchObject({
+      status: "failed",
+      reason: "The turn ended: error_max_turns",
+    });
+
+    now = local(2026, 12, 17, 9, 0);
+    await manager.tick();
+    const second = started[1];
+    if (!second) throw new Error("no run");
+    second.state = {
+      status: "idle",
+      problem: { kind: "unauthenticated", message: "Not signed in" },
+    };
+    await manager.tick();
+    expect(manager.list()[0]?.runs[0]).toMatchObject({
+      status: "failed",
+      reason: "Not signed in",
+    });
+  });
+
+  it("利用者が答えたり話しかけたりした回は、終わってもセッションを閉じない", async () => {
+    await manager.create({
+      ...DAILY,
+      frequency: { kind: "interval", minutes: 30 },
+    });
+    now = local(2026, 12, 16, 8, 30);
+    await manager.tick();
+    const [answered] = started;
+    if (!answered) throw new Error("no run");
+    answered.state = {
+      permissions: [
+        {
+          id: "p1",
+          toolName: "Bash",
+          toolUseId: "t1",
+          input: {},
+          title: null,
+          description: null,
+          stale: false,
+        },
+      ],
+    };
+    await manager.tick();
+    answered.state = { status: "idle", permissions: [] };
+    await manager.tick();
+    expect(manager.list()[0]?.runs[0]?.status).toBe("done");
+    expect(answered.closed).toBe(false);
+
+    now = local(2026, 12, 16, 9, 0);
+    await manager.tick();
+    const [, joined] = started;
+    if (!joined) throw new Error("no run");
+    joined.state = { status: "idle" };
+    joined.extra = [{ kind: "user", id: "u1", text: "And the tests?" }];
+    await manager.tick();
+    expect(manager.list()[0]?.runs[0]?.status).toBe("done");
+    expect(joined.closed).toBe(false);
+  });
+
+  it("記録を書けなくても止まらず、失敗を知らせる", async () => {
+    // 書き込めないディレクトリーなので、記録の書き込みは必ず失敗する
+    await chmod(directory, 0o500);
+    try {
+      await expect(manager.create(DAILY)).resolves.toEqual(expect.any(String));
+      now = local(2026, 12, 16, 9, 0);
+      await expect(manager.tick()).resolves.toBeUndefined();
+      expect(started).toHaveLength(1);
+      expect(errors.length).toBeGreaterThan(0);
+      await expect(manager.stop()).resolves.toBeUndefined();
+    } finally {
+      await chmod(directory, 0o700);
+    }
+  });
+
+  it("起動し直しても、まだ来ていない次の時刻はそのまま残す", async () => {
+    await manager.create({
+      ...DAILY,
+      frequency: { kind: "interval", minutes: 7 * 24 * 60 },
+    });
+    const planned = manager.list()[0]?.nextRunAt;
+    await manager.stop();
+    now = local(2026, 12, 17, 8, 0);
+    manager = await create();
+    expect(manager.list()[0]?.nextRunAt).toBe(planned);
+  });
+
+  it("セッションを始める前に止まった回は、起動し直したときに失敗にする", async () => {
+    const id = await manager.create(DAILY);
+    await manager.stop();
+    const stored = JSON.parse(await readFile(storeFile, "utf8"));
+    stored.schedules[0].runs = [
+      {
+        id: "r1",
+        startedAt: local(2026, 12, 16, 7, 0).toISOString(),
+        status: "running",
+        sessionId: null,
+        result: null,
+        reason: null,
+      },
+    ];
+    await writeFile(storeFile, JSON.stringify(stored));
+    manager = await create();
+    expect(manager.list()[0]?.runs[0]?.status).toBe("failed");
+    await expect(manager.runNow(id)).resolves.toEqual(expect.any(String));
+  });
+
+  it("形の違うプラグインの宣言は登録せず、ほかの予定を巻き込まない", async () => {
+    await manager.registerPluginSchedules(
+      "example-reports",
+      [
+        { name: "x".repeat(81), prompt: "Summarize", tools: [] },
+        { name: "Empty", prompt: "  ", tools: [] },
+        { name: "Good", prompt: "Summarize", tools: [] },
+      ],
+      { cwd: "/srv/projects/example", frequency: DAILY.frequency },
+    );
+    expect(manager.list().map((schedule) => schedule.name)).toEqual(["Good"]);
+    expect(errors).toHaveLength(2);
+    await manager.stop();
+    manager = await create();
+    expect(manager.list()).toHaveLength(1);
   });
 
   it("消すと一覧から外れ、知らない予定の操作は見つからないと返す", async () => {

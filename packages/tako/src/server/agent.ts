@@ -73,6 +73,8 @@ export interface AgentSdk {
     options: AgentQueryOptions,
   ): AgentQuery;
   listSessions(): Promise<AgentSessionInfo[]>;
+  /** 一覧の件数の上限によらず、id で探す。 */
+  findSession(sessionId: string): Promise<AgentSessionInfo | null>;
   getSessionMessages(
     sessionId: string,
     cwd: string,
@@ -197,6 +199,17 @@ export function createAgentSdk(): AgentSdk {
         lastModified: session.lastModified,
         cwd: session.cwd ?? null,
       }));
+    },
+    async findSession(sessionId) {
+      const session = await (await load()).getSessionInfo(sessionId);
+      return session
+        ? {
+            sessionId: session.sessionId,
+            summary: session.customTitle ?? session.summary,
+            lastModified: session.lastModified,
+            cwd: session.cwd ?? null,
+          }
+        : null;
     },
     async getSessionMessages(sessionId, cwd) {
       return (await load()).getSessionMessages(sessionId, { dir: cwd });

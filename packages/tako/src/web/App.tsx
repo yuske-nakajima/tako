@@ -74,12 +74,16 @@ export function App() {
       navigate(sessionId ? { view: "session", sessionId } : { view: "none" }),
     [navigate],
   );
+  const [resumeError, setResumeError] = useState<string | null>(null);
   const resume = async (sessionId: string) => {
     try {
       await rpcCall("session.resume", { sessionId });
+      setResumeError(null);
       select(sessionId);
       setResumed((count) => count + 1);
-    } catch {}
+    } catch (error) {
+      setResumeError(error instanceof Error ? error.message : String(error));
+    }
   };
   const [executable, setExecutable] = useState<string | null | undefined>();
   // 再開のたびに増やし、同じセッションを選んだままでも読み直させる
@@ -120,6 +124,11 @@ export function App() {
           onSelect={select}
           onResume={resume}
         />
+        {resumeError && (
+          <p className="error" role="alert">
+            {resumeError}
+          </p>
+        )}
         <button
           type="button"
           aria-current={route.view === "schedules" ? "page" : undefined}

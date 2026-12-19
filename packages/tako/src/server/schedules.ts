@@ -9,6 +9,7 @@ import {
   type ScheduleRun,
   type ServerEvent,
   type SessionSnapshot,
+  scheduleFields,
   scheduleSchema,
 } from "../shared/rpc-contract.js";
 import { CommandError } from "./command-error.js";
@@ -77,6 +78,28 @@ function lastReply(snapshot: SessionSnapshot): string | null {
   return null;
 }
 
+/** 最後に送った文のあとに出た、ターンの失敗の知らせ。 */
+function turnError(snapshot: SessionSnapshot): string | null {
+  for (let index = snapshot.entries.length - 1; index >= 0; index -= 1) {
+    const entry = snapshot.entries[index];
+    if (entry?.kind === "user") return null;
+    if (entry?.kind === "notice" && entry.level === "error") return entry.text;
+  }
+  return null;
+}
+
+/** 予定の文のほかに、利用者が送った文があるか。 */
+function userJoined(snapshot: SessionSnapshot): boolean {
+  return snapshot.entries.filter((entry) => entry.kind === "user").length > 1;
+}
+
+/** プラグインの宣言を、記録の形に合うものだけ受け取る。 */
+const pluginItemSchema = z.object({
+  name: scheduleFields.name,
+  prompt: scheduleFields.prompt,
+  tools: scheduleFields.tools,
+});
+
 /**
  * 定期実行の予定を持ち、時刻が来たらセッションを始めて、結果を記録する。
  * 許可の確認は自動で答えず、セッションの確認待ちとして残す。
@@ -87,6 +110,8 @@ export class ScheduleManager {
   #timer: NodeJS.Timeout | null = null;
   #ticking: Promise<void> | null = null;
   #saving: Promise<void> = Promise.resolve();
+  /** 確認待ちになった回。利用者が答えに入ったので、終わってもセッションを閉じない。 */
+  readonly #answered = new Set<string>();
 
   private constructor(options: ScheduleManagerOptions) {
     this.#options = options;
@@ -97,11 +122,21 @@ export class ScheduleManager {
     options: ScheduleManagerOptions,
   ): Promise<ScheduleManager> {
     const manager = new ScheduleManager(options);
+    const now = manager.#now();
     for (const schedule of await manager.#read()) {
-      // tako が止まっていた間の回は、後から動かさない
-      schedule.nextRunAt = schedule.enabled
-        ? nextRunAfter(schedule.frequency, manager.#now()).toISOString()
-        : null;
+      // tako が止まっていた間に過ぎた回は、後から動かさない
+      if (!schedule.enabled) schedule.nextRunAt = null;
+      else if (!schedule.nextRunAt || new Date(schedule.nextRunAt) <= now)
+        schedule.nextRunAt = nextRunAfter(
+          schedule.frequency,
+          now,
+        ).toISOString();
+      // セッションを始める前に止まった回は、追える相手がない
+      for (const run of schedule.runs)
+        if (isActive(run) && !run.sessionId) {
+          run.status = "failed";
+          run.reason = "tako stopped before the run started";
+        }
       manager.#schedules.set(schedule.id, schedule);
     }
     return manager;
@@ -135,13 +170,14 @@ export class ScheduleManager {
     return [];
   }
 
+  /** 書き込みの失敗は記録だけにする。次の変化で書き直す。 */
   #save(): Promise<void> {
-    const write = () =>
+    this.#saving = this.#saving.then(() =>
       writeJsonFile(this.#options.storeFile, {
         version: 1,
         schedules: [...this.#schedules.values()],
-      });
-    this.#saving = this.#saving.then(write, write);
+      }).catch((error) => this.#options.logError(error)),
+    );
     return this.#saving;
   }
 
@@ -234,7 +270,17 @@ export class ScheduleManager {
     declared: PluginSchedule[],
     defaults: { cwd: string; frequency: Frequency },
   ): Promise<void> {
-    for (const item of declared) {
+    for (const declaredItem of declared) {
+      const parsed = pluginItemSchema.safeParse(declaredItem);
+      if (!parsed.success) {
+        this.#options.logError(
+          new Error(
+            `${plugin} の定期実行の宣言 ${JSON.stringify(declaredItem.name)} は形が違うので登録しません`,
+          ),
+        );
+        continue;
+      }
+      const item = parsed.data;
       const existing = [...this.#schedules.values()].find(
         (schedule) => schedule.plugin === plugin && schedule.name === item.name,
       );
@@ -297,10 +343,10 @@ export class ScheduleManager {
           });
         else await this.#run(schedule);
       }
+      if (changed) await this.#changed();
     } catch (error) {
       this.#options.logError(error);
     }
-    if (changed) await this.#changed();
   }
 
   #record(schedule: Schedule, run: ScheduleRun): void {
@@ -346,21 +392,28 @@ export class ScheduleManager {
     }
     const { state } = snapshot;
     const before = run.status;
+    const failure = state.problem?.message ?? turnError(snapshot);
     if (state.permissions.some((request) => !request.stale)) {
       run.status = "waiting";
-    } else if (state.status === "running") {
+      this.#answered.add(run.id);
+    } else if (state.status === "running" || state.tasks.length > 0) {
+      // 裏で動いている作業が残るうちは、終わったとみなさない
       run.status = "running";
     } else if (state.status === "idle") {
-      run.status = "done";
+      run.status = failure ? "failed" : "done";
+      run.reason = failure;
       run.result = lastReply(snapshot);
-      // 終わった回のプロセスは残さない。会話は、過去のセッションの一覧から開ける
-      await this.#options.sessions.close(run.sessionId).catch((error) => {
-        this.#options.logError(error);
-      });
+      // 終わった回のプロセスは残さない。会話は、過去のセッションの一覧から開ける。
+      // 利用者が加わった会話は、利用者が閉じるまで残す
+      if (!this.#answered.has(run.id) && !userJoined(snapshot))
+        await this.#options.sessions.close(run.sessionId).catch((error) => {
+          this.#options.logError(error);
+        });
+      this.#answered.delete(run.id);
     } else {
       run.status = "failed";
-      run.reason = state.problem?.message ?? "The session stopped";
+      run.reason = failure ?? "The session stopped";
     }
-    return run.status !== before || run.status === "done";
+    return run.status !== before || !isActive(run);
   }
 }
