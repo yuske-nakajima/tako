@@ -23,14 +23,17 @@ export function SessionPane({
   /** ターミナルを開ける。 */
   terminal: boolean;
   onNavigate: (sessionId: string | null) => void;
-  /** セッションを閉じた。閉じる前の概要を渡す。 */
+  /** 発言のあるセッションを閉じた。閉じる前の概要を渡す。 */
   onClosed?: (summary: SessionSummary) => void;
 }) {
   const t = useT();
   const { snapshot, branches, error } = useSession(sessionId, connection);
-  // 閉じたあとに、閉じる前の題名と cwd を覚えるため
+  // 閉じたあとに、閉じる前の題名と cwd を覚えるため。発言のない会話は claude が保存せず開き直せないので覚えない
   const summary = useRef<SessionSummary | null>(null);
-  summary.current = snapshot?.summary ?? summary.current;
+  if (snapshot)
+    summary.current = snapshot.entries.some((entry) => entry.kind === "user")
+      ? snapshot.summary
+      : null;
   const [failure, setFailure] = useState<string | null>(null);
   const [terminalOpen, setTerminalOpen] = useState(false);
 

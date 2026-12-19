@@ -19,6 +19,7 @@ import {
 import { Markdown } from "../src/web/Markdown.js";
 import { NewSessionForm } from "../src/web/NewSessionForm.js";
 import { PermissionPrompt } from "../src/web/PermissionPrompt.js";
+import { SessionPane } from "../src/web/SessionPane.js";
 import { dispatchServerEvent } from "../src/web/server-events.js";
 import { useSession } from "../src/web/useSessions.js";
 
@@ -237,5 +238,40 @@ describe("新しいセッションの欄の始め方", () => {
     await waitFor(() =>
       expect(onStart).toHaveBeenCalledWith("/srv/x", "", "acceptEdits"),
     );
+  });
+});
+
+describe("閉じた会話を覚えるか", () => {
+  it.each([
+    ["発言のある会話は覚える", true],
+    ["発言のない会話は、claude が保存せず開き直せないので覚えない", false],
+  ])("%s", async (_name, spoken) => {
+    const snapshot = sampleSnapshot();
+    server.use({
+      "session.get": () => ({
+        ...snapshot,
+        entries: spoken
+          ? [{ kind: "user", id: "u1", text: "hello", images: [] }]
+          : [],
+      }),
+      "session.branches": () => ({ points: [] }),
+      "session.close": () => ({ ok: true }),
+    });
+    const onClosed = vi.fn();
+    const onNavigate = vi.fn();
+    render(
+      <SessionPane
+        sessionId={snapshot.summary.id}
+        connection={1}
+        terminal={false}
+        onNavigate={onNavigate}
+        onClosed={onClosed}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Close session" }),
+    );
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith(null));
+    expect(onClosed).toHaveBeenCalledTimes(spoken ? 1 : 0);
   });
 });

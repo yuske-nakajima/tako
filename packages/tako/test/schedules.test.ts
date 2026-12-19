@@ -469,6 +469,30 @@ describe("ScheduleManager", () => {
     });
   });
 
+  it("ツールの記録がない回は、読み込むときに予定のツールで補う", async () => {
+    const id = await manager.create(DAILY);
+    await manager.runNow(id);
+    await manager.stop();
+    const stored = JSON.parse(await readFile(storeFile, "utf8"));
+    delete stored.sessionTools;
+    await writeFile(storeFile, JSON.stringify(stored));
+    manager = await create();
+    expect(manager.scheduledSessions().tools).toEqual(
+      new Map([["s1", ["Read", "Bash"]]]),
+    );
+  });
+
+  it("記録に残る回のセッションは、上限を超えても忘れない", async () => {
+    const id = await manager.create(DAILY);
+    await manager.runNow(id);
+    for (let index = 0; index < SCHEDULE_SESSION_LIMIT; index += 1)
+      for (const listener of forkListeners) listener("s1", `fork-${index}`);
+    const sessions = manager.scheduledSessions().tools;
+    expect(sessions.size).toBe(SCHEDULE_SESSION_LIMIT);
+    expect(sessions.get("s1")).toEqual(["Read", "Bash"]);
+    expect(sessions.has("fork-0")).toBe(false);
+  });
+
   it("覚えておく回のセッションは、古いものから忘れる", async () => {
     const id = await manager.create(DAILY);
     for (let index = 0; index < SCHEDULE_SESSION_LIMIT + 2; index += 1) {

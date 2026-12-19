@@ -61,11 +61,28 @@ export function appendImages(
   };
 }
 
-/** 文字を含む貼り付けか。表計算などは、文字と描いた画像を一緒に置く。 */
-export function hasText(data: DataTransfer): boolean {
-  return [...data.types].some(
-    (type) => type === "text/plain" || type === "text/html",
-  );
+/**
+ * 画像として添える貼り付けか。表計算などは、文字と描いた画像を一緒に置くので、文字があれば文字のまま貼る。
+ * ブラウザーの「画像をコピー」は <img> だけの HTML を、Finder のコピーはファイル名を文字として添えるので、
+ * それだけなら文字とはみなさない。
+ */
+export function isImagePaste(
+  data: Pick<DataTransfer, "files" | "getData">,
+): boolean {
+  const files = [...data.files];
+  if (files.length === 0) return false;
+  const names = new Set(files.map((file) => file.name));
+  const plain = data
+    .getData("text/plain")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (plain.some((line) => !names.has(line))) return false;
+  const html = data.getData("text/html");
+  if (!html) return true;
+  const text = new DOMParser().parseFromString(html, "text/html").body
+    .textContent;
+  return !text?.trim();
 }
 
 export function imageSource(image: Image): string {

@@ -87,6 +87,7 @@ describe("入力欄", () => {
         clipboardData: {
           files: [imageFile("shot.png", "image/png")],
           types: ["Files"],
+          getData: () => "",
         },
       });
     });
@@ -114,6 +115,7 @@ describe("入力欄", () => {
             imageFile("huge.png", "image/png", 3.75 * 1024 * 1024 + 1),
           ],
           types: ["Files"],
+          getData: () => "",
         },
       });
     });
@@ -134,6 +136,7 @@ describe("入力欄", () => {
             imageFile(`${index}.png`, "image/png"),
           ),
           types: ["Files"],
+          getData: () => "",
         },
       });
     });
@@ -153,6 +156,10 @@ describe("入力欄", () => {
       clipboardData: {
         files: [imageFile("cells.png", "image/png")],
         types: ["text/plain", "text/html", "Files"],
+        getData: (type: string) =>
+          type === "text/plain"
+            ? "apple\t120\nmilk\t210"
+            : "<table><tr><td>apple</td><td>120</td></tr></table>",
       },
     });
     await act(async () => {
@@ -162,6 +169,31 @@ describe("入力欄", () => {
     expect(screen.queryByAltText("Attached image 1")).toBeNull();
   });
 
+  it.each([
+    [
+      "ブラウザーの画像のコピー",
+      "",
+      '<meta charset="utf-8"><img src="https://example.com/a.png">',
+    ],
+    ["Finder のファイルのコピー", "shot.png", ""],
+  ])(
+    "%s は、添えた文字があっても画像として添える",
+    async (_name, plain, html) => {
+      const { input } = composer();
+      await act(async () => {
+        fireEvent.paste(input, {
+          clipboardData: {
+            files: [imageFile("shot.png", "image/png")],
+            getData: (type: string) => (type === "text/plain" ? plain : html),
+          },
+        });
+      });
+      await waitFor(() =>
+        expect(screen.getByAltText("Attached image 1")).toBeDefined(),
+      );
+    },
+  );
+
   it("読み込みの途中で貼り足しても、先の画像も後の画像も残し、送ったものだけを外す", async () => {
     const { onSend, input } = composer();
     const paste = (name: string) =>
@@ -169,6 +201,7 @@ describe("入力欄", () => {
         clipboardData: {
           files: [imageFile(name, "image/png")],
           types: ["Files"],
+          getData: () => "",
         },
       });
     await act(async () => {

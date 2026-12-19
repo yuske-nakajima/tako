@@ -165,6 +165,11 @@ export class ScheduleManager {
     const stored = await manager.#read();
     for (const [sessionId, tools] of stored.sessionTools)
       manager.#sessionTools.set(sessionId, tools);
+    // 記録に残る回は、ツールの記録がなければ予定のツールで補う
+    for (const schedule of stored.schedules)
+      for (const run of schedule.runs)
+        if (run.sessionId && !manager.#sessionTools.has(run.sessionId))
+          manager.#sessionTools.set(run.sessionId, schedule.tools);
     for (const schedule of stored.schedules) {
       // tako が止まっていた間に過ぎた回は、後から動かさない
       if (!schedule.enabled) schedule.nextRunAt = null;
@@ -276,10 +281,14 @@ export class ScheduleManager {
     void this.#save();
   }
 
+  /** 新しいものを末尾に置き、上限を超えたら古いものから忘れる。記録に残る回は忘れない。 */
   #rememberSession(sessionId: string, tools: string[] | null): void {
+    this.#sessionTools.delete(sessionId);
     this.#sessionTools.set(sessionId, tools);
-    for (const oldest of this.#sessionTools.keys()) {
+    const listed = this.scheduledSessions().listed;
+    for (const oldest of [...this.#sessionTools.keys()]) {
       if (this.#sessionTools.size <= SCHEDULE_SESSION_LIMIT) break;
+      if (listed.has(oldest)) continue;
       this.#sessionTools.delete(oldest);
     }
   }

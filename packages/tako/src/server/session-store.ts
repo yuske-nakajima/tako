@@ -20,6 +20,11 @@ export const storedSessionSchema = z.object({
   /** 使える組み込みのツール。null は Claude Code の既定のまま。 */
   tools: z.array(z.string()).nullable().default(null),
   permissions: z.array(permissionRequestSchema),
+  /**
+   * claude に発言を送ったことがあるか。送るまで claude は会話を保存しないので、
+   * 送っていないセッションは resume ではなく同じ識別子で始め直す。
+   */
+  sent: z.boolean().default(true),
 });
 export type StoredSession = z.infer<typeof storedSessionSchema>;
 

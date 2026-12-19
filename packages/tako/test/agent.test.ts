@@ -49,6 +49,18 @@ describe("findClaudeExecutable", () => {
     await executable(entry);
     expect(await findClaudeExecutable(npm, "win32")).toBe(entry);
 
+    const legacy = path.join(directory, "legacy");
+    const script = path.join(
+      legacy,
+      "node_modules",
+      "@anthropic-ai",
+      "claude-code",
+      "cli.js",
+    );
+    await mkdir(path.dirname(script), { recursive: true });
+    await writeFile(script, "");
+    expect(await findClaudeExecutable(legacy, "win32")).toBe(script);
+
     const native = path.join(directory, "native");
     await executable(path.join(native, "claude.exe"));
     expect(await findClaudeExecutable(`${native};${npm}`, "win32")).toBe(

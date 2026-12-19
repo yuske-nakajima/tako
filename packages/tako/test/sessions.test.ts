@@ -871,6 +871,31 @@ describe("始め方と許可のモード", () => {
     expect(await query.nextInput()).toBe("later");
   });
 
+  it("発言を送る前に止めたセッションは、resume ではなく同じ識別子で始め直す", async () => {
+    const created = sdk.nextQuery();
+    const sessionId = await manager.start({
+      cwd: directory,
+      permissionMode: null,
+      settingSources: ["user", "project", "local"],
+    });
+    await created;
+    await manager.shutdown();
+    manager = await createManager();
+    const restarted = sdk.nextQuery();
+    await manager.resume(sessionId);
+    const query = await restarted;
+    expect(query.options.resume).toBeUndefined();
+    expect(query.options.sessionId).toBe(sessionId);
+
+    manager.send(sessionId, "first");
+    await query.nextInput();
+    await manager.shutdown();
+    manager = await createManager();
+    const resumed = sdk.nextQuery();
+    await manager.resume(sessionId);
+    expect((await resumed).options.resume).toBe(sessionId);
+  });
+
   it("モードを選ばなければ渡さず、claude が知らせたモードを示す", async () => {
     const created = sdk.nextQuery();
     const sessionId = await manager.start({

@@ -87,6 +87,8 @@ class Session {
    */
   shellGroups: ShellRun[] = [];
   historyLoaded = false;
+  /** claude に発言を送ったことがある。送るまで claude は会話を保存しない。 */
+  sent: boolean;
   /** このプロセスで許可を求めた回数。 */
   permissionsAsked = 0;
   /** 画面がこのセッションを開いた。 */
@@ -103,6 +105,7 @@ class Session {
     this.permissionMode = stored.permissionMode;
     this.settingSources = stored.settingSources;
     this.tools = stored.tools;
+    this.sent = stored.sent;
     for (const request of stored.permissions)
       this.permissions.set(request.id, {
         request: { ...request, stale: true },
@@ -120,6 +123,7 @@ class Session {
       settingSources: this.settingSources,
       tools: this.tools,
       permissions: [...this.permissions.values()].map(({ request }) => request),
+      sent: this.sent,
     };
   }
 
@@ -495,6 +499,7 @@ export class SessionManager {
       settingSources: params.settingSources,
       tools: params.tools ?? null,
       permissions: [],
+      sent: false,
     });
     session.historyLoaded = true;
     this.#sessions.set(session.id, session);
@@ -547,6 +552,7 @@ export class SessionManager {
         // 定期実行の回とその枝は、開き直しても回のツールに絞ったまま続ける
         tools: this.#scheduled().tools.get(sessionId) ?? null,
         permissions: [],
+        sent: true,
       }),
     );
   }
@@ -559,7 +565,11 @@ export class SessionManager {
     session.seq = Math.max(session.seq, this.#closedSeq.get(session.id) ?? 0);
     this.#closedSeq.delete(session.id);
     this.#sessions.set(session.id, session);
-    this.#launch(session, executable, { resume: session.id });
+    this.#launch(
+      session,
+      executable,
+      session.sent ? { resume: session.id } : { sessionId: session.id },
+    );
     this.#emit(session, session.transcript.entries(), {
       state: true,
       reset: true,
@@ -636,6 +646,10 @@ export class SessionManager {
     session.inbox.push(
       userMessage(formatShellResults(finished) + text, images),
     );
+    if (!session.sent) {
+      session.sent = true;
+      void this.#save();
+    }
     this.#emit(session, sent);
     session.status = "running";
     this.#emit(session, [entry], { state: true });
@@ -740,6 +754,7 @@ export class SessionManager {
       settingSources: source.settingSources,
       tools: source.tools,
       permissions: [],
+      sent: true,
     });
     for (const listener of this.#forkListeners) {
       try {

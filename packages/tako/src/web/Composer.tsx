@@ -5,7 +5,12 @@ import {
   permissionModeSchema,
 } from "../shared/rpc-contract.js";
 import { useT } from "./i18n.js";
-import { appendImages, hasText, imageSource, readImages } from "./images.js";
+import {
+  appendImages,
+  imageSource,
+  isImagePaste,
+  readImages,
+} from "./images.js";
 import { onModEnter } from "./keys.js";
 
 /** `!` で始まる文は、Claude に送らずにシェルで動かす。 */
@@ -169,8 +174,8 @@ export function Composer({
           onChange={(event) => setText(event.target.value)}
           onKeyDown={onModEnter(() => void submit())}
           onPaste={(event) => {
+            if (!isImagePaste(event.clipboardData)) return;
             const files = [...event.clipboardData.files];
-            if (files.length === 0 || hasText(event.clipboardData)) return;
             event.preventDefault();
             void attach(files);
           }}

@@ -119,14 +119,13 @@ export interface AgentSdk {
 
 /**
  * npm で入れた Windows の claude は claude.cmd で、Node の spawn は .cmd を shell なしで起動できない。
- * npm は shim と同じディレクトリーの node_modules にパッケージを置き、パッケージは本体を bin/claude.exe に置く。
+ * npm は shim と同じディレクトリーの node_modules にパッケージを置く。パッケージは本体を bin/claude.exe に置き、
+ * それより前の版は cli.js に置く。SDK は .js の本体を node で動かす。
  */
-const NPM_CLAUDE_ENTRY = path.join(
+const NPM_CLAUDE_PACKAGE = path.join(
   "node_modules",
   "@anthropic-ai",
   "claude-code",
-  "bin",
-  "claude.exe",
 );
 
 /** PATH から claude を探す。tako は claude を同梱しないので、利用者が入れたものだけを使う。 */
@@ -135,18 +134,22 @@ export async function findClaudeExecutable(
   platform: NodeJS.Platform = process.platform,
 ): Promise<string | null> {
   const delimiter = platform === "win32" ? ";" : ":";
-  const candidates = (directory: string) =>
+  const candidates = (directory: string): [string, number][] =>
     platform === "win32"
       ? [
-          path.join(directory, "claude.exe"),
-          path.join(directory, NPM_CLAUDE_ENTRY),
+          [path.join(directory, "claude.exe"), constants.X_OK],
+          [
+            path.join(directory, NPM_CLAUDE_PACKAGE, "bin", "claude.exe"),
+            constants.X_OK,
+          ],
+          [path.join(directory, NPM_CLAUDE_PACKAGE, "cli.js"), constants.R_OK],
         ]
-      : [path.join(directory, "claude")];
+      : [[path.join(directory, "claude"), constants.X_OK]];
   for (const directory of searchPath.split(delimiter)) {
     if (!directory) continue;
-    for (const candidate of candidates(directory)) {
+    for (const [candidate, mode] of candidates(directory)) {
       try {
-        await access(candidate, constants.X_OK);
+        await access(candidate, mode);
         return candidate;
       } catch {}
     }
