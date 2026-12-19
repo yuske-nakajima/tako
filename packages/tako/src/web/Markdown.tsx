@@ -3,6 +3,22 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { rehypeHighlightCode } from "./highlight.js";
 
+/** 図の色を、描く時点のテーマの色にそろえる。mermaid は CSS 変数を読めないので値を渡す。 */
+function mermaidThemeVariables(): Record<string, string> {
+  const style = getComputedStyle(document.documentElement);
+  const color = (name: string) =>
+    style.getPropertyValue(`--tako-color-${name}`).trim();
+  return {
+    background: color("background"),
+    primaryColor: color("surface"),
+    primaryTextColor: color("text"),
+    primaryBorderColor: color("brand"),
+    lineColor: color("text-muted"),
+    textColor: color("text"),
+    fontFamily: style.getPropertyValue("--tako-font-sans").trim(),
+  };
+}
+
 /** mermaid は大きいので、図があるときだけ読み込む。 */
 function Mermaid({ source }: { source: string }) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
@@ -20,6 +36,8 @@ function Mermaid({ source }: { source: string }) {
           startOnLoad: false,
           securityLevel: "strict",
           suppressErrorRendering: true,
+          theme: "base",
+          themeVariables: mermaidThemeVariables(),
         });
         const result = await mermaid.render(`mermaid-${id}`, source);
         if (disposed) return;

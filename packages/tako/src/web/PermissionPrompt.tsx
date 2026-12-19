@@ -35,6 +35,7 @@ export function PermissionPrompt({
   return (
     <section
       className="permission"
+      data-stale={request.stale || undefined}
       aria-label={`Permission for ${request.toolName}`}
     >
       <p className="permission-title">
@@ -67,6 +68,7 @@ export function PermissionPrompt({
           {editing ? (
             <button
               type="button"
+              className="primary"
               disabled={edited === null}
               onClick={() =>
                 edited && onAnswer({ behavior: "allow", updatedInput: edited })
@@ -77,6 +79,7 @@ export function PermissionPrompt({
           ) : (
             <button
               type="button"
+              className="primary"
               onClick={() => onAnswer({ behavior: "allow" })}
             >
               Allow

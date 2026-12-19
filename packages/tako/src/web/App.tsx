@@ -135,6 +135,7 @@ export function App() {
         )}
         <button
           type="button"
+          className="nav-item"
           aria-current={route.view === "schedules" ? "page" : undefined}
           onClick={() => navigate({ view: "schedules" })}
         >

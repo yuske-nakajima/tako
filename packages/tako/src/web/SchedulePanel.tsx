@@ -287,7 +287,9 @@ export function ScheduleItem({
               {run.sessionId && (
                 <button
                   type="button"
-                  className="small"
+                  className={
+                    run.status === "waiting" ? "small primary" : "small"
+                  }
                   onClick={() => onOpenSession(run.sessionId as string)}
                 >
                   {run.status === "waiting" ? "Answer" : "Open session"}

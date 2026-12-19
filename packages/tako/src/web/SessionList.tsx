@@ -34,6 +34,7 @@ export function SessionList({
                 type="button"
                 className="session-item"
                 aria-current={session.id === selected ? "page" : undefined}
+                data-waiting={session.waiting || undefined}
                 onClick={() => onSelect(session.id)}
               >
                 <span className="session-title">

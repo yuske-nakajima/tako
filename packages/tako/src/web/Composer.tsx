@@ -66,7 +66,7 @@ export function Composer({
       {stopped && (
         <div className="actions">
           <p>The session is stopped.</p>
-          <button type="button" onClick={onResume}>
+          <button type="button" className="primary" onClick={onResume}>
             Resume
           </button>
         </div>
