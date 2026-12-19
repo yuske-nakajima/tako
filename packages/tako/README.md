@@ -40,6 +40,11 @@ One server runs per user. If it is already running, `tako` prints its URL.
 In the browser, start a session with a directory and a first message, or continue a session from the list, including ones started in a terminal.
 Sessions keep running when you close the page.
 
+A message that starts with `!` runs in your shell in the session's directory instead of going to Claude, as in the Claude Code CLI.
+Its output is sent to Claude with your next message.
+For commands that need input, such as `vim` or `ssh`, open a terminal from the message box.
+The terminal needs [node-pty](https://github.com/microsoft/node-pty), an optional dependency. If it cannot be installed on your system, tako runs without the terminal.
+
 tako is not an official Anthropic product and is not affiliated with Anthropic.
 
 ## License

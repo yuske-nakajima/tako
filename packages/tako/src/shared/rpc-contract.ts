@@ -49,6 +49,18 @@ export const entrySchema = z.discriminatedUnion("kind", [
     level: z.enum(["info", "error"]),
     text: z.string(),
   }),
+  /** 利用者が `!` で打ったコマンド。結果は、利用者の次のメッセージの先頭に付けて送る。 */
+  z.object({
+    kind: z.literal("shell"),
+    id: z.string(),
+    command: z.string(),
+    stdout: z.string(),
+    stderr: z.string(),
+    status: z.enum(["running", "exited", "stopped"]),
+    exitCode: z.int().nullable(),
+    /** 結果を Claude に送った。 */
+    sent: z.boolean(),
+  }),
 ]);
 export type Entry = z.infer<typeof entrySchema>;
 
@@ -156,6 +168,8 @@ export const rpcMethods = {
     result: z.object({
       /** 見つけた claude の実行ファイル。見つからないときは null。 */
       executable: z.string().nullable(),
+      /** ターミナルを開ける。PTY の依存を読み込めない環境では false。 */
+      terminal: z.boolean(),
     }),
   },
   "session.list": {
@@ -230,6 +244,57 @@ export const rpcMethods = {
     }),
     result: ok,
   },
+  "shell.run": {
+    params: z.strictObject({
+      sessionId: z.string().min(1),
+      command: z.string().min(1),
+      token: z.string(),
+    }),
+    result: z.object({ runId: z.string() }),
+  },
+  "shell.stop": {
+    params: z.strictObject({
+      sessionId: z.string().min(1),
+      runId: z.string().min(1),
+      token: z.string(),
+    }),
+    result: ok,
+  },
+  "terminal.open": {
+    params: z.strictObject({
+      sessionId: z.string().min(1),
+      /** 開いた画面の /ws の接続。切れたら、ターミナルも閉じる。 */
+      connectionId: z.string().min(1),
+      cols: z.int().min(1).max(1000),
+      rows: z.int().min(1).max(1000),
+      token: z.string(),
+    }),
+    result: z.object({ terminalId: z.string() }),
+  },
+  "terminal.write": {
+    params: z.strictObject({
+      terminalId: z.string().min(1),
+      data: z.string(),
+      token: z.string(),
+    }),
+    result: ok,
+  },
+  "terminal.resize": {
+    params: z.strictObject({
+      terminalId: z.string().min(1),
+      cols: z.int().min(1).max(1000),
+      rows: z.int().min(1).max(1000),
+      token: z.string(),
+    }),
+    result: ok,
+  },
+  "terminal.close": {
+    params: z.strictObject({
+      terminalId: z.string().min(1),
+      token: z.string(),
+    }),
+    result: ok,
+  },
   "permission.respond": {
     params: z.strictObject({
       sessionId: z.string().min(1),
@@ -262,6 +327,8 @@ export type RpcResult<M extends RpcMethod> = z.infer<
 export const serverEventSchema = z.discriminatedUnion("type", [
   /** セッションの一覧が変わった。画面は session.list で読み直す。 */
   z.object({ type: z.literal("sessions") }),
+  /** つないだ直後に、その接続にだけ送る。 */
+  z.object({ type: z.literal("connection"), connectionId: z.string() }),
   z.object({
     type: z.literal("session"),
     sessionId: z.string(),
@@ -271,6 +338,13 @@ export const serverEventSchema = z.discriminatedUnion("type", [
     state: sessionStateSchema.nullable(),
     /** 履歴を読み直したので、画面の項目をすべて捨てる。 */
     reset: z.boolean(),
+  }),
+  /** ターミナルの出力。exitCode が null でなければ、ターミナルは終わった。 */
+  z.object({
+    type: z.literal("terminal"),
+    terminalId: z.string(),
+    data: z.string(),
+    exitCode: z.int().nullable(),
   }),
 ]);
 export type ServerEvent = z.infer<typeof serverEventSchema>;
@@ -287,6 +361,8 @@ export const RPC_ERROR = {
   notFound: -32002,
   /** 今の状態ではできない操作。止まったセッションへの送信など。 */
   conflict: -32003,
+  /** シェルとターミナルの操作に、起動ごとのトークンがないか違う。 */
+  unauthorized: -32004,
 } as const;
 
 export type RpcId = string | number | null;

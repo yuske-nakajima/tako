@@ -15,7 +15,12 @@ function Mermaid({ source }: { source: string }) {
     import("mermaid")
       .then(async ({ default: mermaid }) => {
         // strict は、図の中の HTML とクリックの処理を無害化する
-        mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
+        // 書けない図のエラーの図を、mermaid が body に残さないようにする
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: "strict",
+          suppressErrorRendering: true,
+        });
         const result = await mermaid.render(`mermaid-${id}`, source);
         if (disposed) return;
         setSvg(result.svg);

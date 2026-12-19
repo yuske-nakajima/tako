@@ -12,6 +12,8 @@ export interface AppOptions {
   events: EventHub;
   /** ビルドした画面のディレクトリー。 */
   webRoot: string;
+  /** 画面に埋め込む、起動ごとのトークン。 */
+  pageToken: string;
   logError?: (error: unknown) => void;
 }
 
@@ -70,6 +72,6 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     socket.on("error", () => socket.terminate());
   });
   registerRpcRoute(app, options.commands, logError);
-  registerStaticRoutes(app, options.webRoot);
+  registerStaticRoutes(app, options.webRoot, options.pageToken);
   return app;
 }

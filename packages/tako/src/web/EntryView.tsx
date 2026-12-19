@@ -50,14 +50,62 @@ export function ToolCard({
   );
 }
 
+const SHELL_STATUS_LABEL = {
+  running: "Running",
+  exited: "Exited",
+  stopped: "Stopped",
+} as const;
+
+/** `!` で動かしたコマンド 1 件。 */
+export function ShellCard({
+  entry,
+  onStop,
+}: {
+  entry: Extract<Entry, { kind: "shell" }>;
+  onStop?: (runId: string) => void;
+}) {
+  const status =
+    entry.status === "exited" && entry.exitCode !== null
+      ? `${SHELL_STATUS_LABEL.exited} ${entry.exitCode}`
+      : SHELL_STATUS_LABEL[entry.status];
+  return (
+    <div
+      className="entry shell-card"
+      data-status={entry.status}
+      aria-busy={entry.status === "running"}
+    >
+      <p className="shell-head">
+        <code className="shell-command">! {entry.command}</code>
+        <span className="tool-status">{status}</span>
+        {!entry.sent && entry.status !== "running" && (
+          <span className="muted">Sent with your next message</span>
+        )}
+        {onStop && entry.status === "running" && (
+          <button
+            type="button"
+            className="small"
+            onClick={() => onStop(entry.id)}
+          >
+            Stop
+          </button>
+        )}
+      </p>
+      {entry.stdout && <pre>{entry.stdout}</pre>}
+      {entry.stderr && <pre className="shell-stderr">{entry.stderr}</pre>}
+    </div>
+  );
+}
+
 /** 会話の 1 項目。 */
 export const EntryView = memo(function EntryView({
   entry,
   onFork,
+  onStopShell,
 }: {
   entry: Entry;
   /** 書き終えた返答から枝分かれする。 */
   onFork?: (messageId: string) => void;
+  onStopShell?: (runId: string) => void;
 }) {
   switch (entry.kind) {
     case "user":
@@ -83,6 +131,8 @@ export const EntryView = memo(function EntryView({
       );
     case "tool":
       return <ToolCard entry={entry} />;
+    case "shell":
+      return <ShellCard entry={entry} onStop={onStopShell} />;
     case "notice":
       return (
         <p className="entry entry-notice" data-level={entry.level}>

@@ -6,6 +6,8 @@ import { samplePermission, sampleSnapshot } from "./catalog/samples.js";
 const noop = () => {};
 const actions: ConversationActions = {
   onSend: noop,
+  onShell: noop,
+  onStopShell: noop,
   onInterrupt: noop,
   onModeChange: noop,
   onResume: noop,

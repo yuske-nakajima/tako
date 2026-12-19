@@ -48,13 +48,17 @@ export function App() {
   const lists = useSessionLists(connection);
   const [selected, select] = useSelectedSession();
   const [executable, setExecutable] = useState<string | null | undefined>();
+  const [terminal, setTerminal] = useState(false);
   // 再開のたびに増やし、同じセッションを選んだままでも読み直させる
   const [resumed, setResumed] = useState(0);
 
   useEffect(() => {
     if (connection === null) return;
     rpcCall("agent.status", {})
-      .then((result) => setExecutable(result.executable))
+      .then((result) => {
+        setExecutable(result.executable);
+        setTerminal(result.terminal);
+      })
       .catch(() => {});
   }, [connection]);
 
@@ -99,6 +103,7 @@ export function App() {
             key={`${selected}:${resumed}`}
             sessionId={selected}
             connection={connection}
+            terminal={terminal}
             onNavigate={select}
           />
         ) : (

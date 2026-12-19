@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 import type {
   PermissionMode,
   SessionSnapshot,
@@ -15,6 +15,8 @@ const FOLLOW_THRESHOLD_PX = 48;
 
 export interface ConversationActions {
   onSend: (text: string) => Promise<void> | void;
+  onShell: (command: string) => Promise<void> | void;
+  onStopShell: (runId: string) => void;
   onInterrupt: () => void;
   onModeChange: (mode: PermissionMode) => void;
   onResume: () => void;
@@ -33,10 +35,18 @@ export function Conversation({
   snapshot,
   branches,
   actions,
+  terminal = false,
+  onOpenTerminal = () => {},
+  children,
 }: {
   snapshot: SessionSnapshot;
   branches: { messageId: string; sessionIds: string[] }[];
   actions: ConversationActions;
+  /** ターミナルを開ける。 */
+  terminal?: boolean;
+  onOpenTerminal?: () => void;
+  /** 入力欄の上に出す。開いたターミナルなど。 */
+  children?: ReactNode;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
@@ -80,7 +90,11 @@ export function Conversation({
       >
         {entries.map((entry) => (
           <div key={entry.id} className="entry-row">
-            <EntryView entry={entry} onFork={actions.onFork} />
+            <EntryView
+              entry={entry}
+              onFork={actions.onFork}
+              onStopShell={actions.onStopShell}
+            />
             {entry.kind === "assistant" &&
               entry.messageId &&
               branchAt.has(entry.messageId) && (
@@ -101,11 +115,15 @@ export function Conversation({
         ))}
       </div>
       <TaskList tasks={state.tasks} onStop={actions.onStopTask} />
+      {children}
       <Composer
         running={state.status === "running"}
         stopped={state.status === "stopped"}
         permissionMode={state.permissionMode}
+        terminal={terminal}
         onSend={actions.onSend}
+        onShell={actions.onShell}
+        onOpenTerminal={onOpenTerminal}
         onInterrupt={actions.onInterrupt}
         onModeChange={actions.onModeChange}
         onResume={actions.onResume}

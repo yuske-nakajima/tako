@@ -73,6 +73,16 @@ export class Transcript {
     return [...this.#entries.values()];
   }
 
+  get(id: string): Entry | undefined {
+    return this.#entries.get(id);
+  }
+
+  /** 項目を足すか、同じ id の項目を置き換える。 */
+  put(entry: Entry): Entry {
+    this.#entries.set(entry.id, entry);
+    return entry;
+  }
+
   #put(entry: Entry, changed: Entry[]): void {
     this.#entries.set(entry.id, entry);
     changed.push(entry);
@@ -350,7 +360,16 @@ export class Transcript {
         if (blocks.some((block) => block.type === "tool_result"))
           this.#toolResults(blocks, changed);
         else {
-          const text = textOf(blocks);
+          const { runs, text } = splitShellResults(textOf(blocks));
+          for (const [index, run] of runs.entries())
+            this.put({
+              kind: "shell",
+              id: `${message.uuid}:s${index}`,
+              ...run,
+              status: "exited",
+              exitCode: null,
+              sent: true,
+            });
           if (text) this.addUser(message.uuid, text);
         }
       }
@@ -364,4 +383,26 @@ export class Transcript {
   clearTasks(): void {
     this.#tasks.clear();
   }
+}
+
+const SHELL_PREFIX =
+  /^<local-command-caveat>[\s\S]*?<\/local-command-caveat>\n((?:<bash-input>[\s\S]*?<\/bash-input>\n<bash-stdout>[\s\S]*?<\/bash-stdout><bash-stderr>[\s\S]*?<\/bash-stderr>\n)*)\n/;
+const SHELL_RUN =
+  /<bash-input>([\s\S]*?)<\/bash-input>\n<bash-stdout>([\s\S]*?)<\/bash-stdout><bash-stderr>([\s\S]*?)<\/bash-stderr>\n/g;
+
+/** 利用者のメッセージの先頭に付けた `!` の結果を、コマンドと残りの文に分ける。 */
+export function splitShellResults(text: string): {
+  runs: { command: string; stdout: string; stderr: string }[];
+  text: string;
+} {
+  const match = SHELL_PREFIX.exec(text);
+  if (!match) return { runs: [], text };
+  const runs = [...(match[1] ?? "").matchAll(SHELL_RUN)].map(
+    ([, command = "", stdout = "", stderr = ""]) => ({
+      command,
+      stdout,
+      stderr,
+    }),
+  );
+  return { runs, text: text.slice(match[0].length) };
 }

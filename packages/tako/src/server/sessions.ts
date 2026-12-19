@@ -28,6 +28,13 @@ import {
   type StoredSession,
   writeSessions,
 } from "./session-store.js";
+import {
+  appendOutput,
+  formatShellResults,
+  runShell,
+  type ShellRun,
+  type ShellRunner,
+} from "./shell.js";
 import { Transcript } from "./transcript.js";
 
 /** ターミナルの claude と同じく、利用者の設定をすべて読む。 */
@@ -62,6 +69,15 @@ class Session {
   closing = false;
   /** 利用者が閉じた。再開の途中で閉じたときに、あとから起動しない。 */
   closed = false;
+  /** `!` で動かしているコマンド。 */
+  readonly shells = new Map<string, ShellRun>();
+  /** 止める操作を受けた `!`。終わったときに stopped にする。 */
+  readonly stopRequested = new Set<string>();
+  /**
+   * 動かしたすべての `!`。`cmd &` で裏に残したプロセスは、シェルが終わったあとも
+   * 同じプロセスグループに残るので、閉じるときと tako を止めるときにまとめて止める。
+   */
+  readonly shellGroups: ShellRun[] = [];
   historyLoaded = false;
   /** 読み込み中の履歴。同時に読み込んで、あとから終わった読み込みが会話を上書きしないようにする。 */
   historyLoading: Promise<void> | null = null;
@@ -123,7 +139,11 @@ export interface SessionManagerOptions {
   storeFile: string;
   publish: (event: ServerEvent) => void;
   logError: (error: unknown) => void;
+  /** `!` のコマンドを動かす。テストで差し替える。 */
+  runShell?: ShellRunner;
 }
+
+type ShellEntry = Extract<Entry, { kind: "shell" }>;
 
 function titleOf(prompt: string): string {
   const line = prompt.trim().split("\n")[0] ?? "";
@@ -452,8 +472,19 @@ export class SessionManager {
   #sendTo(session: Session, text: string): void {
     if (!session.inbox)
       throw new CommandError(RPC_ERROR.conflict, "The session is stopped");
+    // 終わった `!` の結果を、このメッセージの先頭に付けて送る。動いているものは次に回す
+    const finished = session.transcript
+      .entries()
+      .filter(
+        (entry): entry is ShellEntry =>
+          entry.kind === "shell" && !entry.sent && entry.status !== "running",
+      );
+    const sent = finished.map((entry) =>
+      session.transcript.put({ ...entry, sent: true }),
+    );
     const entry = session.transcript.addUser(randomUUID(), text);
-    session.inbox.push(userMessage(text));
+    session.inbox.push(userMessage(formatShellResults(finished) + text));
+    this.#emit(session, sent);
     session.status = "running";
     this.#emit(session, [entry], { state: true });
   }
@@ -574,11 +605,81 @@ export class SessionManager {
     session.closing = true;
     session.closed = true;
     this.#closedSeq.set(session.id, session.seq);
+    for (const run of session.shellGroups) run.stop();
+    session.shells.clear();
     session.inbox?.end();
     session.query?.close();
     this.#sessions.delete(sessionId);
     this.#options.publish({ type: "sessions" });
     await this.#save();
+  }
+
+  /** `!` のコマンドを、セッションの cwd で動かす。止まったセッションでも動かせる。 */
+  async runShell(sessionId: string, command: string): Promise<string> {
+    const session = this.#get(sessionId);
+    // 履歴をあとから読むと項目を捨てるので、先に読んでおく
+    if (!session.historyLoaded) await this.#loadHistory(session);
+    if (session.closed) throw notFound();
+    const id = randomUUID();
+    let entry: ShellEntry = {
+      kind: "shell",
+      id,
+      command,
+      stdout: "",
+      stderr: "",
+      status: "running",
+      exitCode: null,
+      sent: false,
+    };
+    // 止める操作が項目を書き換えるので、いつも記録にある最新の項目から作る
+    const current = (): ShellEntry => {
+      const found = session.transcript.get(id);
+      return found?.kind === "shell" ? found : entry;
+    };
+    const update = (next: Partial<ShellEntry>) => {
+      // 閉じたあとのイベントは、再開したときの番号を狂わせる
+      if (session.closed) return;
+      entry = { ...current(), ...next };
+      this.#emit(session, [session.transcript.put(entry)]);
+    };
+    update({});
+    const run = (this.#options.runShell ?? runShell)(command, session.cwd, {
+      onOutput: (stream, text) => {
+        const before = current()[stream];
+        const after = appendOutput(before, text);
+        // 上限を超えたあとの出力では項目が変わらないので、送らない
+        if (after !== before) update({ [stream]: after });
+      },
+      onExit: (exitCode) => {
+        session.shells.delete(id);
+        const stopped = session.stopRequested.delete(id);
+        if (current().status === "running")
+          update({ status: stopped ? "stopped" : "exited", exitCode });
+      },
+    });
+    session.shellGroups.push(run);
+    if (current().status === "running") session.shells.set(id, run);
+    return id;
+  }
+
+  stopShell(sessionId: string, runId: string): void {
+    const session = this.#get(sessionId);
+    const run = session.shells.get(runId);
+    if (!run) throw notFound();
+    // 終わるまでは running のままにする。次のメッセージに途中の出力を付けず、
+    // 画面の停止のボタンも残して、もう一度押すとすぐに止められるようにする
+    session.stopRequested.add(runId);
+    run.stop();
+  }
+
+  /** 開いているセッションか。 */
+  isOpen(sessionId: string): boolean {
+    return this.#sessions.has(sessionId);
+  }
+
+  /** セッションの cwd。ターミナルを開くのに使う。 */
+  cwdOf(sessionId: string): string {
+    return this.#get(sessionId).cwd;
   }
 
   async stopTask(sessionId: string, taskId: string): Promise<void> {
@@ -609,6 +710,11 @@ export class SessionManager {
   async shutdown(): Promise<void> {
     this.#shuttingDown = true;
     for (const session of this.#sessions.values()) {
+      // tako が終わると SIGKILL を待つ時計も止まるので、2 回呼んですぐに止める
+      for (const run of session.shellGroups) {
+        run.stop();
+        run.stop();
+      }
       session.closing = true;
       session.inbox?.end();
       session.query?.close();

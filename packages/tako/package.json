@@ -49,12 +49,17 @@
     "fastify": "catalog:",
     "zod": "catalog:"
   },
+  "optionalDependencies": {
+    "node-pty": "catalog:"
+  },
   "devDependencies": {
     "@testing-library/react": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "@types/ws": "catalog:",
     "@vitejs/plugin-react": "catalog:",
+    "@xterm/addon-fit": "catalog:",
+    "@xterm/xterm": "catalog:",
     "@yuske-nakajima/tako-plugin-kit": "workspace:*",
     "animejs": "catalog:",
     "highlight.js": "catalog:",
