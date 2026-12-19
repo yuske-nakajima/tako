@@ -40,6 +40,10 @@ One server runs per user. If it is already running, `tako` prints its URL.
 In the browser, start a session with a directory and a first message, or continue a session from the list, including ones started in a terminal.
 Sessions keep running when you close the page.
 
+Under **Scheduled runs**, add a prompt to run in a directory every N minutes, daily, or weekly, and choose the built-in tools it may use.
+At each time, tako starts a session and records its last reply. Permission requests are not answered automatically: the run waits until you answer it in its session.
+tako must be running at the scheduled time. Runs missed while it was stopped are not run later.
+
 tako is not an official Anthropic product and is not affiliated with Anthropic.
 
 ## License
