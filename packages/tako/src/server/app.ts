@@ -3,11 +3,13 @@ import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance } from "fastify";
 import { denialReason } from "./access-guard.js";
 import type { Commands } from "./commands.js";
+import type { EventHub } from "./event-hub.js";
 import { registerRpcRoute } from "./rpc-route.js";
 import { registerStaticRoutes } from "./static-routes.js";
 
 export interface AppOptions {
   commands: Commands;
+  events: EventHub;
   /** ビルドした画面のディレクトリー。 */
   webRoot: string;
   logError?: (error: unknown) => void;
@@ -61,8 +63,10 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       done();
     },
   });
-  // 画面は、この接続が切れたことでサーバーの停止を知る
+  // 画面は、この接続でイベントを受け取り、切れたことでサーバーの停止を知る
   app.get("/ws", { websocket: true }, (socket) => {
+    const remove = options.events.add(socket);
+    socket.on("close", remove);
     socket.on("error", () => socket.terminate());
   });
   registerRpcRoute(app, options.commands, logError);

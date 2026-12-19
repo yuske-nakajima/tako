@@ -3,6 +3,139 @@ import { z } from "zod";
 /** CLI とサーバーの通信の版。互換性のない変更で上げる。 */
 export const PROTOCOL_VERSION = 1;
 
+/**
+ * 許可のモード。bypassPermissions は SDK に allowDangerouslySkipPermissions を求めるので、tako では選べない。
+ */
+export const permissionModeSchema = z.enum([
+  "default",
+  "acceptEdits",
+  "plan",
+  "dontAsk",
+  "auto",
+]);
+export type PermissionMode = z.infer<typeof permissionModeSchema>;
+
+export const settingSourceSchema = z.enum(["user", "project", "local"]);
+export type SettingSource = z.infer<typeof settingSourceSchema>;
+
+/** 会話の 1 項目。サーバーが SDK のメッセージから組み立て、画面はこの形だけを描く。 */
+export const entrySchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("user"),
+    id: z.string(),
+    text: z.string(),
+  }),
+  z.object({
+    kind: z.literal("assistant"),
+    id: z.string(),
+    /** Markdown。モデルの出力なので、画面は HTML として解釈しない。 */
+    text: z.string(),
+    /** 書いている途中の文。 */
+    streaming: z.boolean(),
+    /** 枝分かれの起点に使う、SDK のメッセージの識別子。書き終わるまでは null。 */
+    messageId: z.string().nullable(),
+  }),
+  z.object({
+    kind: z.literal("tool"),
+    id: z.string(),
+    name: z.string(),
+    input: z.unknown(),
+    status: z.enum(["running", "success", "error", "denied"]),
+    output: z.string().nullable(),
+  }),
+  z.object({
+    kind: z.literal("notice"),
+    id: z.string(),
+    level: z.enum(["info", "error"]),
+    text: z.string(),
+  }),
+]);
+export type Entry = z.infer<typeof entrySchema>;
+
+export const permissionRequestSchema = z.object({
+  id: z.string(),
+  toolName: z.string(),
+  toolUseId: z.string().nullable(),
+  input: z.record(z.string(), z.unknown()),
+  title: z.string().nullable(),
+  description: z.string().nullable(),
+  /**
+   * tako の再起動で、答えを待っていたプロセスが終わった確認。
+   * 答えても届かないので、再開してから Claude にやり直させる。
+   */
+  stale: z.boolean(),
+});
+export type PermissionRequest = z.infer<typeof permissionRequestSchema>;
+
+export const backgroundTaskSchema = z.object({
+  id: z.string(),
+  type: z.string(),
+  description: z.string(),
+  /** 最後に届いた進み具合。 */
+  progress: z.string().nullable(),
+});
+export type BackgroundTask = z.infer<typeof backgroundTaskSchema>;
+
+/** セッションが止まった理由。 */
+export const sessionProblemSchema = z.object({
+  kind: z.enum(["missing-claude", "unauthenticated", "crashed"]),
+  message: z.string(),
+});
+export type SessionProblem = z.infer<typeof sessionProblemSchema>;
+
+export const sessionStateSchema = z.object({
+  /**
+   * stopped は、Claude のプロセスが動いていない状態。履歴は読め、再開すると続けられる。
+   */
+  status: z.enum(["idle", "running", "stopped"]),
+  problem: sessionProblemSchema.nullable(),
+  permissionMode: permissionModeSchema,
+  permissions: z.array(permissionRequestSchema),
+  tasks: z.array(backgroundTaskSchema),
+});
+export type SessionState = z.infer<typeof sessionStateSchema>;
+
+/** 枝分かれの元。同じ元を持つセッションどうしが、同じ返答からの枝になる。 */
+export const forkOriginSchema = z.object({
+  sessionId: z.string(),
+  /** 元のセッションでの、枝分かれした返答の識別子。 */
+  messageId: z.string(),
+  /** 枝のセッションでの同じ返答の識別子。枝を作るとき、SDK が識別子を振り直す。 */
+  localMessageId: z.string().nullable(),
+});
+export type ForkOrigin = z.infer<typeof forkOriginSchema>;
+
+export const sessionSummarySchema = z.object({
+  id: z.string(),
+  cwd: z.string(),
+  title: z.string(),
+  status: sessionStateSchema.shape.status,
+  waiting: z.boolean(),
+  forkOf: forkOriginSchema.nullable(),
+});
+export type SessionSummary = z.infer<typeof sessionSummarySchema>;
+
+/** tako で開いていない、ターミナルなどで始めたセッション。 */
+export const pastSessionSchema = z.object({
+  id: z.string(),
+  cwd: z.string().nullable(),
+  title: z.string(),
+  lastModified: z.number(),
+});
+export type PastSession = z.infer<typeof pastSessionSchema>;
+
+export const sessionSnapshotSchema = z.object({
+  summary: sessionSummarySchema,
+  state: sessionStateSchema,
+  entries: z.array(entrySchema),
+  /** この状態までに送ったイベントの番号。画面は、これより大きい番号のイベントだけを重ねる。 */
+  seq: z.int(),
+});
+export type SessionSnapshot = z.infer<typeof sessionSnapshotSchema>;
+
+const sessionIdParams = z.strictObject({ sessionId: z.string().min(1) });
+const ok = z.object({ ok: z.literal(true) });
+
 /** 操作の名前、引数、結果。Web UI、CLI、サーバーが共有する唯一の定義。 */
 export const rpcMethods = {
   "server.health": {
@@ -16,7 +149,104 @@ export const rpcMethods = {
   },
   "server.shutdown": {
     params: z.strictObject({ instanceId: z.string() }),
-    result: z.object({ ok: z.literal(true) }),
+    result: ok,
+  },
+  "agent.status": {
+    params: z.strictObject({}),
+    result: z.object({
+      /** 見つけた claude の実行ファイル。見つからないときは null。 */
+      executable: z.string().nullable(),
+    }),
+  },
+  "session.list": {
+    params: z.strictObject({}),
+    result: z.object({
+      open: z.array(sessionSummarySchema),
+      past: z.array(pastSessionSchema),
+    }),
+  },
+  "session.start": {
+    params: z.strictObject({
+      cwd: z.string().min(1),
+      prompt: z.string().min(1),
+      permissionMode: permissionModeSchema.optional(),
+      settingSources: z.array(settingSourceSchema).optional(),
+    }),
+    result: z.object({ sessionId: z.string() }),
+  },
+  "session.resume": {
+    params: sessionIdParams,
+    result: z.object({ sessionId: z.string() }),
+  },
+  "session.get": {
+    params: sessionIdParams,
+    result: sessionSnapshotSchema,
+  },
+  "session.send": {
+    params: z.strictObject({
+      sessionId: z.string().min(1),
+      text: z.string().min(1),
+    }),
+    result: ok,
+  },
+  "session.interrupt": {
+    params: sessionIdParams,
+    result: ok,
+  },
+  "session.setPermissionMode": {
+    params: z.strictObject({
+      sessionId: z.string().min(1),
+      mode: permissionModeSchema,
+    }),
+    result: z.object({ mode: permissionModeSchema }),
+  },
+  "session.fork": {
+    params: z.strictObject({
+      sessionId: z.string().min(1),
+      messageId: z.string().min(1),
+    }),
+    result: z.object({ sessionId: z.string() }),
+  },
+  "session.branches": {
+    params: sessionIdParams,
+    result: z.object({
+      /**
+       * 枝分かれした返答ごとの、同じ返答から分かれたセッション。元のセッションが先頭。
+       * messageId は、指定したセッションでの返答の識別子。
+       */
+      points: z.array(
+        z.object({ messageId: z.string(), sessionIds: z.array(z.string()) }),
+      ),
+    }),
+  },
+  "session.close": {
+    params: sessionIdParams,
+    result: ok,
+  },
+  "session.stopTask": {
+    params: z.strictObject({
+      sessionId: z.string().min(1),
+      taskId: z.string().min(1),
+    }),
+    result: ok,
+  },
+  "permission.respond": {
+    params: z.strictObject({
+      sessionId: z.string().min(1),
+      requestId: z.string().min(1),
+      decision: z.discriminatedUnion("behavior", [
+        z.strictObject({
+          behavior: z.literal("allow"),
+          /** 直した入力。書かないときは、求められた入力のまま許可する。 */
+          updatedInput: z.record(z.string(), z.unknown()).optional(),
+        }),
+        z.strictObject({
+          behavior: z.literal("deny"),
+          message: z.string().min(1),
+        }),
+      ]),
+    }),
+    result: ok,
   },
 } as const;
 
@@ -28,6 +258,23 @@ export type RpcResult<M extends RpcMethod> = z.infer<
   (typeof rpcMethods)[M]["result"]
 >;
 
+/** WebSocket でサーバーから画面へ送るもの。 */
+export const serverEventSchema = z.discriminatedUnion("type", [
+  /** セッションの一覧が変わった。画面は session.list で読み直す。 */
+  z.object({ type: z.literal("sessions") }),
+  z.object({
+    type: z.literal("session"),
+    sessionId: z.string(),
+    seq: z.int(),
+    /** 足した項目と、書き換えた項目。同じ id の項目を置き換える。 */
+    entries: z.array(entrySchema),
+    state: sessionStateSchema.nullable(),
+    /** 履歴を読み直したので、画面の項目をすべて捨てる。 */
+    reset: z.boolean(),
+  }),
+]);
+export type ServerEvent = z.infer<typeof serverEventSchema>;
+
 export const RPC_ERROR = {
   parse: -32700,
   invalidRequest: -32600,
@@ -36,6 +283,10 @@ export const RPC_ERROR = {
   internal: -32603,
   /** 要求が示したサーバーの識別子が、応答したサーバーと違う。 */
   instanceMismatch: -32001,
+  /** 指定のセッションや確認がない。 */
+  notFound: -32002,
+  /** 今の状態ではできない操作。止まったセッションへの送信など。 */
+  conflict: -32003,
 } as const;
 
 export type RpcId = string | number | null;

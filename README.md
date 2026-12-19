@@ -22,7 +22,7 @@ tako is under development. The design is in [issue #1](https://github.com/yuske-
 npx -y @yuske-nakajima/tako
 ```
 
-See [packages/tako](./packages/tako) for the options.
+tako needs the Claude Code CLI (`claude`), installed and signed in. See [packages/tako](./packages/tako) for the requirements and the options.
 
 ## Packages
 
@@ -56,6 +56,7 @@ git config --local tako.privateTerms skip
 | `pnpm run typecheck` | Type check |
 | `pnpm run test` | Tests |
 | `pnpm run verify:package` | Build, install the tarballs elsewhere, and start the CLI |
+| `pnpm run dev:catalog` | Open the component catalog at `http://127.0.0.1:6400`. Each component's samples are in the `*.catalog.tsx` file next to it |
 | `pnpm run sync:catalog` | Record the dependency versions after changing the `catalog` in `pnpm-workspace.yaml` |
 | `pnpm run check:public <file>` | Check text before posting it to an issue or a pull request |
 

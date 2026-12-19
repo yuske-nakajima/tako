@@ -83,6 +83,8 @@ try {
       "--ignore-scripts",
       "--no-audit",
       "--no-fund",
+      // Agent SDK の optionalDependencies は claude の実行ファイルで、tako は使わない
+      "--omit=optional",
       ...npmReleaseAgeArgs(
         await readFile(path.join(REPOSITORY, "pnpm-workspace.yaml"), "utf8"),
       ),

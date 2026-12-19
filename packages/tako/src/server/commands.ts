@@ -1,3 +1,5 @@
+import { stat } from "node:fs/promises";
+import path from "node:path";
 import { APP_VERSION } from "../meta.js";
 import {
   PROTOCOL_VERSION,
@@ -7,16 +9,11 @@ import {
   type RpcResult,
   rpcMethods,
 } from "../shared/rpc-contract.js";
+import type { AgentSdk } from "./agent.js";
+import { CommandError } from "./command-error.js";
+import { DEFAULT_SETTING_SOURCES, type SessionManager } from "./sessions.js";
 
-/** 呼び出し元に理由を返してよい、操作の失敗。 */
-export class CommandError extends Error {
-  readonly code: number;
-
-  constructor(code: number, message: string) {
-    super(message);
-    this.code = code;
-  }
-}
+export { CommandError } from "./command-error.js";
 
 /** 応答を送り終えてから動かす処理。サーバーの停止で応答が途切れるのを防ぐ。 */
 export type CommandEffects = Array<() => Promise<void> | void>;
@@ -24,6 +21,8 @@ export type CommandEffects = Array<() => Promise<void> | void>;
 export interface CommandContext {
   instanceId: string;
   shutdown: () => Promise<void> | void;
+  sessions: SessionManager;
+  sdk: AgentSdk;
 }
 
 export interface Commands {
@@ -45,8 +44,19 @@ function isRpcMethod(method: string): method is RpcMethod {
   return Object.hasOwn(rpcMethods, method);
 }
 
+/** セッションを動かすディレクトリーは、絶対パスで、存在するディレクトリーに限る。 */
+async function requireDirectory(cwd: string): Promise<string> {
+  if (!path.isAbsolute(cwd))
+    throw new CommandError(RPC_ERROR.invalidParams, "cwd must be absolute");
+  try {
+    if ((await stat(cwd)).isDirectory()) return path.resolve(cwd);
+  } catch {}
+  throw new CommandError(RPC_ERROR.invalidParams, "cwd is not a directory");
+}
+
 /** すべての操作を、入力の検証を含めて受け持つ。通信の方式には依存しない。 */
 export function createCommands(context: CommandContext): Commands {
+  const { sessions } = context;
   const handlers: Handlers = {
     "server.health": () => ({
       name: "tako",
@@ -61,6 +71,51 @@ export function createCommands(context: CommandContext): Commands {
           "Server instance mismatch",
         );
       effects.push(context.shutdown);
+      return { ok: true };
+    },
+    "agent.status": async () => ({
+      executable: await context.sdk.findExecutable(),
+    }),
+    "session.list": () => sessions.list(),
+    "session.start": async (params) => ({
+      sessionId: await sessions.start({
+        cwd: await requireDirectory(params.cwd),
+        prompt: params.prompt,
+        permissionMode: params.permissionMode ?? "default",
+        settingSources: params.settingSources ?? DEFAULT_SETTING_SOURCES,
+      }),
+    }),
+    "session.resume": async ({ sessionId }) => ({
+      sessionId: await sessions.resume(sessionId),
+    }),
+    "session.get": ({ sessionId }) => sessions.get(sessionId),
+    "session.send": ({ sessionId, text }) => {
+      sessions.send(sessionId, text);
+      return { ok: true };
+    },
+    "session.interrupt": async ({ sessionId }) => {
+      await sessions.interrupt(sessionId);
+      return { ok: true };
+    },
+    "session.setPermissionMode": async ({ sessionId, mode }) => ({
+      mode: await sessions.setPermissionMode(sessionId, mode),
+    }),
+    "session.fork": async ({ sessionId, messageId }) => ({
+      sessionId: await sessions.fork(sessionId, messageId),
+    }),
+    "session.branches": ({ sessionId }) => ({
+      points: sessions.branches(sessionId),
+    }),
+    "session.close": async ({ sessionId }) => {
+      await sessions.close(sessionId);
+      return { ok: true };
+    },
+    "session.stopTask": async ({ sessionId, taskId }) => {
+      await sessions.stopTask(sessionId, taskId);
+      return { ok: true };
+    },
+    "permission.respond": ({ sessionId, requestId, decision }) => {
+      sessions.respond(sessionId, requestId, decision);
       return { ok: true };
     },
   };

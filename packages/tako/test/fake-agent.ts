@@ -1,0 +1,231 @@
+import type {
+  AgentHistoryMessage,
+  AgentMessage,
+  AgentQuery,
+  AgentQueryOptions,
+  AgentSdk,
+  AgentSessionInfo,
+  AgentUserMessage,
+  PermissionDecision,
+} from "../src/server/agent.js";
+import { Inbox } from "../src/server/inbox.js";
+import type { PermissionMode } from "../src/shared/rpc-contract.js";
+
+type Step = { message: AgentMessage } | { error: Error } | { end: true };
+
+/** 認証も claude も使わずに、SDK の query の代わりをする。メッセージはテストが流す。 */
+export class FakeQuery implements AgentQuery {
+  readonly options: AgentQueryOptions;
+  readonly received: string[] = [];
+  readonly stoppedTasks: string[] = [];
+  interrupts = 0;
+  closed = false;
+  readonly #steps = new Inbox<Step>();
+  #onReceive: (() => void) | null = null;
+
+  constructor(
+    prompt: AsyncIterable<AgentUserMessage>,
+    options: AgentQueryOptions,
+  ) {
+    this.options = options;
+    void (async () => {
+      for await (const message of prompt) {
+        this.received.push(message.message.content);
+        this.#onReceive?.();
+      }
+    })();
+  }
+
+  #read = 0;
+
+  /** まだ読んでいない、次に送られた文を返す。届いていなければ届くまで待つ。 */
+  async nextInput(): Promise<string> {
+    while (this.received.length <= this.#read)
+      await new Promise<void>((resolve) => {
+        this.#onReceive = resolve;
+      });
+    this.#read += 1;
+    return this.received[this.#read - 1] as string;
+  }
+
+  emit(message: AgentMessage): void {
+    this.#steps.push({ message });
+  }
+
+  fail(error: Error): void {
+    this.#steps.push({ error });
+  }
+
+  end(): void {
+    this.#steps.push({ end: true });
+  }
+
+  /** canUseTool を、SDK が呼ぶのと同じように呼ぶ。 */
+  ask(
+    toolName: string,
+    input: Record<string, unknown>,
+    toolUseId: string,
+    signal?: AbortSignal,
+  ): Promise<PermissionDecision> {
+    // 実際の SDK と同じく、close で待っている確認をすべて取り消す
+    const controller = new AbortController();
+    this.#asking.push(controller);
+    if (signal?.aborted) controller.abort();
+    else
+      signal?.addEventListener("abort", () => controller.abort(), {
+        once: true,
+      });
+    return this.options.canUseTool({
+      toolName,
+      input,
+      toolUseId,
+      title: `Claude wants to use ${toolName}`,
+      description: null,
+      signal: controller.signal,
+    });
+  }
+
+  async *[Symbol.asyncIterator](): AsyncIterator<AgentMessage> {
+    for await (const step of this.#steps) {
+      if ("end" in step) return;
+      if ("error" in step) throw step.error;
+      yield step.message;
+    }
+  }
+
+  async interrupt(): Promise<void> {
+    this.interrupts += 1;
+  }
+
+  async setPermissionMode(mode: PermissionMode): Promise<PermissionMode> {
+    return mode;
+  }
+
+  async stopTask(taskId: string): Promise<void> {
+    this.stoppedTasks.push(taskId);
+  }
+
+  #asking: AbortController[] = [];
+
+  close(): void {
+    this.closed = true;
+    for (const controller of this.#asking) controller.abort();
+    this.#steps.push({ end: true });
+  }
+}
+
+export interface FakeSdk extends AgentSdk {
+  queries: FakeQuery[];
+  sessions: AgentSessionInfo[];
+  histories: Map<string, AgentHistoryMessage[]>;
+  executable: string | null;
+  /** 次に query が作られるまで待つ。 */
+  nextQuery(): Promise<FakeQuery>;
+}
+
+export function createFakeSdk(): FakeSdk {
+  let forks = 0;
+  let waiting: ((query: FakeQuery) => void) | null = null;
+  const sdk: FakeSdk = {
+    queries: [],
+    sessions: [],
+    histories: new Map(),
+    executable: "/usr/local/bin/claude",
+    query(prompt, options) {
+      const query = new FakeQuery(prompt, options);
+      sdk.queries.push(query);
+      waiting?.(query);
+      waiting = null;
+      return query;
+    },
+    nextQuery() {
+      return new Promise((resolve) => {
+        waiting = resolve;
+      });
+    },
+    async listSessions() {
+      return sdk.sessions;
+    },
+    async getSessionMessages(sessionId) {
+      return sdk.histories.get(sessionId) ?? [];
+    },
+    async forkSession(sessionId, _cwd, upToMessageId) {
+      forks += 1;
+      const id = `fork-${forks}`;
+      const source = sdk.histories.get(sessionId) ?? [];
+      const end = source.findIndex((message) => message.uuid === upToMessageId);
+      sdk.histories.set(
+        id,
+        source
+          .slice(0, end + 1)
+          .map((message) => ({ ...message, uuid: `${id}:${message.uuid}` })),
+      );
+      return id;
+    },
+    async findExecutable() {
+      return sdk.executable;
+    },
+  };
+  return sdk;
+}
+
+/** 応答の文を 1 つ持つ、SDK の assistant メッセージ。 */
+export function assistantText(
+  uuid: string,
+  messageId: string,
+  text: string,
+): AgentMessage {
+  return {
+    type: "assistant",
+    uuid,
+    parent_tool_use_id: null,
+    message: { id: messageId, content: [{ type: "text", text }] },
+  };
+}
+
+export function toolUse(
+  uuid: string,
+  messageId: string,
+  toolUseId: string,
+  name: string,
+  input: unknown,
+): AgentMessage {
+  return {
+    type: "assistant",
+    uuid,
+    parent_tool_use_id: null,
+    message: {
+      id: messageId,
+      content: [{ type: "tool_use", id: toolUseId, name, input }],
+    },
+  };
+}
+
+export function toolResult(
+  toolUseId: string,
+  content: string,
+  isError = false,
+): AgentMessage {
+  return {
+    type: "user",
+    parent_tool_use_id: null,
+    message: {
+      role: "user",
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: toolUseId,
+          content,
+          is_error: isError,
+        },
+      ],
+    },
+  };
+}
+
+export const success: AgentMessage = {
+  type: "result",
+  subtype: "success",
+  is_error: false,
+  result: "done",
+};

@@ -31,8 +31,7 @@ const fail = (message) => { console.error(message); process.exit(1); };
 const reply = (value) => console.log(JSON.stringify(value));
 const log = (line) => state.log.push(line);
 const save = () => fs.writeFileSync(STATE, JSON.stringify(state));
-if (args[0] === "workflow") { log(args.join(" ")); save(); }
-else if (args[0] === "release") {
+if (args[0] === "release") {
   const release = state.releases.find((item) => item.tag_name === args[2]);
   if (!release) fail("release not found");
   reply({ databaseId: release.id });
@@ -54,8 +53,7 @@ else if (args[0] === "release") {
   const tag = args[1].split("/").at(-1);
   if (!state.tags[tag]) fail("HTTP 404");
   reply({ object: { type: "commit", sha: state.tags[tag] } });
-} else if (args[1].includes("/pulls/")) reply(state.pull);
-else if (args[1].includes("/releases?")) reply(state.releases);
+} else if (args[1].includes("/releases?")) reply(state.releases);
 else {
   const release = state.releases.find((item) => args[1].endsWith("/releases/" + item.id));
   if (!release) fail("HTTP 404");

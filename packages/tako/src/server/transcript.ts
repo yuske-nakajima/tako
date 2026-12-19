@@ -1,0 +1,367 @@
+import type {
+  BackgroundTask,
+  Entry,
+  SessionProblem,
+} from "../shared/rpc-contract.js";
+import type { AgentHistoryMessage, AgentMessage } from "./agent.js";
+
+/** ツールの結果の文の上限。長い出力で画面とイベントが重くならないよう、先頭だけを残す。 */
+export const TOOL_OUTPUT_LIMIT = 20_000;
+
+type Block = { type?: unknown } & Record<string, unknown>;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function blocksOf(message: unknown): Block[] {
+  if (!isRecord(message)) return [];
+  const { content } = message;
+  if (typeof content === "string") return [{ type: "text", text: content }];
+  return Array.isArray(content) ? content.filter(isRecord) : [];
+}
+
+function textOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter(isRecord)
+    .map((block) => (typeof block.text === "string" ? block.text : ""))
+    .filter(Boolean)
+    .join("\n");
+}
+
+function truncate(text: string): string {
+  return text.length > TOOL_OUTPUT_LIMIT
+    ? `${text.slice(0, TOOL_OUTPUT_LIMIT)}\n…`
+    : text;
+}
+
+const AUTH_ERRORS = new Set([
+  "authentication_failed",
+  "oauth_org_not_allowed",
+  "cloud_credential_error",
+]);
+
+/** 1 つのメッセージを組み立てた結果。 */
+export interface TranscriptUpdate {
+  entries: Entry[];
+  /**
+   * ターンが終わり、利用者が送ってまだ始まっていない文が残っていない。
+   * 続けて送った文は 1 つのターンにまとまることがあるので、送った数ではなく result の残りの数で決める。
+   */
+  turnEnded: boolean;
+  problem: SessionProblem | null;
+  tasks: BackgroundTask[] | null;
+}
+
+/**
+ * SDK のメッセージを、画面が描く会話の項目に組み立てる。
+ * 同じ id の項目は置き換えるので、書いている途中の文と書き終えた文は同じ id にする。
+ */
+export class Transcript {
+  readonly #entries = new Map<string, Entry>();
+  /** 書いている途中の、応答ごとの文の数。 */
+  readonly #streamedText = new Map<string, number[]>();
+  /** 書き終えた応答ごとの、文の数。 */
+  readonly #finishedText = new Map<string, number>();
+  readonly #denied = new Set<string>();
+  #tasks = new Map<string, BackgroundTask>();
+  #notices = 0;
+
+  entries(): Entry[] {
+    return [...this.#entries.values()];
+  }
+
+  #put(entry: Entry, changed: Entry[]): void {
+    this.#entries.set(entry.id, entry);
+    changed.push(entry);
+  }
+
+  notice(level: "info" | "error", text: string): Entry {
+    this.#notices += 1;
+    const entry: Entry = {
+      kind: "notice",
+      id: `notice:${this.#notices}`,
+      level,
+      text,
+    };
+    this.#entries.set(entry.id, entry);
+    return entry;
+  }
+
+  addUser(id: string, text: string): Entry {
+    const entry: Entry = { kind: "user", id, text };
+    this.#entries.set(id, entry);
+    return entry;
+  }
+
+  /** 拒否したツールは、結果が失敗でも拒否として示す。 */
+  markDenied(toolUseId: string): Entry[] {
+    this.#denied.add(toolUseId);
+    return this.#setToolStatus(toolUseId, "denied");
+  }
+
+  /** 実行の直前の通知。自動で許可されたツールも含め、応答のメッセージより先に届くことがある。 */
+  toolStarted(toolUseId: string, name: string, input: unknown): Entry[] {
+    if (this.#entries.has(toolUseId)) return [];
+    const entry: Entry = {
+      kind: "tool",
+      id: toolUseId,
+      name,
+      input,
+      status: "running",
+      output: null,
+    };
+    this.#entries.set(toolUseId, entry);
+    return [entry];
+  }
+
+  #setToolStatus(toolUseId: string, status: "denied"): Entry[] {
+    const entry = this.#entries.get(toolUseId);
+    if (entry?.kind !== "tool") return [];
+    const next = { ...entry, status };
+    this.#entries.set(toolUseId, next);
+    return [next];
+  }
+
+  /** 書きかけの文を、書き終えなかったものとして閉じる。 */
+  closeStreaming(): Entry[] {
+    const changed: Entry[] = [];
+    for (const entry of this.#entries.values())
+      if (entry.kind === "assistant" && entry.streaming)
+        this.#put({ ...entry, streaming: false }, changed);
+    this.#streamedText.clear();
+    return changed;
+  }
+
+  #assistantBlocks(
+    messageKey: string,
+    messageId: string | null,
+    blocks: Block[],
+    changed: Entry[],
+  ): void {
+    for (const block of blocks) {
+      if (block.type === "text" && typeof block.text === "string") {
+        const index = this.#finishedText.get(messageKey) ?? 0;
+        this.#finishedText.set(messageKey, index + 1);
+        this.#put(
+          {
+            kind: "assistant",
+            id: `${messageKey}:t${index}`,
+            text: block.text,
+            streaming: false,
+            messageId,
+          },
+          changed,
+        );
+      } else if (block.type === "tool_use" && typeof block.id === "string") {
+        const existing = this.#entries.get(block.id);
+        this.#put(
+          {
+            kind: "tool",
+            id: block.id,
+            name: typeof block.name === "string" ? block.name : "unknown",
+            input: block.input ?? null,
+            status: existing?.kind === "tool" ? existing.status : "running",
+            output: existing?.kind === "tool" ? existing.output : null,
+          },
+          changed,
+        );
+      }
+    }
+  }
+
+  #toolResults(blocks: Block[], changed: Entry[]): void {
+    for (const block of blocks) {
+      if (block.type !== "tool_result" || typeof block.tool_use_id !== "string")
+        continue;
+      const entry = this.#entries.get(block.tool_use_id);
+      if (entry?.kind !== "tool") continue;
+      const status = this.#denied.has(block.tool_use_id)
+        ? "denied"
+        : block.is_error === true
+          ? "error"
+          : "success";
+      this.#put(
+        { ...entry, status, output: truncate(textOf(block.content)) },
+        changed,
+      );
+    }
+  }
+
+  #streamEvent(event: unknown, changed: Entry[]): void {
+    if (!isRecord(event)) return;
+    if (event.type === "message_start" && isRecord(event.message)) {
+      const id = event.message.id;
+      if (typeof id === "string") this.#currentStream = id;
+      return;
+    }
+    const key = this.#currentStream;
+    if (!key || typeof event.index !== "number") return;
+    if (event.type === "content_block_start" && isRecord(event.content_block)) {
+      if (event.content_block.type !== "text") return;
+      const indices = this.#streamedText.get(key) ?? [];
+      indices.push(event.index);
+      this.#streamedText.set(key, indices);
+      return;
+    }
+    if (
+      event.type === "content_block_delta" &&
+      isRecord(event.delta) &&
+      event.delta.type === "text_delta" &&
+      typeof event.delta.text === "string"
+    ) {
+      const position = (this.#streamedText.get(key) ?? []).indexOf(event.index);
+      if (position < 0) return;
+      const id = `${key}:t${position}`;
+      const current = this.#entries.get(id);
+      // 書き終えた文が先に届いたときは、書きかけで上書きしない
+      if (current?.kind === "assistant" && !current.streaming) return;
+      this.#put(
+        {
+          kind: "assistant",
+          id,
+          text:
+            (current?.kind === "assistant" ? current.text : "") +
+            event.delta.text,
+          streaming: true,
+          messageId: null,
+        },
+        changed,
+      );
+    }
+  }
+
+  #currentStream: string | null = null;
+
+  /** 動いているセッションから届いたメッセージを組み立てる。 */
+  apply(message: AgentMessage): TranscriptUpdate {
+    const changed: Entry[] = [];
+    let turnEnded = false;
+    let problem: SessionProblem | null = null;
+    let tasks: BackgroundTask[] | null = null;
+
+    switch (message.type) {
+      case "stream_event":
+        // サブエージェントの文は、本体の会話に混ぜない
+        if (message.parent_tool_use_id == null)
+          this.#streamEvent(message.event, changed);
+        break;
+      case "assistant": {
+        if (message.parent_tool_use_id != null) break;
+        const body = isRecord(message.message) ? message.message : {};
+        const key =
+          typeof body.id === "string" ? body.id : String(message.uuid);
+        this.#assistantBlocks(
+          key,
+          typeof message.uuid === "string" ? message.uuid : null,
+          blocksOf(body),
+          changed,
+        );
+        if (typeof message.error === "string" && AUTH_ERRORS.has(message.error))
+          problem = {
+            kind: "unauthenticated",
+            message: "Claude Code is not signed in.",
+          };
+        break;
+      }
+      case "user":
+        // 送った文は送るときに足しているので、ここではツールの結果だけを読む
+        if (message.parent_tool_use_id == null)
+          this.#toolResults(blocksOf(message.message), changed);
+        break;
+      case "result": {
+        turnEnded = !(
+          typeof message.queued_turn_count === "number" &&
+          message.queued_turn_count > 0
+        );
+        changed.push(...this.closeStreaming());
+        if (message.subtype !== "success" || message.is_error === true) {
+          const errors = Array.isArray(message.errors)
+            ? message.errors.filter((item) => typeof item === "string")
+            : [];
+          const text =
+            typeof message.result === "string" && message.result
+              ? message.result
+              : errors.join("\n") ||
+                `The turn ended: ${String(message.subtype)}`;
+          changed.push(this.notice("error", text));
+        }
+        break;
+      }
+      case "auth_status":
+        if (typeof message.error === "string")
+          problem = { kind: "unauthenticated", message: message.error };
+        break;
+      case "system":
+        tasks = this.#systemMessage(message);
+        break;
+    }
+    return { entries: changed, turnEnded, problem, tasks };
+  }
+
+  #systemMessage(message: AgentMessage): BackgroundTask[] | null {
+    if (
+      message.subtype === "background_tasks_changed" &&
+      Array.isArray(message.tasks)
+    ) {
+      const next = new Map<string, BackgroundTask>();
+      for (const task of message.tasks.filter(isRecord)) {
+        if (typeof task.task_id !== "string" || task.ambient === true) continue;
+        next.set(task.task_id, {
+          id: task.task_id,
+          type: typeof task.task_type === "string" ? task.task_type : "task",
+          description:
+            typeof task.description === "string" ? task.description : "",
+          progress: this.#tasks.get(task.task_id)?.progress ?? null,
+        });
+      }
+      this.#tasks = next;
+      return [...next.values()];
+    }
+    if (
+      message.subtype === "task_progress" &&
+      typeof message.task_id === "string"
+    ) {
+      const task = this.#tasks.get(message.task_id);
+      if (!task) return null;
+      this.#tasks.set(task.id, {
+        ...task,
+        progress:
+          typeof message.description === "string" ? message.description : null,
+      });
+      return [...this.#tasks.values()];
+    }
+    return null;
+  }
+
+  /** 保存された履歴から、会話の項目を組み立て直す。 */
+  loadHistory(messages: AgentHistoryMessage[]): void {
+    this.#entries.clear();
+    this.#streamedText.clear();
+    this.#finishedText.clear();
+    const changed: Entry[] = [];
+    for (const message of messages) {
+      const blocks = blocksOf(message.message);
+      if (message.type === "assistant")
+        this.#assistantBlocks(message.uuid, message.uuid, blocks, changed);
+      else if (message.type === "user") {
+        if (blocks.some((block) => block.type === "tool_result"))
+          this.#toolResults(blocks, changed);
+        else {
+          const text = textOf(blocks);
+          if (text) this.addUser(message.uuid, text);
+        }
+      }
+    }
+  }
+
+  tasks(): BackgroundTask[] {
+    return [...this.#tasks.values()];
+  }
+
+  clearTasks(): void {
+    this.#tasks.clear();
+  }
+}

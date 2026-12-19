@@ -9,18 +9,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { createApp } from "../src/server/app.js";
 import { type Commands, createCommands } from "../src/server/commands.js";
+import { EventHub } from "../src/server/event-hub.js";
+import { SessionManager } from "../src/server/sessions.js";
 import { RpcClientError, rpcCall } from "../src/shared/rpc-client.js";
+import { createFakeSdk, type FakeSdk, success } from "./fake-agent.js";
 
 const INSTANCE_ID = "test-instance";
 
 let directory: string;
 let app: FastifyInstance;
 let port: number;
+let events: EventHub;
+let sdk: FakeSdk;
+let sessions: SessionManager;
 const shutdown = vi.fn();
 const logError = vi.fn();
 
 async function start(commands: Commands): Promise<void> {
-  app = await createApp({ commands, webRoot: directory, logError });
+  app = await createApp({ commands, events, webRoot: directory, logError });
   await app.listen({ host: "127.0.0.1", port: 0 });
   const address = app.server.address();
   if (address === null || typeof address === "string") throw new Error();
@@ -34,10 +40,21 @@ beforeEach(async () => {
   await writeFile(path.join(directory, "index.html"), "<title>tako</title>");
   await mkdir(path.join(directory, "assets"));
   await writeFile(path.join(directory, "assets", "app.js"), "export {};");
-  await start(createCommands({ instanceId: INSTANCE_ID, shutdown }));
+  events = new EventHub();
+  sdk = createFakeSdk();
+  sessions = await SessionManager.create({
+    sdk,
+    storeFile: path.join(directory, "sessions.json"),
+    publish: (event) => events.publish(event),
+    logError,
+  });
+  await start(
+    createCommands({ instanceId: INSTANCE_ID, shutdown, sessions, sdk }),
+  );
 });
 
 afterEach(async () => {
+  await sessions.shutdown();
   await app.close();
   await rm(directory, { recursive: true, force: true });
 });
@@ -287,5 +304,68 @@ describe("JSON-RPC", () => {
     expect(JSON.parse(response.body).error.code).toBe(-32603);
     expect(response.body).not.toContain("internal detail");
     expect(logError).toHaveBeenCalledWith(error);
+  });
+});
+
+describe("セッションの操作とイベント", () => {
+  it("RPC で始めた会話の変化を、WebSocket のイベントで受け取る", async () => {
+    const endpoint = `http://127.0.0.1:${port}/rpc`;
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const received: unknown[] = [];
+    socket.on("message", (data) => received.push(JSON.parse(String(data))));
+    await once(socket, "open");
+
+    const created = sdk.nextQuery();
+    const { sessionId } = await rpcCall(
+      "session.start",
+      { cwd: directory, prompt: "hello" },
+      { endpoint },
+    );
+    const query = await created;
+    query.emit(success);
+    await vi.waitFor(() =>
+      expect(received).toContainEqual(
+        expect.objectContaining({
+          type: "session",
+          sessionId,
+          state: expect.objectContaining({ status: "idle" }),
+        }),
+      ),
+    );
+    expect(received).toContainEqual({ type: "sessions" });
+    const snapshot = await rpcCall("session.get", { sessionId }, { endpoint });
+    expect(snapshot.entries).toMatchObject([{ kind: "user", text: "hello" }]);
+    socket.close();
+  });
+
+  it.each([
+    ["相対パス", "relative/dir"],
+    ["存在しないディレクトリー", "/definitely/missing/dir"],
+  ])("%s の cwd では始めない", async (_name, cwd) => {
+    const endpoint = `http://127.0.0.1:${port}/rpc`;
+    await expect(
+      rpcCall("session.start", { cwd, prompt: "x" }, { endpoint }),
+    ).rejects.toMatchObject({ code: -32602 });
+    expect(sdk.queries).toEqual([]);
+  });
+
+  it("SDK に危険な許可を求めるモードでは始めない", async () => {
+    const endpoint = `http://127.0.0.1:${port}/rpc`;
+    await expect(
+      rpcCall(
+        "session.start",
+        // @ts-expect-error 共有契約にないモードを送る
+        { cwd: directory, prompt: "x", permissionMode: "bypassPermissions" },
+        { endpoint },
+      ),
+    ).rejects.toMatchObject({ code: -32602 });
+    expect(sdk.queries).toEqual([]);
+  });
+
+  it("ないセッションへの操作を notFound で返す", async () => {
+    const endpoint = `http://127.0.0.1:${port}/rpc`;
+    await expect(
+      rpcCall("session.send", { sessionId: "nope", text: "x" }, { endpoint }),
+    ).rejects.toMatchObject({ code: -32002 });
   });
 });

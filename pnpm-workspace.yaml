@@ -10,6 +10,7 @@ allowBuilds: {}
 # 依存の版はすべてここに書き、package.json からは catalog: で参照する。
 # 共有の依存チェックは出力全体で更新の有無を判定するため、調べる先を 1 つに集める
 catalog:
+  "@anthropic-ai/claude-agent-sdk": 0.3.346
   "@biomejs/biome": 2.6.10
   "@resvg/resvg-js": 2.6.2
   "@fastify/websocket": 11.3.8
@@ -21,9 +22,14 @@ catalog:
   "@vitejs/plugin-react": 6.3.1
   animejs: 4.5.0
   fastify: 5.12.8
+  highlight.js: 11.11.2
   jsdom: 31.0.1
+  lowlight: 3.3.0
+  mermaid: 12.4.1
   react: 19.3.1
   react-dom: 19.3.1
+  react-markdown: 10.1.0
+  remark-gfm: 4.0.1
   typescript: 7.0.2
   vite: 8.4.2
   vitest: 5.1.2

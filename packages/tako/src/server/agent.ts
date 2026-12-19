@@ -1,0 +1,210 @@
+import { access, constants } from "node:fs/promises";
+import path from "node:path";
+import {
+  type PermissionMode,
+  permissionModeSchema,
+  type SettingSource,
+} from "../shared/rpc-contract.js";
+
+/** SDK のメッセージ。形はサーバーの組み立てで確かめながら読む。 */
+export type AgentMessage = { type: string } & Record<string, unknown>;
+
+/** 利用者が送る 1 通。SDK の SDKUserMessage の、tako が使う部分。 */
+export interface AgentUserMessage {
+  type: "user";
+  message: { role: "user"; content: string };
+  parent_tool_use_id: null;
+}
+
+export type PermissionDecision =
+  | { behavior: "allow"; updatedInput?: Record<string, unknown> }
+  | { behavior: "deny"; message: string };
+
+export interface PermissionAsk {
+  toolName: string;
+  input: Record<string, unknown>;
+  toolUseId: string | null;
+  title: string | null;
+  description: string | null;
+  signal: AbortSignal;
+}
+
+export interface AgentQueryOptions {
+  cwd: string;
+  /** 新しく始めるセッションの識別子。 */
+  sessionId?: string;
+  /** 再開するセッションの識別子。 */
+  resume?: string;
+  permissionMode: PermissionMode;
+  settingSources: SettingSource[];
+  executable: string;
+  canUseTool: (ask: PermissionAsk) => Promise<PermissionDecision>;
+  /** ツールを実行する直前に、自動で許可したものも含めて呼ぶ。 */
+  onToolStart: (toolUseId: string, toolName: string, input: unknown) => void;
+}
+
+export interface AgentQuery extends AsyncIterable<AgentMessage> {
+  interrupt(): Promise<void>;
+  /** @returns 実際に効いたモード。わからないときは null */
+  setPermissionMode(mode: PermissionMode): Promise<PermissionMode | null>;
+  stopTask(taskId: string): Promise<void>;
+  close(): void;
+}
+
+export interface AgentSessionInfo {
+  sessionId: string;
+  summary: string;
+  lastModified: number;
+  cwd: string | null;
+}
+
+export interface AgentHistoryMessage {
+  type: string;
+  uuid: string;
+  message: unknown;
+}
+
+/** tako が使う Agent SDK の機能。テストは偽物に差し替える。 */
+export interface AgentSdk {
+  query(
+    prompt: AsyncIterable<AgentUserMessage>,
+    options: AgentQueryOptions,
+  ): AgentQuery;
+  listSessions(): Promise<AgentSessionInfo[]>;
+  getSessionMessages(
+    sessionId: string,
+    cwd: string,
+  ): Promise<AgentHistoryMessage[]>;
+  forkSession(
+    sessionId: string,
+    cwd: string,
+    upToMessageId: string,
+  ): Promise<string>;
+  /** @returns 利用者が入れた claude の実行ファイル。見つからないときは null */
+  findExecutable(): Promise<string | null>;
+}
+
+const EXECUTABLE_NAMES =
+  process.platform === "win32" ? ["claude.exe", "claude.cmd"] : ["claude"];
+
+/** PATH から claude を探す。tako は claude を同梱しないので、利用者が入れたものだけを使う。 */
+export async function findClaudeExecutable(
+  searchPath = process.env.PATH ?? "",
+): Promise<string | null> {
+  for (const directory of searchPath.split(path.delimiter)) {
+    if (!directory) continue;
+    for (const name of EXECUTABLE_NAMES) {
+      const candidate = path.join(directory, name);
+      try {
+        await access(candidate, constants.X_OK);
+        return candidate;
+      } catch {}
+    }
+  }
+  return null;
+}
+
+/** 実際の Agent SDK を使う。SDK は使うときに読み込み、CLI の起動を遅くしない。 */
+export function createAgentSdk(): AgentSdk {
+  const load = () => import("@anthropic-ai/claude-agent-sdk");
+  return {
+    query(prompt, options) {
+      const sdk = load();
+      let started: ReturnType<Awaited<typeof sdk>["query"]> | undefined;
+      const pending = sdk.then((module) => {
+        started = module.query({
+          prompt,
+          options: {
+            cwd: options.cwd,
+            pathToClaudeCodeExecutable: options.executable,
+            permissionMode: options.permissionMode,
+            settingSources: options.settingSources,
+            includePartialMessages: true,
+            ...(options.sessionId ? { sessionId: options.sessionId } : {}),
+            ...(options.resume ? { resume: options.resume } : {}),
+            canUseTool: (toolName, input, context) =>
+              options.canUseTool({
+                toolName,
+                input,
+                toolUseId: context.toolUseID ?? null,
+                title: context.title ?? null,
+                description: context.description ?? null,
+                signal: context.signal,
+              }),
+            hooks: {
+              PreToolUse: [
+                {
+                  hooks: [
+                    async (input) => {
+                      // サブエージェントの中の呼び出しは、会話に出さない。結果のメッセージも読み飛ばす
+                      if (
+                        input.hook_event_name === "PreToolUse" &&
+                        !input.agent_id
+                      )
+                        options.onToolStart(
+                          input.tool_use_id,
+                          input.tool_name,
+                          input.tool_input,
+                        );
+                      return { continue: true };
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        });
+        return started;
+      });
+      return {
+        async *[Symbol.asyncIterator]() {
+          for await (const message of await pending)
+            yield message as unknown as AgentMessage;
+        },
+        async interrupt() {
+          await (await pending).interrupt();
+        },
+        async setPermissionMode(mode) {
+          const response = await (await pending).setPermissionMode(mode);
+          // claude が返すモードは求めたものと違うことがあり、tako が扱わないモードもありうる
+          const parsed = permissionModeSchema.safeParse(
+            (response as { mode?: unknown } | undefined)?.mode,
+          );
+          return parsed.success ? parsed.data : null;
+        },
+        async stopTask(taskId) {
+          await (await pending).stopTask(taskId);
+        },
+        close() {
+          if (started) started.close();
+          // 起動に失敗した query は、閉じるものがない。失敗は読み出し側が受け取る
+          else
+            pending.then(
+              (query) => query.close(),
+              () => {},
+            );
+        },
+      };
+    },
+    async listSessions() {
+      const sessions = await (await load()).listSessions({ limit: 50 });
+      return sessions.map((session) => ({
+        sessionId: session.sessionId,
+        summary: session.customTitle ?? session.summary,
+        lastModified: session.lastModified,
+        cwd: session.cwd ?? null,
+      }));
+    },
+    async getSessionMessages(sessionId, cwd) {
+      return (await load()).getSessionMessages(sessionId, { dir: cwd });
+    },
+    async forkSession(sessionId, cwd, upToMessageId) {
+      const result = await (await load()).forkSession(sessionId, {
+        dir: cwd,
+        upToMessageId,
+      });
+      return result.sessionId;
+    },
+    findExecutable: () => findClaudeExecutable(),
+  };
+}

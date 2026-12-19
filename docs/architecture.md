@@ -23,9 +23,10 @@ tako は、Claude のセッションを 1 本生かし続け、ターミナル�
 | 場所 | 内容 |
 | --- | --- |
 | `packages/tako/src/shared` | 操作の契約と RPC クライアント。画面、CLI、サーバーが共有する |
-| `packages/tako/src/server` | HTTP と WebSocket の入口、Commands、起動と記録 |
+| `packages/tako/src/server` | HTTP と WebSocket の入口、Commands、セッション、起動と記録 |
 | `packages/tako/src/cli` | 引数の解釈、サーバーの起動と停止 |
-| `packages/tako/src/web` | React の画面 |
+| `packages/tako/src/web` | React の画面と、部品の見本（`*.catalog.tsx`） |
+| `packages/tako/src/web/catalog` | 部品のカタログ。`pnpm dev:catalog` で開く |
 | `packages/tako-plugin-kit` | プラグインの宣言の型と、テーマのトークン |
 | `design` | シンボル、ロゴ、プラグインのアイコンの原本と、見た目の指針 |
 | `scripts/design` | 原本からアイコンと公開用の画像を書き出す |
@@ -40,7 +41,9 @@ Web UI ─┐
 CLI ────┴─ HTTP JSON-RPC 2.0 (/rpc) ─ 入口の検証 ─ RPC の受付 ─ Commands
 
 ブラウザー ─ HTTP ─ 画面とアセット
-ブラウザー ─ WebSocket (/ws) ─ サーバーの生死
+ブラウザー ─ WebSocket (/ws) ─ サーバーの生死と、セッションの変化のイベント
+
+Commands ─ セッションの管理 ─ Agent SDK ─ claude
 ```
 
 | 層 | 担当すること | 担当しないこと |
@@ -53,6 +56,19 @@ CLI ────┴─ HTTP JSON-RPC 2.0 (/rpc) ─ 入口の検証 ─ RPC の�
 | 画面と CLI | 入力の受け取り、操作の呼び出し、結果の表示 | Commands を通らない状態の変更 |
 
 操作を足すときは、共有契約に引数と結果を定義し、Commands に処理を書き、必要な入口から RPC クライアントで呼びます。
+サーバーから画面へ知らせるイベントの形も、共有契約に定義します。
+
+## セッション
+
+セッションの管理は、セッションごとに Agent SDK の `query()` を 1 つ生かし続け、送った文を streaming input で渡します。
+画面を閉じてもセッションは続き、開き直した画面は全体を読んでからイベントを重ねます。
+
+- 会話の項目の組み立ては、SDK のメッセージから行います。書いている途中の文と書き終えた文は、同じ項目を置き換えます
+- イベントにはセッションごとに 1 ずつ増える番号を付けます。画面は番号が飛んだら全体を読み直します
+- 許可の確認は、SDK の `canUseTool` が返事を待つ間、確認待ちとして状態に持ちます
+- 開いたセッションと確認待ちは `~/.tako/sessions.json` に置き、tako を再起動しても一覧と履歴を出します。再起動の前の確認待ちには答えられず、再開すると Claude が改めて確認します
+- 会話の履歴は SDK が `~/.claude/projects/` に保存したものを読み、tako は複製しません。ターミナルで始めたセッションも同じ一覧から続けられます
+- SDK はテストで偽物に差し替えます。認証のいる確認は、実際の `claude` で作者が行います
 
 ## 入口の検証
 
@@ -79,6 +95,7 @@ CLI はサーバーを端末から切り離して起動し、待ち受けたポ�
 
 色、文字、余白、角丸、影、動きの値は、tako-plugin-kit のトークンだけで定義します。
 tako の画面とプラグインの画面は、`themeCss()` が作る `--tako-` の CSS 変数を使い、値を直書きしません。
+画面の部品は、隣の `*.catalog.tsx` に見本を書くとカタログに並びます。見本は偽のサーバーで動き、テストがすべての見本を描きます。
 ロゴとアイコンは `design/` の原本の SVG から `pnpm run design:export` で書き出し、テストが原本と揃っていることを確かめます。
 指針は [design/README.md](../design/README.md) にあります。
 

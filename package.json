@@ -10,6 +10,7 @@
     "check": "biome check .",
     "check:public": "node scripts/public-check/cli.mjs file",
     "design:export": "node scripts/design/export.mjs",
+    "dev:catalog": "pnpm -C packages/tako run dev:catalog",
     "format": "biome check --write .",
     "prepare": "git config --local core.hooksPath .githooks",
     "sync:bundled": "node scripts/release/bundled-sources.mjs",

@@ -1,18 +1,11 @@
 name: CI
 
 on:
-  workflow_dispatch:
-    inputs:
-      expected_sha:
-        description: Exact release PR commit to validate
-        required: true
-        type: string
   push:
     branches:
       - main
+  # 別の PR のブランチを元にした PR でも動かす
   pull_request:
-    branches:
-      - main
 
 permissions:
   contents: read
@@ -23,12 +16,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Reject a stale release PR dispatch
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: test "$GITHUB_SHA" = "$EXPECTED_SHA"
-
       - name: Checkout repository
         uses: actions/checkout@v7
         with:

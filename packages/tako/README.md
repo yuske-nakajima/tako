@@ -6,6 +6,17 @@
 
 A local host app that runs Claude sessions and adds generative UI through plugins.
 
+## Requirements
+
+tako runs the Claude Code CLI (`claude`) that you installed, and uses its sign-in.
+Install Claude Code and sign in from a terminal before you start a session.
+tako has no sign-in screen and never reads or stores your credentials.
+See [Authentication](https://code.claude.com/docs/en/authentication) for how to set up `claude`.
+
+tako uses the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview).
+Anthropic does not allow third-party products built on the Agent SDK to offer claude.ai login or its rate limits unless previously approved, and asks them to use API key authentication.
+Use of the Agent SDK is governed by [Anthropic's Commercial Terms of Service](https://www.anthropic.com/legal/commercial-terms).
+
 ## Usage
 
 ```bash
@@ -25,6 +36,9 @@ The server only listens on `127.0.0.1`.
 | `-v`, `--version` | Show the version |
 
 One server runs per user. If it is already running, `tako` prints its URL.
+
+In the browser, start a session with a directory and a first message, or continue a session from the list, including ones started in a terminal.
+Sessions keep running when you close the page.
 
 tako is not an official Anthropic product and is not affiliated with Anthropic.
 
