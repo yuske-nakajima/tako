@@ -15,6 +15,7 @@ import {
   withRuntimeLock,
   writeRuntimeRecord,
 } from "./runtime-record.js";
+import { ScheduleManager } from "./schedules.js";
 import { SessionManager } from "./sessions.js";
 import { TerminalManager } from "./terminal.js";
 
@@ -108,6 +109,13 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     terminals.closeForConnection(connectionId),
   );
   const pageToken = randomBytes(32).toString("base64url");
+  const schedules = await ScheduleManager.create({
+    storeFile: path.join(path.dirname(options.runtimeFile), "schedules.json"),
+    sessions,
+    publish: (event) => events.publish(event),
+    logError: (error) => console.error(error),
+  });
+  sessions.setScheduledSessions(() => schedules.scheduledSessions());
   const app = await createApp({
     events,
     pageToken,
@@ -117,6 +125,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     commands: createCommands({
       instanceId,
       sessions,
+      schedules,
       sdk,
       terminals,
       isConnected: (connectionId) => events.has(connectionId),
@@ -131,6 +140,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     }),
   });
   async function close() {
+    await schedules.stop();
     terminals.closeAll();
     await sessions.shutdown();
     await app.close();
@@ -147,7 +157,11 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     }
     const record = { instanceId, pid: process.pid, port };
     const existing = await claim(options.runtimeFile, record);
-    if (!existing) return { record, close };
+    if (!existing) {
+      // 同時に起動して負けたサーバーが、同じ予定を動かさないよう、残ったときだけ始める
+      schedules.start();
+      return { record, close };
+    }
     await app.close();
     return { record: existing, close: null };
   } catch (error) {

@@ -12,6 +12,7 @@ import {
 } from "../shared/rpc-contract.js";
 import type { AgentSdk } from "./agent.js";
 import { CommandError } from "./command-error.js";
+import type { ScheduleManager } from "./schedules.js";
 import { DEFAULT_SETTING_SOURCES, type SessionManager } from "./sessions.js";
 import type { TerminalManager } from "./terminal.js";
 
@@ -24,6 +25,7 @@ export interface CommandContext {
   instanceId: string;
   shutdown: () => Promise<void> | void;
   sessions: SessionManager;
+  schedules: ScheduleManager;
   sdk: AgentSdk;
   terminals: TerminalManager;
   /** 画面の /ws の接続が開いているか。 */
@@ -66,7 +68,7 @@ async function requireDirectory(cwd: string): Promise<string> {
 
 /** すべての操作を、入力の検証を含めて受け持つ。通信の方式には依存しない。 */
 export function createCommands(context: CommandContext): Commands {
-  const { sessions, terminals } = context;
+  const { sessions, schedules, terminals } = context;
   const expected = Buffer.from(context.pageToken);
   const requireToken = (token: string) => {
     const given = Buffer.from(token);
@@ -170,6 +172,29 @@ export function createCommands(context: CommandContext): Commands {
       await sessions.stopTask(sessionId, taskId);
       return { ok: true };
     },
+    "schedule.list": () => ({ schedules: schedules.list() }),
+    "schedule.create": async (params) => ({
+      scheduleId: await schedules.create({
+        ...params,
+        cwd: await requireDirectory(params.cwd),
+      }),
+    }),
+    "schedule.update": async ({ scheduleId, ...fields }) => {
+      await schedules.update(scheduleId, {
+        ...fields,
+        ...(fields.cwd === undefined
+          ? {}
+          : { cwd: await requireDirectory(fields.cwd) }),
+      });
+      return { ok: true };
+    },
+    "schedule.delete": async ({ scheduleId }) => {
+      await schedules.delete(scheduleId);
+      return { ok: true };
+    },
+    "schedule.run": async ({ scheduleId }) => ({
+      runId: await schedules.runNow(scheduleId),
+    }),
     "permission.respond": ({ sessionId, requestId, decision }) => {
       sessions.respond(sessionId, requestId, decision);
       return { ok: true };

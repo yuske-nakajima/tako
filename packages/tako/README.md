@@ -45,6 +45,10 @@ Its output is sent to Claude with your next message.
 For commands that need input, such as `vim` or `ssh`, open a terminal from the message box.
 The terminal needs [node-pty](https://github.com/microsoft/node-pty), an optional dependency. If it cannot be installed on your system, tako runs without the terminal.
 
+Under **Scheduled runs**, add a prompt to run in a directory every N minutes, daily, or weekly, and choose the built-in tools it may use.
+At each time, tako starts a session and records its last reply. Permission requests are not answered automatically: the run waits until you answer it in its session.
+tako must be running at the scheduled time. Runs missed while it was stopped are not run later.
+
 tako is not an official Anthropic product and is not affiliated with Anthropic.
 
 ## License
