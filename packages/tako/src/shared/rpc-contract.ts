@@ -3,11 +3,13 @@ import { z } from "zod";
 /** CLI とサーバーの通信の版。互換性のない変更で上げる。 */
 export const PROTOCOL_VERSION = 1;
 
+/**
+ * 許可のモード。bypassPermissions は SDK に allowDangerouslySkipPermissions を求めるので、tako では選べない。
+ */
 export const permissionModeSchema = z.enum([
   "default",
   "acceptEdits",
   "plan",
-  "bypassPermissions",
   "dontAsk",
   "auto",
 ]);

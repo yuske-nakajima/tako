@@ -65,15 +65,22 @@ export class FakeQuery implements AgentQuery {
     toolName: string,
     input: Record<string, unknown>,
     toolUseId: string,
-    signal = new AbortController().signal,
+    signal?: AbortSignal,
   ): Promise<PermissionDecision> {
+    // 実際の SDK と同じく、close で待っている確認をすべて取り消す
+    const controller = new AbortController();
+    this.#asking.push(controller);
+    if (signal)
+      signal.addEventListener("abort", () => controller.abort(), {
+        once: true,
+      });
     return this.options.canUseTool({
       toolName,
       input,
       toolUseId,
       title: `Claude wants to use ${toolName}`,
       description: null,
-      signal,
+      signal: controller.signal,
     });
   }
 
@@ -97,8 +104,11 @@ export class FakeQuery implements AgentQuery {
     this.stoppedTasks.push(taskId);
   }
 
+  #asking: AbortController[] = [];
+
   close(): void {
     this.closed = true;
+    for (const controller of this.#asking) controller.abort();
     this.#steps.push({ end: true });
   }
 }

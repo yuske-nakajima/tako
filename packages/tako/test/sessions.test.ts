@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -307,6 +307,50 @@ describe("再読み込みと再起動", () => {
   });
 });
 
+it.each([
+  ["JSON でない", "{"],
+  ["形が違う", '{"version":1,"sessions":[{}]}'],
+])("記録が%s ときは、別名に移して残し、空から始める", async (_name, text) => {
+  await writeFile(storeFile, text);
+  const recovered = await createManager();
+  expect((await recovered.list()).open).toEqual([]);
+  const moved = (await readdir(directory)).filter((name) =>
+    name.startsWith("sessions.json.broken-"),
+  );
+  expect(moved).toHaveLength(1);
+  expect(await readFile(path.join(directory, moved[0] as string), "utf8")).toBe(
+    text,
+  );
+  expect(errors).toHaveLength(1);
+  errors.length = 0;
+});
+
+describe("再開の重なりと失敗", () => {
+  it("同じセッションを同時に再開しても、プロセスは 1 つ", async () => {
+    const { sessionId, query } = await start();
+    query.fail(new Error("boom"));
+    await settle();
+    await Promise.all([manager.resume(sessionId), manager.resume(sessionId)]);
+    expect(sdk.queries).toHaveLength(2);
+  });
+
+  it("ほかのセッションの再開に失敗したら、開いた一覧に加えない", async () => {
+    sdk.sessions = [
+      {
+        sessionId: "terminal-1",
+        summary: "x",
+        lastModified: 1,
+        cwd: directory,
+      },
+    ];
+    sdk.executable = null;
+    await expect(manager.resume("terminal-1")).rejects.toThrow(/not found/);
+    const lists = await manager.list();
+    expect(lists.open).toEqual([]);
+    expect(lists.past.map((item) => item.id)).toEqual(["terminal-1"]);
+  });
+});
+
 describe("ターミナルとの行き来", () => {
   it("ターミナルで始めたセッションを、履歴ごと tako で続ける", async () => {
     sdk.sessions = [
@@ -370,6 +414,8 @@ describe("枝分かれ", () => {
     expect(manager.branches(fork)).toEqual([
       { messageId: `${fork}:h2`, sessionIds: [sessionId, fork] },
     ]);
+    await manager.close(sessionId);
+    expect(manager.branches(fork)).toEqual([]);
   });
 });
 
@@ -434,9 +480,12 @@ describe("裏のタスク", () => {
 describe("閉じる", () => {
   it("プロセスを止めて一覧から外し、落ちたものとして扱わない", async () => {
     const { sessionId, query } = await start();
+    const answer = query.ask("Bash", { command: "ls" }, "t1");
+    await settle();
     await manager.close(sessionId);
     await settle();
     expect(query.closed).toBe(true);
+    expect(await answer).toMatchObject({ behavior: "deny" });
     expect((await manager.list()).open).toEqual([]);
     await expect(manager.get(sessionId)).rejects.toThrow(/not found/);
   });

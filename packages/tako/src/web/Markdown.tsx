@@ -11,12 +11,15 @@ function Mermaid({ source }: { source: string }) {
 
   useEffect(() => {
     let disposed = false;
+    setFailed(false);
     import("mermaid")
       .then(async ({ default: mermaid }) => {
         // strict は、図の中の HTML とクリックの処理を無害化する
         mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
         const result = await mermaid.render(`mermaid-${id}`, source);
-        if (!disposed) setSvg(result.svg);
+        if (disposed) return;
+        setSvg(result.svg);
+        setFailed(false);
       })
       .catch(() => {
         if (!disposed) setFailed(true);

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { rename } from "node:fs/promises";
 import {
   type Entry,
   type ForkOrigin,
@@ -22,6 +23,7 @@ import type {
 import { CommandError } from "./command-error.js";
 import { Inbox } from "./inbox.js";
 import {
+  BrokenSessionsError,
   readSessions,
   type StoredSession,
   writeSessions,
@@ -59,6 +61,8 @@ class Session {
   /** 利用者が止めた。プロセスの終わりを、落ちたものとして扱わない。 */
   closing = false;
   historyLoaded = false;
+  /** 読み込み中の履歴。同時に読み込んで、あとから終わった読み込みが会話を上書きしないようにする。 */
+  historyLoading: Promise<void> | null = null;
   seq = 0;
 
   constructor(stored: StoredSession) {
@@ -132,6 +136,26 @@ function userMessage(text: string): AgentUserMessage {
   };
 }
 
+/**
+ * 記録を読む。形が読めない記録は、別名に移して残し、空から始める。
+ * 壊れた記録で tako が起動できなくなるのを避け、利用者が中身を確かめられるようにする。
+ */
+async function readStored(
+  options: SessionManagerOptions,
+): Promise<StoredSession[]> {
+  try {
+    return await readSessions(options.storeFile);
+  } catch (error) {
+    if (!(error instanceof BrokenSessionsError)) throw error;
+    await rename(
+      options.storeFile,
+      `${options.storeFile}.broken-${Date.now()}`,
+    );
+    options.logError(error);
+    return [];
+  }
+}
+
 function notFound(): CommandError {
   return new CommandError(RPC_ERROR.notFound, "Session not found");
 }
@@ -143,6 +167,8 @@ function notFound(): CommandError {
 export class SessionManager {
   readonly #options: SessionManagerOptions;
   readonly #sessions = new Map<string, Session>();
+  /** 再開の途中のセッション。同時の再開で、プロセスを 2 つ起動しないようにする。 */
+  readonly #resuming = new Map<string, Promise<string>>();
   #saving: Promise<void> = Promise.resolve();
   /** tako の停止で止めている。確認待ちを、次の起動のために記録に残す。 */
   #shuttingDown = false;
@@ -154,7 +180,7 @@ export class SessionManager {
   /** 記録を読み込む。記録にあるセッションは、プロセスが動いていない状態で並ぶ。 */
   static async create(options: SessionManagerOptions): Promise<SessionManager> {
     const manager = new SessionManager(options);
-    for (const stored of await readSessions(options.storeFile))
+    for (const stored of await readStored(options))
       manager.#sessions.set(stored.id, new Session(stored));
     return manager;
   }
@@ -296,6 +322,8 @@ export class SessionManager {
     };
     return new Promise<PermissionDecision>((resolve) => {
       const settle = (decision: PermissionDecision) => {
+        // tako の停止で SDK が確認を取り消しても、次の起動のために記録に残す
+        if (this.#shuttingDown) return;
         if (!session.permissions.delete(request.id)) return;
         resolve(decision);
         this.#emit(session, [], { state: true });
@@ -336,25 +364,41 @@ export class SessionManager {
     return session.id;
   }
 
-  async #loadHistory(session: Session): Promise<void> {
-    const messages = await this.#options.sdk.getSessionMessages(
-      session.id,
-      session.cwd,
-    );
-    session.transcript.loadHistory(messages);
-    session.historyLoaded = true;
+  #loadHistory(session: Session): Promise<void> {
+    if (session.historyLoaded) return Promise.resolve();
+    session.historyLoading ??= this.#options.sdk
+      .getSessionMessages(session.id, session.cwd)
+      .then((messages) => {
+        session.transcript.loadHistory(messages);
+        session.historyLoaded = true;
+      })
+      .finally(() => {
+        session.historyLoading = null;
+      });
+    return session.historyLoading;
   }
 
   /** 止まったセッションか、tako の外で始めたセッションを、続けられる状態にする。 */
-  async resume(sessionId: string): Promise<string> {
-    let session = this.#sessions.get(sessionId);
+  resume(sessionId: string): Promise<string> {
+    const running = this.#resuming.get(sessionId);
+    if (running) return running;
+    const resuming = this.#resume(sessionId).finally(() =>
+      this.#resuming.delete(sessionId),
+    );
+    this.#resuming.set(sessionId, resuming);
+    return resuming;
+  }
+
+  async #resume(sessionId: string): Promise<string> {
+    const session = this.#sessions.get(sessionId);
     if (session?.query) return sessionId;
-    if (!session) {
-      const info = (await this.#options.sdk.listSessions()).find(
-        (item) => item.sessionId === sessionId,
-      );
-      if (!info?.cwd) throw notFound();
-      session = new Session({
+    if (session) return this.#relaunch(session);
+    const info = (await this.#options.sdk.listSessions()).find(
+      (item) => item.sessionId === sessionId,
+    );
+    if (!info?.cwd) throw notFound();
+    return this.#relaunch(
+      new Session({
         id: sessionId,
         cwd: info.cwd,
         title: info.summary,
@@ -362,18 +406,22 @@ export class SessionManager {
         permissionMode: "default",
         settingSources: DEFAULT_SETTING_SOURCES,
         permissions: [],
-      });
-      this.#sessions.set(sessionId, session);
-    }
+      }),
+    );
+  }
+
+  /** 保存された会話を続けるプロセスを起動する。起動できてから、開いたセッションに加える。 */
+  async #relaunch(session: Session): Promise<string> {
     const executable = await this.#executable();
     await this.#loadHistory(session);
-    this.#launch(session, executable, { resume: sessionId });
+    this.#sessions.set(session.id, session);
+    this.#launch(session, executable, { resume: session.id });
     this.#emit(session, session.transcript.entries(), {
       state: true,
       reset: true,
     });
     await this.#save();
-    return sessionId;
+    return session.id;
   }
 
   async get(sessionId: string): Promise<SessionSnapshot> {
@@ -474,16 +522,15 @@ export class SessionManager {
       settingSources: source.settingSources,
       permissions: [],
     });
-    this.#sessions.set(forkId, session);
-    await this.resume(forkId);
-    return forkId;
+    return this.#relaunch(session);
   }
 
   branches(sessionId: string): { messageId: string; sessionIds: string[] }[] {
     const session = this.#get(sessionId);
     const all = [...this.#sessions.values()];
+    // 閉じたセッションは組に入れない
     const group = (origin: string, messageId: string) => [
-      origin,
+      ...(this.#sessions.has(origin) ? [origin] : []),
       ...all
         .filter(
           (item) =>
@@ -505,7 +552,7 @@ export class SessionManager {
     );
     for (const messageId of own)
       points.push({ messageId, sessionIds: group(session.id, messageId) });
-    return points;
+    return points.filter((point) => point.sessionIds.length > 1);
   }
 
   async close(sessionId: string): Promise<void> {

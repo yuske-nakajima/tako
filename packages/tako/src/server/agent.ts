@@ -132,7 +132,11 @@ export function createAgentSdk(): AgentSdk {
                 {
                   hooks: [
                     async (input) => {
-                      if (input.hook_event_name === "PreToolUse")
+                      // サブエージェントの中の呼び出しは、会話に出さない。結果のメッセージも読み飛ばす
+                      if (
+                        input.hook_event_name === "PreToolUse" &&
+                        !input.agent_id
+                      )
                         options.onToolStart(
                           input.tool_use_id,
                           input.tool_name,

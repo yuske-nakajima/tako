@@ -25,6 +25,9 @@ const fileSchema = z.object({
   sessions: z.array(storedSessionSchema),
 });
 
+/** 記録のファイルはあるが、形が読めない。 */
+export class BrokenSessionsError extends Error {}
+
 export async function readSessions(file: string): Promise<StoredSession[]> {
   let text: string;
   try {
@@ -33,8 +36,15 @@ export async function readSessions(file: string): Promise<StoredSession[]> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
   }
-  const parsed = fileSchema.safeParse(JSON.parse(text));
-  if (!parsed.success) throw new Error(`セッションの記録を読めません: ${file}`);
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    value = undefined;
+  }
+  const parsed = fileSchema.safeParse(value);
+  if (!parsed.success)
+    throw new BrokenSessionsError(`セッションの記録を読めません: ${file}`);
   return parsed.data.sessions;
 }
 

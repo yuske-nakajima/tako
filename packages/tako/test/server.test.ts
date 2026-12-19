@@ -349,6 +349,19 @@ describe("セッションの操作とイベント", () => {
     expect(sdk.queries).toEqual([]);
   });
 
+  it("SDK に危険な許可を求めるモードでは始めない", async () => {
+    const endpoint = `http://127.0.0.1:${port}/rpc`;
+    await expect(
+      rpcCall(
+        "session.start",
+        // @ts-expect-error 共有契約にないモードを送る
+        { cwd: directory, prompt: "x", permissionMode: "bypassPermissions" },
+        { endpoint },
+      ),
+    ).rejects.toMatchObject({ code: -32602 });
+    expect(sdk.queries).toEqual([]);
+  });
+
   it("ないセッションへの操作を notFound で返す", async () => {
     const endpoint = `http://127.0.0.1:${port}/rpc`;
     await expect(
