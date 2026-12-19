@@ -145,6 +145,70 @@ export const sessionSnapshotSchema = z.object({
 });
 export type SessionSnapshot = z.infer<typeof sessionSnapshotSchema>;
 
+/** 時刻。24 時間制の `HH:MM` で、tako を動かしている機械の時刻で数える。 */
+const timeOfDaySchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+
+/** 定期実行の頻度。 */
+export const frequencySchema = z.discriminatedUnion("kind", [
+  /** 前の回の時刻から、決まった分ごと。 */
+  z.object({
+    kind: z.literal("interval"),
+    minutes: z
+      .int()
+      .min(5)
+      .max(7 * 24 * 60),
+  }),
+  z.object({ kind: z.literal("daily"), time: timeOfDaySchema }),
+  /** day は 0 が日曜日。 */
+  z.object({
+    kind: z.literal("weekly"),
+    day: z.int().min(0).max(6),
+    time: timeOfDaySchema,
+  }),
+]);
+export type Frequency = z.infer<typeof frequencySchema>;
+
+/** 定期実行の 1 回。 */
+export const scheduleRunSchema = z.object({
+  id: z.string(),
+  /** ISO 8601。 */
+  startedAt: z.string(),
+  /**
+   * running は動いている。waiting は許可の確認を待っている。
+   * skipped は前の回が終わっていないので動かさなかった。
+   */
+  status: z.enum(["running", "waiting", "done", "failed", "skipped"]),
+  /** 動かしたセッション。飛ばした回は null。 */
+  sessionId: z.string().nullable(),
+  /** 終わったときの最後の返答。 */
+  result: z.string().nullable(),
+  /** 失敗や飛ばした理由。 */
+  reason: z.string().nullable(),
+});
+export type ScheduleRun = z.infer<typeof scheduleRunSchema>;
+
+export const scheduleFields = {
+  name: z.string().trim().min(1).max(80),
+  prompt: z.string().trim().min(1),
+  cwd: z.string().min(1),
+  /** 使える組み込みのツール。null は Claude Code の既定のまま。 */
+  tools: z.array(z.string().min(1)).nullable(),
+  frequency: frequencySchema,
+  enabled: z.boolean(),
+};
+
+export const scheduleSchema = z.object({
+  id: z.string(),
+  ...scheduleFields,
+  /** プラグインの宣言から登録したもの。 */
+  plugin: z.string().nullable(),
+  /** 次に動かす時刻。止めている間は null。 */
+  nextRunAt: z.string().nullable(),
+  /** 新しい順。 */
+  runs: z.array(scheduleRunSchema),
+});
+export type Schedule = z.infer<typeof scheduleSchema>;
+
 const sessionIdParams = z.strictObject({ sessionId: z.string().min(1) });
 const ok = z.object({ ok: z.literal(true) });
 
@@ -295,6 +359,30 @@ export const rpcMethods = {
     }),
     result: ok,
   },
+  "schedule.list": {
+    params: z.strictObject({}),
+    result: z.object({ schedules: z.array(scheduleSchema) }),
+  },
+  "schedule.create": {
+    params: z.strictObject(scheduleFields),
+    result: z.object({ scheduleId: z.string() }),
+  },
+  "schedule.update": {
+    params: z.strictObject({
+      scheduleId: z.string().min(1),
+      ...z.object(scheduleFields).partial().shape,
+    }),
+    result: ok,
+  },
+  "schedule.delete": {
+    params: z.strictObject({ scheduleId: z.string().min(1) }),
+    result: ok,
+  },
+  /** 予定の時刻を待たずに 1 回動かす。前の回が終わっていなければ conflict。 */
+  "schedule.run": {
+    params: z.strictObject({ scheduleId: z.string().min(1) }),
+    result: z.object({ runId: z.string() }),
+  },
   "permission.respond": {
     params: z.strictObject({
       sessionId: z.string().min(1),
@@ -329,6 +417,8 @@ export const serverEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("sessions") }),
   /** つないだ直後に、その接続にだけ送る。 */
   z.object({ type: z.literal("connection"), connectionId: z.string() }),
+  /** 定期実行が変わった。画面は schedule.list で読み直す。 */
+  z.object({ type: z.literal("schedules") }),
   z.object({
     type: z.literal("session"),
     sessionId: z.string(),

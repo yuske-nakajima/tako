@@ -443,3 +443,57 @@ pre {
   background: var(--tako-color-surface);
   border-radius: var(--tako-radius-sm);
 }
+
+.schedules {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tako-space-md);
+  overflow-y: auto;
+}
+
+.schedule-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tako-space-sm);
+  max-width: 40rem;
+}
+
+.schedule-form > label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tako-space-xs);
+}
+
+.schedule-list,
+.schedule-runs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tako-space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.schedule-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tako-space-sm);
+  padding: var(--tako-space-sm);
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-sm);
+}
+
+.schedule-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--tako-space-md);
+}
+
+.schedule-name {
+  margin: 0;
+  font-weight: var(--tako-font-weight-medium);
+}
+
+.schedule-runs > li[data-status="failed"] .session-meta {
+  color: var(--tako-color-danger);
+}

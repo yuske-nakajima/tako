@@ -16,6 +16,8 @@ export const storedSessionSchema = z.object({
   forkOf: forkOriginSchema.nullable(),
   permissionMode: permissionModeSchema,
   settingSources: z.array(settingSourceSchema),
+  /** 使える組み込みのツール。null は Claude Code の既定のまま。 */
+  tools: z.array(z.string()).nullable().default(null),
   permissions: z.array(permissionRequestSchema),
 });
 export type StoredSession = z.infer<typeof storedSessionSchema>;
@@ -48,17 +50,22 @@ export async function readSessions(file: string): Promise<StoredSession[]> {
   return parsed.data.sessions;
 }
 
-/** 書きかけのファイルを読ませないよう、別名で書いてから置き換える。 */
-export async function writeSessions(
+export function writeSessions(
   file: string,
   sessions: StoredSession[],
 ): Promise<void> {
+  return writeJsonFile(file, { version: 1, sessions });
+}
+
+/** 書きかけのファイルを読ませないよう、別名で書いてから置き換える。本人だけが読める。 */
+export async function writeJsonFile(
+  file: string,
+  value: unknown,
+): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.tmp`;
-  await writeFile(
-    temporary,
-    `${JSON.stringify({ version: 1, sessions }, null, 2)}\n`,
-    { mode: 0o600 },
-  );
+  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, {
+    mode: 0o600,
+  });
   await rename(temporary, file);
 }

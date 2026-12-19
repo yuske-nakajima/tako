@@ -1,0 +1,495 @@
+import { randomUUID } from "node:crypto";
+import { readFile, rename } from "node:fs/promises";
+import type { PluginSchedule } from "@yuske-nakajima/tako-plugin-kit";
+import { z } from "zod";
+import {
+  type Frequency,
+  RPC_ERROR,
+  type Schedule,
+  type ScheduleRun,
+  type ServerEvent,
+  type SessionSnapshot,
+  scheduleFields,
+  scheduleSchema,
+} from "../shared/rpc-contract.js";
+import { CommandError } from "./command-error.js";
+import { nextRunAfter } from "./schedule-time.js";
+import { writeJsonFile } from "./session-store.js";
+import { DEFAULT_SETTING_SOURCES, type SessionActivity } from "./sessions.js";
+
+/** 1 つの予定に残す、新しい順の回の数。 */
+export const SCHEDULE_RUN_LIMIT = 20;
+/** 終わった回に残す、最後の返答の文字数。 */
+export const SCHEDULE_RESULT_LIMIT = 4_000;
+/** 予定の時刻と、動いている回の様子を確かめる間隔。 */
+const TICK_MS = 30_000;
+
+/** 定期実行が使う、セッションの管理の機能。 */
+export interface ScheduleSessions {
+  start(params: {
+    cwd: string;
+    prompt: string;
+    permissionMode: "default";
+    settingSources: typeof DEFAULT_SETTING_SOURCES;
+    tools: string[] | null;
+    title: string;
+  }): Promise<string>;
+  get(sessionId: string, options: { view: false }): Promise<SessionSnapshot>;
+  activity(sessionId: string): SessionActivity;
+  close(sessionId: string): Promise<void>;
+  onClose(
+    listener: (sessionId: string, snapshot: SessionSnapshot) => void,
+  ): void;
+}
+
+export interface ScheduleManagerOptions {
+  storeFile: string;
+  sessions: ScheduleSessions;
+  publish: (event: ServerEvent) => void;
+  logError: (error: unknown) => void;
+  now?: () => Date;
+}
+
+export type ScheduleFields = Pick<
+  Schedule,
+  "name" | "prompt" | "cwd" | "tools" | "frequency" | "enabled"
+>;
+
+const fileSchema = z.object({
+  version: z.literal(1),
+  schedules: z.array(scheduleSchema),
+});
+
+function notFound(): CommandError {
+  return new CommandError(RPC_ERROR.notFound, "Schedule not found");
+}
+
+function isActive(run: ScheduleRun): boolean {
+  return run.status === "running" || run.status === "waiting";
+}
+
+function reasonOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** 最後の返答。結果として残す。 */
+function lastReply(snapshot: SessionSnapshot): string | null {
+  for (let index = snapshot.entries.length - 1; index >= 0; index -= 1) {
+    const entry = snapshot.entries[index];
+    if (entry?.kind === "assistant" && entry.text.trim())
+      return entry.text.slice(0, SCHEDULE_RESULT_LIMIT);
+  }
+  return null;
+}
+
+/** 最後に送った文のあとに出た、ターンの失敗の知らせ。 */
+function turnError(snapshot: SessionSnapshot): string | null {
+  for (let index = snapshot.entries.length - 1; index >= 0; index -= 1) {
+    const entry = snapshot.entries[index];
+    if (entry?.kind === "user") return null;
+    if (entry?.kind === "notice" && entry.level === "error") return entry.text;
+  }
+  return null;
+}
+
+/** 予定の文のほかに、利用者が送った文があるか。 */
+function userJoined(snapshot: SessionSnapshot): boolean {
+  return snapshot.entries.filter((entry) => entry.kind === "user").length > 1;
+}
+
+/** プラグインの宣言を、記録の形に合うものだけ受け取る。 */
+const pluginItemSchema = z.object({
+  name: scheduleFields.name,
+  prompt: scheduleFields.prompt,
+  tools: scheduleFields.tools,
+});
+
+/**
+ * 定期実行の予定を持ち、時刻が来たらセッションを始めて、結果を記録する。
+ * 許可の確認は自動で答えず、セッションの確認待ちとして残す。
+ */
+export class ScheduleManager {
+  readonly #options: ScheduleManagerOptions;
+  readonly #schedules = new Map<string, Schedule>();
+  #timer: NodeJS.Timeout | null = null;
+  #ticking: Promise<void> | null = null;
+  #saving: Promise<void> = Promise.resolve();
+  /** 回を始めたときの、セッションのプロセスの起動回数。違えば利用者が開き直している。 */
+  readonly #launches = new Map<string, number>();
+
+  private constructor(options: ScheduleManagerOptions) {
+    this.#options = options;
+  }
+
+  /** 記録を読む。読めない記録は別名で残し、空から始める。 */
+  static async create(
+    options: ScheduleManagerOptions,
+  ): Promise<ScheduleManager> {
+    const manager = new ScheduleManager(options);
+    options.sessions.onClose((sessionId, snapshot) =>
+      manager.#sessionClosed(sessionId, snapshot),
+    );
+    const now = manager.#now();
+    for (const schedule of await manager.#read()) {
+      // tako が止まっていた間に過ぎた回は、後から動かさない
+      if (!schedule.enabled) schedule.nextRunAt = null;
+      else if (!schedule.nextRunAt || new Date(schedule.nextRunAt) <= now)
+        schedule.nextRunAt = nextRunAfter(
+          schedule.frequency,
+          now,
+        ).toISOString();
+      // tako が止まるとセッションのプロセスも終わるので、動いていた回は続かない
+      for (const run of schedule.runs)
+        if (isActive(run)) {
+          run.status = "failed";
+          run.reason = run.sessionId
+            ? "tako stopped before the run finished"
+            : "tako stopped before the run started";
+        }
+      manager.#schedules.set(schedule.id, schedule);
+    }
+    return manager;
+  }
+
+  #now(): Date {
+    return this.#options.now?.() ?? new Date();
+  }
+
+  async #read(): Promise<Schedule[]> {
+    let text: string;
+    try {
+      text = await readFile(this.#options.storeFile, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+    let value: unknown;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      value = undefined;
+    }
+    const parsed = fileSchema.safeParse(value);
+    if (parsed.success) return parsed.data.schedules;
+    const broken = `${this.#options.storeFile}.broken-${Date.now()}`;
+    await rename(this.#options.storeFile, broken);
+    this.#options.logError(
+      new Error(`定期実行の記録を読めないので、${broken} に移しました`),
+    );
+    return [];
+  }
+
+  /** 書き込みの失敗は記録だけにする。次の変化で書き直す。 */
+  #save(): Promise<void> {
+    this.#saving = this.#saving.then(() =>
+      writeJsonFile(this.#options.storeFile, {
+        version: 1,
+        schedules: [...this.#schedules.values()],
+      }).catch((error) => this.#options.logError(error)),
+    );
+    return this.#saving;
+  }
+
+  async #changed(): Promise<void> {
+    this.#options.publish({ type: "schedules" });
+    await this.#save();
+  }
+
+  #get(scheduleId: string): Schedule {
+    const schedule = this.#schedules.get(scheduleId);
+    if (!schedule) throw notFound();
+    return schedule;
+  }
+
+  /** 予定の時刻を、30 秒ごとに確かめ始める。 */
+  start(): void {
+    this.#timer ??= setInterval(() => void this.tick(), TICK_MS);
+    this.#timer.unref();
+  }
+
+  async stop(): Promise<void> {
+    if (this.#timer) clearInterval(this.#timer);
+    this.#timer = null;
+    await this.#ticking;
+    await this.#saving;
+  }
+
+  list(): Schedule[] {
+    return [...this.#schedules.values()];
+  }
+
+  /** 記録に残る回のセッションと、その予定の使えるツール。 */
+  scheduledSessions(): Map<string, string[] | null> {
+    const sessions = new Map<string, string[] | null>();
+    for (const schedule of this.#schedules.values())
+      for (const run of schedule.runs)
+        if (run.sessionId) sessions.set(run.sessionId, schedule.tools);
+    return sessions;
+  }
+
+  /** 利用者がセッションを先に閉じた。閉じる直前の様子で、回を締める。 */
+  #sessionClosed(sessionId: string, snapshot: SessionSnapshot): void {
+    const run = [...this.#schedules.values()]
+      .flatMap((schedule) => schedule.runs)
+      .find((item) => item.sessionId === sessionId && isActive(item));
+    if (!run) return;
+    this.#launches.delete(run.id);
+    if (!this.#settle(run, snapshot)) {
+      run.status = "failed";
+      run.reason = "The session was closed before it finished";
+    }
+    void this.#changed().catch((error) => this.#options.logError(error));
+  }
+
+  /**
+   * 終わったターンなら、結果を記録する。
+   * @returns 終わっていたか
+   */
+  #settle(run: ScheduleRun, snapshot: SessionSnapshot): boolean {
+    const { state } = snapshot;
+    if (
+      state.status !== "idle" ||
+      state.tasks.length > 0 ||
+      state.permissions.some((request) => !request.stale)
+    )
+      return false;
+    const failure = state.problem?.message ?? turnError(snapshot);
+    run.status = failure ? "failed" : "done";
+    run.reason = failure;
+    run.result = lastReply(snapshot);
+    return true;
+  }
+
+  async create(
+    fields: ScheduleFields,
+    plugin: string | null = null,
+  ): Promise<string> {
+    const schedule: Schedule = {
+      id: randomUUID(),
+      ...fields,
+      plugin,
+      nextRunAt: this.#nextRunAt(fields.frequency, fields.enabled),
+      runs: [],
+    };
+    this.#schedules.set(schedule.id, schedule);
+    await this.#changed();
+    return schedule.id;
+  }
+
+  #nextRunAt(frequency: Frequency, enabled: boolean): string | null {
+    return enabled ? nextRunAfter(frequency, this.#now()).toISOString() : null;
+  }
+
+  async update(
+    scheduleId: string,
+    fields: Partial<ScheduleFields>,
+  ): Promise<void> {
+    const current = this.#get(scheduleId);
+    const next = { ...current, ...fields };
+    if (fields.frequency !== undefined || fields.enabled !== undefined)
+      next.nextRunAt = this.#nextRunAt(next.frequency, next.enabled);
+    this.#schedules.set(scheduleId, next);
+    await this.#changed();
+  }
+
+  /** 動いている回のセッションは閉じない。利用者が一覧から続けられる。 */
+  async delete(scheduleId: string): Promise<void> {
+    this.#get(scheduleId);
+    this.#schedules.delete(scheduleId);
+    await this.#changed();
+  }
+
+  /** 予定の時刻を待たずに動かす。 */
+  async runNow(scheduleId: string): Promise<string> {
+    const schedule = this.#get(scheduleId);
+    if (schedule.runs.some(isActive))
+      throw new CommandError(
+        RPC_ERROR.conflict,
+        "The previous run has not finished",
+      );
+    const run = await this.#run(schedule);
+    await this.#changed();
+    return run.id;
+  }
+
+  /**
+   * プラグインの宣言の予定を登録する。宣言は頻度と cwd を持たないので、渡した既定で、
+   * 止めた状態で登録する。同じプラグインの同じ名前の予定は、内容だけを書き換える。
+   */
+  async registerPluginSchedules(
+    plugin: string,
+    declared: PluginSchedule[],
+    defaults: { cwd: string; frequency: Frequency },
+  ): Promise<void> {
+    for (const declaredItem of declared) {
+      const parsed = pluginItemSchema.safeParse(declaredItem);
+      if (!parsed.success) {
+        this.#options.logError(
+          new Error(
+            `${plugin} の定期実行の宣言 ${JSON.stringify(declaredItem.name)} は形が違うので登録しません`,
+          ),
+        );
+        continue;
+      }
+      const item = parsed.data;
+      const existing = [...this.#schedules.values()].find(
+        (schedule) => schedule.plugin === plugin && schedule.name === item.name,
+      );
+      if (existing)
+        this.#schedules.set(existing.id, {
+          ...existing,
+          prompt: item.prompt,
+          tools: item.tools,
+        });
+      else {
+        const id = randomUUID();
+        this.#schedules.set(id, {
+          id,
+          name: item.name,
+          prompt: item.prompt,
+          tools: item.tools,
+          cwd: defaults.cwd,
+          frequency: defaults.frequency,
+          enabled: false,
+          plugin,
+          nextRunAt: null,
+          runs: [],
+        });
+      }
+    }
+    await this.#changed();
+  }
+
+  /** 予定の時刻が来た予定を動かし、動いている回の様子を記録する。 */
+  tick(): Promise<void> {
+    this.#ticking ??= this.#tick().finally(() => {
+      this.#ticking = null;
+    });
+    return this.#ticking;
+  }
+
+  async #tick(): Promise<void> {
+    let changed = false;
+    try {
+      for (const schedule of this.#schedules.values())
+        for (const run of schedule.runs)
+          if (isActive(run) && (await this.#follow(run))) changed = true;
+      const now = this.#now();
+      for (const schedule of this.#schedules.values()) {
+        if (!schedule.enabled || !schedule.nextRunAt) continue;
+        if (new Date(schedule.nextRunAt) > now) continue;
+        schedule.nextRunAt = nextRunAfter(
+          schedule.frequency,
+          now,
+        ).toISOString();
+        changed = true;
+        if (schedule.runs.some(isActive))
+          this.#record(schedule, {
+            id: randomUUID(),
+            startedAt: now.toISOString(),
+            status: "skipped",
+            sessionId: null,
+            result: null,
+            reason: "The previous run has not finished",
+          });
+        else await this.#run(schedule);
+      }
+      if (changed) await this.#changed();
+    } catch (error) {
+      this.#options.logError(error);
+    }
+  }
+
+  /** 古い回から消す。動いている回は追い続けるため消さない。 */
+  #record(schedule: Schedule, run: ScheduleRun): void {
+    const runs = [run, ...schedule.runs];
+    while (runs.length > SCHEDULE_RUN_LIMIT) {
+      const oldest = runs.findLastIndex((item) => !isActive(item));
+      if (oldest < 0) break;
+      runs.splice(oldest, 1);
+    }
+    schedule.runs = runs;
+  }
+
+  async #run(schedule: Schedule): Promise<ScheduleRun> {
+    const run: ScheduleRun = {
+      id: randomUUID(),
+      startedAt: this.#now().toISOString(),
+      status: "running",
+      sessionId: null,
+      result: null,
+      reason: null,
+    };
+    this.#record(schedule, run);
+    try {
+      const sessionId = await this.#options.sessions.start({
+        cwd: schedule.cwd,
+        prompt: schedule.prompt,
+        permissionMode: "default",
+        settingSources: DEFAULT_SETTING_SOURCES,
+        tools: schedule.tools,
+        title: schedule.name,
+      });
+      run.sessionId = sessionId;
+      this.#launches.set(
+        run.id,
+        this.#options.sessions.activity(sessionId).launches,
+      );
+    } catch (error) {
+      run.status = "failed";
+      run.reason = reasonOf(error);
+    }
+    return run;
+  }
+
+  /** @returns 回の記録を書き換えたか */
+  async #follow(run: ScheduleRun): Promise<boolean> {
+    if (!run.sessionId) return false;
+    let snapshot: SessionSnapshot;
+    let activity: SessionActivity;
+    try {
+      snapshot = await this.#options.sessions.get(run.sessionId, {
+        view: false,
+      });
+      activity = this.#options.sessions.activity(run.sessionId);
+    } catch {
+      // 閉じたときの様子は #sessionClosed が記録する。ここに来るのは、それより前に消えたとき
+      this.#launches.delete(run.id);
+      run.status = "failed";
+      run.reason = "The session was closed before it finished";
+      return true;
+    }
+    if (activity.launches !== this.#launches.get(run.id)) {
+      // 止まったセッションを利用者が開き直した。回のプロセスは終わっている
+      this.#launches.delete(run.id);
+      run.status = "failed";
+      run.reason = "The session stopped before the run finished";
+      return true;
+    }
+    const { state } = snapshot;
+    const before = run.status;
+    if (state.permissions.some((request) => !request.stale)) {
+      run.status = "waiting";
+    } else if (state.status === "running" || state.tasks.length > 0) {
+      // 裏で動いている作業が残るうちは、終わったとみなさない
+      run.status = "running";
+    } else if (this.#settle(run, snapshot)) {
+      this.#launches.delete(run.id);
+      // 終わった回のプロセスは残さない。会話は、定期実行の一覧から開ける。
+      // 画面で開いたり、確認に答えたり、話しかけたりした会話は、利用者が閉じるまで残す
+      const joined =
+        activity.viewed ||
+        activity.permissionsAsked > 0 ||
+        userJoined(snapshot);
+      if (!joined)
+        await this.#options.sessions.close(run.sessionId).catch((error) => {
+          this.#options.logError(error);
+        });
+    } else {
+      this.#launches.delete(run.id);
+      run.status = "failed";
+      run.reason = state.problem?.message ?? "The session stopped";
+    }
+    return run.status !== before || !isActive(run);
+  }
+}

@@ -10,6 +10,7 @@ import WebSocket from "ws";
 import { createApp } from "../src/server/app.js";
 import { type Commands, createCommands } from "../src/server/commands.js";
 import { EventHub } from "../src/server/event-hub.js";
+import { ScheduleManager } from "../src/server/schedules.js";
 import { SessionManager } from "../src/server/sessions.js";
 import { TerminalManager } from "../src/server/terminal.js";
 import { RpcClientError, rpcCall } from "../src/shared/rpc-client.js";
@@ -24,6 +25,7 @@ let port: number;
 let events: EventHub;
 let sdk: FakeSdk;
 let sessions: SessionManager;
+let schedules: ScheduleManager;
 const shutdown = vi.fn();
 const logError = vi.fn();
 
@@ -59,11 +61,18 @@ beforeEach(async () => {
     publish: (event) => events.publish(event),
     logError,
   });
+  schedules = await ScheduleManager.create({
+    storeFile: path.join(directory, "schedules.json"),
+    sessions,
+    publish: (event) => events.publish(event),
+    logError,
+  });
   await start(
     createCommands({
       instanceId: INSTANCE_ID,
       shutdown,
       sessions,
+      schedules,
       sdk,
       terminals: new TerminalManager({
         load: async () => null,
@@ -76,6 +85,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  await schedules.stop();
   await sessions.shutdown();
   await app.close();
   await rm(directory, { recursive: true, force: true });
@@ -444,5 +454,61 @@ describe("! とターミナルのトークン", () => {
     const endpoint = `http://127.0.0.1:${port}/rpc`;
     const status = await rpcCall("agent.status", {}, { endpoint });
     expect(status.terminal).toBe(false);
+  });
+});
+
+describe("定期実行", () => {
+  const endpoint = () => `http://127.0.0.1:${port}/rpc`;
+  const fields = {
+    name: "Daily check",
+    prompt: "Check the build",
+    tools: null,
+    frequency: { kind: "daily" as const, time: "09:00" },
+    enabled: true,
+  };
+
+  it("登録、一覧、書き換え、削除ができ、変化をイベントで知らせる", async () => {
+    const { scheduleId } = await rpcCall(
+      "schedule.create",
+      { ...fields, cwd: directory },
+      { endpoint: endpoint() },
+    );
+    const listed = await rpcCall("schedule.list", {}, { endpoint: endpoint() });
+    expect(listed.schedules).toMatchObject([
+      { id: scheduleId, name: "Daily check", cwd: directory, plugin: null },
+    ]);
+    await rpcCall(
+      "schedule.update",
+      { scheduleId, enabled: false },
+      { endpoint: endpoint() },
+    );
+    expect(schedules.list()[0]?.nextRunAt).toBeNull();
+    await rpcCall("schedule.delete", { scheduleId }, { endpoint: endpoint() });
+    expect(schedules.list()).toEqual([]);
+  });
+
+  it.each([
+    ["相対パスの cwd", { cwd: "relative" }],
+    ["5 分より短い間隔", { frequency: { kind: "interval", minutes: 1 } }],
+    ["時刻の形が違う", { frequency: { kind: "daily", time: "9:00" } }],
+    ["空の名前", { name: "  " }],
+  ])("%s を拒否する", async (_label, override) => {
+    await expect(
+      rpcCall(
+        "schedule.create",
+        { ...fields, cwd: directory, ...override } as never,
+        { endpoint: endpoint() },
+      ),
+    ).rejects.toMatchObject({ code: -32602 });
+  });
+
+  it("知らない予定の操作は、見つからないと返す", async () => {
+    await expect(
+      rpcCall(
+        "schedule.run",
+        { scheduleId: "missing" },
+        { endpoint: endpoint() },
+      ),
+    ).rejects.toMatchObject({ code: -32002 });
   });
 });
