@@ -1,17 +1,22 @@
 import type { Entry } from "../shared/rpc-contract.js";
 import { defineCatalog } from "./catalog/defineCatalog.js";
-import { MARKDOWN } from "./catalog/samples.js";
+import { MARKDOWN, SAMPLE_IMAGE } from "./catalog/samples.js";
 import { EntryView } from "./EntryView.js";
 
 const noop = () => {};
 
-export default defineCatalog<{ entry: Entry; forkable: boolean }>({
+export default defineCatalog<{
+  entry: Entry;
+  forkable: boolean;
+  waiting: boolean;
+}>({
   title: "Conversation entry",
   description:
     "One item in a conversation: the user's message, Claude's reply, a tool step, a ! command, or a notice.",
-  render: ({ entry, forkable }) => (
+  render: ({ entry, forkable, waiting }) => (
     <EntryView
       entry={entry}
+      waiting={waiting}
       onFork={forkable ? noop : undefined}
       onStopShell={noop}
     />
@@ -20,8 +25,27 @@ export default defineCatalog<{ entry: Entry; forkable: boolean }>({
     {
       name: "User message",
       args: {
-        entry: { kind: "user", id: "u1", text: "Fix the failing date tests." },
+        entry: {
+          kind: "user",
+          id: "u1",
+          text: "Fix the failing date tests.",
+          images: [],
+        },
         forkable: false,
+        waiting: false,
+      },
+    },
+    {
+      name: "User message with an image",
+      args: {
+        entry: {
+          kind: "user",
+          id: "u2",
+          text: "The chart looks wrong here.",
+          images: [SAMPLE_IMAGE],
+        },
+        forkable: false,
+        waiting: false,
       },
     },
     {
@@ -36,6 +60,7 @@ export default defineCatalog<{ entry: Entry; forkable: boolean }>({
           messageId: "a1",
         },
         forkable: true,
+        waiting: false,
       },
     },
     {
@@ -49,6 +74,7 @@ export default defineCatalog<{ entry: Entry; forkable: boolean }>({
           messageId: null,
         },
         forkable: true,
+        waiting: false,
       },
     },
     {
@@ -61,8 +87,44 @@ export default defineCatalog<{ entry: Entry; forkable: boolean }>({
           input: { command: "pnpm test" },
           status: "running",
           output: null,
+          images: [],
         },
         forkable: false,
+        waiting: false,
+      },
+    },
+    {
+      name: "Tool waiting for permission",
+      note: "The tool has not run yet: its permission request is waiting for an answer.",
+      args: {
+        entry: {
+          kind: "tool",
+          id: "t1",
+          name: "Bash",
+          input: { command: "pnpm test" },
+          status: "running",
+          output: null,
+          images: [],
+        },
+        forkable: false,
+        waiting: true,
+      },
+    },
+    {
+      name: "Tool result with an image",
+      note: "Images that Claude reads are shown, scaled to fit.",
+      args: {
+        entry: {
+          kind: "tool",
+          id: "t3",
+          name: "Read",
+          input: { file_path: "docs/chart.png" },
+          status: "success",
+          output: "",
+          images: [SAMPLE_IMAGE],
+        },
+        forkable: false,
+        waiting: false,
       },
     },
     {
@@ -75,8 +137,10 @@ export default defineCatalog<{ entry: Entry; forkable: boolean }>({
           input: { command: "rm -r build" },
           status: "denied",
           output: "The user denied this.",
+          images: [],
         },
         forkable: false,
+        waiting: false,
       },
     },
     {
@@ -93,6 +157,7 @@ export default defineCatalog<{ entry: Entry; forkable: boolean }>({
           sent: false,
         },
         forkable: false,
+        waiting: false,
       },
     },
     {
@@ -110,6 +175,7 @@ export default defineCatalog<{ entry: Entry; forkable: boolean }>({
           sent: false,
         },
         forkable: false,
+        waiting: false,
       },
     },
     {
@@ -126,6 +192,7 @@ export default defineCatalog<{ entry: Entry; forkable: boolean }>({
           sent: true,
         },
         forkable: false,
+        waiting: false,
       },
     },
     {
@@ -138,6 +205,7 @@ export default defineCatalog<{ entry: Entry; forkable: boolean }>({
           text: "The Claude process stopped: exit code 1",
         },
         forkable: false,
+        waiting: false,
       },
     },
   ],

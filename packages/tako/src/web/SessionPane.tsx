@@ -1,6 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { rpcCall } from "../shared/rpc-client.js";
+import type { SessionSummary } from "../shared/rpc-contract.js";
 import { Conversation, type ConversationActions } from "./Conversation.js";
+import { useT } from "./i18n.js";
 import { callWithPageToken } from "./shell-auth.js";
 import { TerminalPanel } from "./TerminalPanel.js";
 import { useSession } from "./useSessions.js";
@@ -9,16 +11,26 @@ import { useSession } from "./useSessions.js";
 export function SessionPane({
   sessionId,
   connection,
+  sessions = [],
   terminal,
   onNavigate,
+  onClosed = () => {},
 }: {
   sessionId: string;
   connection: number | null;
+  /** 開いているセッション。同じ会話の枝の一覧に使う。 */
+  sessions?: SessionSummary[];
   /** ターミナルを開ける。 */
   terminal: boolean;
   onNavigate: (sessionId: string | null) => void;
+  /** セッションを閉じた。閉じる前の概要を渡す。 */
+  onClosed?: (summary: SessionSummary) => void;
 }) {
+  const t = useT();
   const { snapshot, branches, error } = useSession(sessionId, connection);
+  // 閉じたあとに、閉じる前の題名と cwd を覚えるため
+  const summary = useRef<SessionSummary | null>(null);
+  summary.current = snapshot?.summary ?? summary.current;
   const [failure, setFailure] = useState<string | null>(null);
   const [terminalOpen, setTerminalOpen] = useState(false);
 
@@ -37,8 +49,14 @@ export function SessionPane({
       run(action).catch(() => {});
     };
     return {
-      onSend: async (text) => {
-        await run(() => rpcCall("session.send", { sessionId, text }));
+      onSend: async (text, images) => {
+        await run(() =>
+          rpcCall("session.send", {
+            sessionId,
+            text,
+            ...(images.length > 0 ? { images } : {}),
+          }),
+        );
       },
       onShell: async (command) => {
         await run(() => callWithPageToken("shell.run", { sessionId, command }));
@@ -68,10 +86,11 @@ export function SessionPane({
       onClose: () =>
         quiet(async () => {
           await rpcCall("session.close", { sessionId });
+          if (summary.current) onClosed(summary.current);
           onNavigate(null);
         }),
     };
-  }, [sessionId, onNavigate]);
+  }, [sessionId, onNavigate, onClosed]);
 
   if (error)
     return (
@@ -79,7 +98,7 @@ export function SessionPane({
         {error}
       </p>
     );
-  if (!snapshot) return <p className="muted">Loading…</p>;
+  if (!snapshot) return <p className="muted">{t("main.loading")}</p>;
   return (
     <>
       {failure && (
@@ -90,6 +109,7 @@ export function SessionPane({
       <Conversation
         snapshot={snapshot}
         branches={branches}
+        sessions={sessions}
         actions={actions}
         terminal={terminal && !terminalOpen}
         onOpenTerminal={() => setTerminalOpen(true)}

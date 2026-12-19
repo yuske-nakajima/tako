@@ -4,6 +4,7 @@ import type { PluginSchedule } from "@yuske-nakajima/tako-plugin-kit";
 import { z } from "zod";
 import {
   type Frequency,
+  type PermissionMode,
   RPC_ERROR,
   type Schedule,
   type ScheduleRun,
@@ -33,7 +34,8 @@ export interface ScheduleSessions {
   start(params: {
     cwd: string;
     prompt: string;
-    permissionMode: "default";
+    /** null は、設定の permissions.defaultMode に任せる。 */
+    permissionMode: PermissionMode | null;
     settingSources: typeof DEFAULT_SETTING_SOURCES;
     tools: string[] | null;
     title: string;
@@ -45,6 +47,7 @@ export interface ScheduleSessions {
     listener: (sessionId: string, snapshot: SessionSnapshot) => void,
   ): void;
   onFork(listener: (sourceId: string, forkId: string) => void): void;
+  onStateChange(listener: (sessionId: string) => void): void;
 }
 
 export interface ScheduleManagerOptions {
@@ -57,7 +60,13 @@ export interface ScheduleManagerOptions {
 
 export type ScheduleFields = Pick<
   Schedule,
-  "name" | "prompt" | "cwd" | "tools" | "frequency" | "enabled"
+  | "name"
+  | "prompt"
+  | "cwd"
+  | "tools"
+  | "frequency"
+  | "enabled"
+  | "permissionMode"
 >;
 
 /** 使えるツールを覚えておく、回のセッションの数。古いものから忘れる。 */
@@ -126,6 +135,8 @@ export class ScheduleManager {
   readonly #schedules = new Map<string, Schedule>();
   #timer: NodeJS.Timeout | null = null;
   #ticking: Promise<void> | null = null;
+  /** 時刻の確かめと、回のセッションの変化に合わせた確かめを、1 つずつ動かす順番待ち。 */
+  #queue: Promise<void> = Promise.resolve();
   #saving: Promise<void> = Promise.resolve();
   /** 回を始めたときの、セッションのプロセスの起動回数。違えば利用者が開き直している。 */
   readonly #launches = new Map<string, number>();
@@ -146,6 +157,9 @@ export class ScheduleManager {
     );
     options.sessions.onFork((sourceId, forkId) =>
       manager.#forked(sourceId, forkId),
+    );
+    options.sessions.onStateChange((sessionId) =>
+      manager.#sessionChanged(sessionId),
     );
     const now = manager.#now();
     const stored = await manager.#read();
@@ -234,6 +248,7 @@ export class ScheduleManager {
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = null;
     await this.#ticking;
+    await this.#queue;
     await this.#saving;
   }
 
@@ -267,6 +282,26 @@ export class ScheduleManager {
       if (this.#sessionTools.size <= SCHEDULE_SESSION_LIMIT) break;
       this.#sessionTools.delete(oldest);
     }
+  }
+
+  /**
+   * 回のセッションで、確認が出た・答えた・ターンが終わった。30 秒を待たずに回の状態を変える。
+   * 時刻の確かめと重ならないよう、同じ順番待ちに並べる。
+   */
+  #sessionChanged(sessionId: string): void {
+    const run = [...this.#schedules.values()]
+      .flatMap((schedule) => schedule.runs)
+      .find((item) => item.sessionId === sessionId && isActive(item));
+    if (!run) return;
+    void this.#serial(async () => {
+      if (isActive(run) && (await this.#follow(run))) await this.#changed();
+    }).catch((error) => this.#options.logError(error));
+  }
+
+  #serial(task: () => Promise<void>): Promise<void> {
+    const next = this.#queue.then(task);
+    this.#queue = next.catch(() => {});
+    return next;
   }
 
   /** 利用者がセッションを先に閉じた。閉じる直前の様子で、回を締める。 */
@@ -393,6 +428,7 @@ export class ScheduleManager {
           cwd: defaults.cwd,
           frequency: defaults.frequency,
           enabled: false,
+          permissionMode: null,
           plugin,
           nextRunAt: null,
           runs: [],
@@ -404,7 +440,7 @@ export class ScheduleManager {
 
   /** 予定の時刻が来た予定を動かし、動いている回の様子を記録する。 */
   tick(): Promise<void> {
-    this.#ticking ??= this.#tick().finally(() => {
+    this.#ticking ??= this.#serial(() => this.#tick()).finally(() => {
       this.#ticking = null;
     });
     return this.#ticking;
@@ -467,7 +503,7 @@ export class ScheduleManager {
       const sessionId = await this.#options.sessions.start({
         cwd: schedule.cwd,
         prompt: schedule.prompt,
-        permissionMode: "default",
+        permissionMode: schedule.permissionMode ?? null,
         settingSources: DEFAULT_SETTING_SOURCES,
         tools: schedule.tools,
         title: schedule.name,

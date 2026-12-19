@@ -10,12 +10,13 @@ const noop = () => {};
 export default defineCatalog<{
   running: boolean;
   stopped: boolean;
-  permissionMode: PermissionMode;
+  permissionMode: PermissionMode | null;
+  waiting: number;
   terminal: boolean;
 }>({
   title: "Composer",
   description:
-    "The message box, interrupt, and permission mode. Text that starts with ! runs in the shell.",
+    "The message box, interrupt, and permission mode. Text that starts with ! runs in the shell. Paste or drop PNG, JPEG, GIF or WebP images to attach them.",
   render: (args) => (
     <Composer
       {...args}
@@ -35,6 +36,29 @@ export default defineCatalog<{
         running: false,
         stopped: false,
         permissionMode: "default",
+        waiting: 0,
+        terminal: true,
+      },
+    },
+    {
+      name: "Permission requests are waiting",
+      note: "A message sent now denies every waiting request and tells Claude why. A ! command runs without answering.",
+      args: {
+        running: true,
+        stopped: false,
+        permissionMode: "default",
+        waiting: 2,
+        terminal: true,
+      },
+    },
+    {
+      name: "Mode not reported yet",
+      note: "The session started without a chosen mode, and Claude Code has not reported the mode from the settings yet.",
+      args: {
+        running: false,
+        stopped: false,
+        permissionMode: null,
+        waiting: 0,
         terminal: true,
       },
     },
@@ -45,6 +69,7 @@ export default defineCatalog<{
         running: true,
         stopped: false,
         permissionMode: "acceptEdits",
+        waiting: 0,
         terminal: true,
       },
     },
@@ -55,6 +80,7 @@ export default defineCatalog<{
         running: false,
         stopped: true,
         permissionMode: "default",
+        waiting: 0,
         terminal: true,
       },
     },
@@ -65,6 +91,7 @@ export default defineCatalog<{
         running: false,
         stopped: false,
         permissionMode: "default",
+        waiting: 0,
         terminal: false,
       },
     },

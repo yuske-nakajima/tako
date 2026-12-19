@@ -14,7 +14,8 @@ export const storedSessionSchema = z.object({
   cwd: z.string(),
   title: z.string(),
   forkOf: forkOriginSchema.nullable(),
-  permissionMode: permissionModeSchema,
+  /** 起動のときに渡すモード。null は、設定の permissions.defaultMode に任せる。 */
+  permissionMode: permissionModeSchema.nullable(),
   settingSources: z.array(settingSourceSchema),
   /** 使える組み込みのツール。null は Claude Code の既定のまま。 */
   tools: z.array(z.string()).nullable().default(null),

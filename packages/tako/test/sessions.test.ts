@@ -849,3 +849,228 @@ describe("! コマンド", () => {
     expect(shells.map((shell) => shell.stops)).toEqual([0, 1]);
   });
 });
+
+describe("始め方と許可のモード", () => {
+  const PNG = { mediaType: "image/png" as const, data: "aW1hZ2U=" };
+
+  it("最初の発言がなければ、何も送らずに始め、cwd の名前を題名にする", async () => {
+    const created = sdk.nextQuery();
+    const sessionId = await manager.start({
+      cwd: directory,
+      permissionMode: null,
+      settingSources: ["user", "project", "local"],
+    });
+    const query = await created;
+    await settle();
+    expect(query.received).toEqual([]);
+    const snapshot = await manager.get(sessionId);
+    expect(snapshot.summary.title).toBe(path.basename(directory));
+    expect(snapshot.state.status).toBe("idle");
+    expect(snapshot.entries).toEqual([]);
+    manager.send(sessionId, "later");
+    expect(await query.nextInput()).toBe("later");
+  });
+
+  it("モードを選ばなければ渡さず、claude が知らせたモードを示す", async () => {
+    const created = sdk.nextQuery();
+    const sessionId = await manager.start({
+      cwd: directory,
+      prompt: "hi",
+      permissionMode: null,
+      settingSources: ["user", "project", "local"],
+    });
+    const query = await created;
+    expect(query.options.permissionMode).toBeNull();
+    expect((await manager.get(sessionId)).state.permissionMode).toBeNull();
+    query.emit({ type: "system", subtype: "init", permissionMode: "auto" });
+    await settle();
+    expect((await manager.get(sessionId)).state.permissionMode).toBe("auto");
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "session",
+        sessionId,
+        state: expect.objectContaining({ permissionMode: "auto" }),
+      }),
+    );
+  });
+
+  it("tako が選べないモードの知らせも隠さずに示し、モードを選び直すと消す", async () => {
+    const { sessionId, query } = await start();
+    query.emit({
+      type: "system",
+      subtype: "init",
+      permissionMode: "bypassPermissions",
+    });
+    await settle();
+    expect((await manager.get(sessionId)).state).toMatchObject({
+      permissionMode: "default",
+      unsupportedMode: "bypassPermissions",
+    });
+    await manager.setPermissionMode(sessionId, "plan");
+    expect((await manager.get(sessionId)).state).toMatchObject({
+      permissionMode: "plan",
+      unsupportedMode: null,
+    });
+  });
+
+  it("画像を添えた発言は、画像と文のブロックにして送り、会話に画像を残す", async () => {
+    const { sessionId, query } = await start("first");
+    await query.nextInput();
+    manager.send(sessionId, "what is this?", [PNG]);
+    expect(await query.nextInput()).toBe("what is this?");
+    expect(query.receivedContent.at(-1)).toEqual([
+      {
+        type: "image",
+        source: { type: "base64", media_type: "image/png", data: PNG.data },
+      },
+      { type: "text", text: "what is this?" },
+    ]);
+    manager.send(sessionId, "", [PNG]);
+    await query.nextInput();
+    expect(query.receivedContent.at(-1)).toEqual([
+      {
+        type: "image",
+        source: { type: "base64", media_type: "image/png", data: PNG.data },
+      },
+    ]);
+    expect((await manager.get(sessionId)).entries).toMatchObject([
+      { kind: "user", text: "first", images: [] },
+      { kind: "user", text: "what is this?", images: [PNG] },
+      { kind: "user", text: "", images: [PNG] },
+    ]);
+  });
+
+  it("確認待ちの間に送った文は、出ている確認をすべて、その文を理由に断る", async () => {
+    const { sessionId, query } = await start("first");
+    await query.nextInput();
+    const answers = [
+      query.ask("Bash", { command: "rm -r a" }, "t1"),
+      query.ask("Bash", { command: "rm -r b" }, "t2"),
+    ];
+    await settle();
+    manager.send(sessionId, "Use git clean instead");
+    expect(await Promise.all(answers)).toEqual([
+      { behavior: "deny", message: "Use git clean instead" },
+      { behavior: "deny", message: "Use git clean instead" },
+    ]);
+    const snapshot = await manager.get(sessionId);
+    expect(snapshot.state.permissions).toEqual([]);
+    expect(snapshot.entries.at(-1)).toMatchObject({
+      kind: "user",
+      text: "Use git clean instead",
+    });
+    expect(query.received).toEqual(["first"]);
+  });
+
+  it("確認待ちの間に画像を添えて送ると、断ったあとに画像を別の発言で送る", async () => {
+    const { sessionId, query } = await start("first");
+    await query.nextInput();
+    const answer = query.ask("Bash", { command: "ls" }, "t1");
+    await settle();
+    manager.send(sessionId, "Look at this first", [PNG]);
+    expect(await answer).toEqual({
+      behavior: "deny",
+      message: "Look at this first",
+    });
+    await query.nextInput();
+    expect(query.receivedContent.at(-1)).toEqual([
+      {
+        type: "image",
+        source: { type: "base64", media_type: "image/png", data: PNG.data },
+      },
+    ]);
+  });
+
+  it("ツールの結果の画像を、ツールの項目と履歴から示す", async () => {
+    const { sessionId, query } = await start();
+    query.emit(toolUse("u1", "m1", "t1", "Read", { file_path: "a.png" }));
+    query.emit({
+      type: "user",
+      parent_tool_use_id: null,
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "t1",
+            content: [
+              {
+                type: "image",
+                source: {
+                  type: "base64",
+                  media_type: "image/png",
+                  data: PNG.data,
+                },
+              },
+              {
+                type: "image",
+                source: { type: "base64", media_type: "image/bmp", data: "x" },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    await settle();
+    const tool = (await manager.get(sessionId)).entries.find(
+      (entry) => entry.kind === "tool",
+    );
+    expect(tool).toMatchObject({ id: "t1", status: "success", images: [PNG] });
+  });
+
+  it("履歴の発言に添えた画像を、再開したあとも示す", async () => {
+    sdk.sessions = [
+      {
+        sessionId: "terminal-2",
+        summary: "with image",
+        lastModified: 1,
+        cwd: directory,
+      },
+    ];
+    sdk.histories.set("terminal-2", [
+      {
+        type: "user",
+        uuid: "h1",
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "image",
+              source: {
+                type: "base64",
+                media_type: "image/png",
+                data: PNG.data,
+              },
+            },
+            { type: "text", text: "see" },
+          ],
+        },
+      },
+    ]);
+    const created = sdk.nextQuery();
+    await manager.resume("terminal-2");
+    const query = await created;
+    expect(query.options.permissionMode).toBeNull();
+    expect((await manager.get("terminal-2")).entries).toMatchObject([
+      { kind: "user", text: "see", images: [PNG] },
+    ]);
+  });
+
+  it("状態が変わるたびに、状態の変化を知らせる", async () => {
+    const changed: string[] = [];
+    manager.onStateChange((sessionId) => changed.push(sessionId));
+    const { sessionId, query } = await start();
+    const answer = query.ask("Bash", { command: "ls" }, "t1");
+    await settle();
+    expect(changed).toContain(sessionId);
+    changed.length = 0;
+    const [request] = (await manager.get(sessionId)).state.permissions;
+    manager.respond(sessionId, request?.id as string, { behavior: "allow" });
+    await answer;
+    expect(changed).toContain(sessionId);
+    changed.length = 0;
+    query.emit(success);
+    await settle();
+    expect(changed).toContain(sessionId);
+  });
+});

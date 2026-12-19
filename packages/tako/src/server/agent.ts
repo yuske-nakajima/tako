@@ -1,6 +1,7 @@
 import { access, constants } from "node:fs/promises";
 import path from "node:path";
 import {
+  type Image,
   type PermissionMode,
   permissionModeSchema,
   type SettingSource,
@@ -9,12 +10,38 @@ import {
 /** SDK のメッセージ。形はサーバーの組み立てで確かめながら読む。 */
 export type AgentMessage = { type: string } & Record<string, unknown>;
 
+/** 利用者が送る文と画像。Messages API の content の、tako が使う形。 */
+export type AgentUserContent =
+  | string
+  | (
+      | { type: "text"; text: string }
+      | {
+          type: "image";
+          source: {
+            type: "base64";
+            media_type: Image["mediaType"];
+            data: string;
+          };
+        }
+    )[];
+
 /** 利用者が送る 1 通。SDK の SDKUserMessage の、tako が使う部分。 */
 export interface AgentUserMessage {
   type: "user";
-  message: { role: "user"; content: string };
+  message: { role: "user"; content: AgentUserContent };
   parent_tool_use_id: null;
 }
+
+/**
+ * Claude Code の既定の指示に足す文。claude は tako の画面を知らず、ターミナルの操作を案内するため。
+ */
+export const TAKO_SYSTEM_PROMPT_APPEND = [
+  "You are running inside tako, a local web app. The user talks to you from a browser page, not a terminal.",
+  "Terminal key bindings and slash commands (such as Shift+Tab, Esc, Ctrl+C, /model) are not available. Do not suggest them.",
+  "The user changes the permission mode with the Mode selector next to the message box.",
+  "Images you read with the Read tool are shown to the user in the conversation. The user can attach images to a message.",
+  "Messages that start with ! run as shell commands in the session's directory, and their output is attached to the user's next message.",
+].join("\n");
 
 export type PermissionDecision =
   | { behavior: "allow"; updatedInput?: Record<string, unknown> }
@@ -35,7 +62,8 @@ export interface AgentQueryOptions {
   sessionId?: string;
   /** 再開するセッションの識別子。 */
   resume?: string;
-  permissionMode: PermissionMode;
+  /** null は渡さず、claude が設定の permissions.defaultMode で始める。 */
+  permissionMode: PermissionMode | null;
   settingSources: SettingSource[];
   /** 使える組み込みのツール。null は Claude Code の既定のまま。 */
   tools: string[] | null;
@@ -139,8 +167,15 @@ export function createAgentSdk(): AgentSdk {
           options: {
             cwd: options.cwd,
             pathToClaudeCodeExecutable: options.executable,
-            permissionMode: options.permissionMode,
+            ...(options.permissionMode
+              ? { permissionMode: options.permissionMode }
+              : {}),
             settingSources: options.settingSources,
+            systemPrompt: {
+              type: "preset",
+              preset: "claude_code",
+              append: TAKO_SYSTEM_PROMPT_APPEND,
+            },
             ...(options.tools ? { tools: options.tools } : {}),
             includePartialMessages: true,
             ...(options.sessionId ? { sessionId: options.sessionId } : {}),

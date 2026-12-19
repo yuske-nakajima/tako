@@ -37,16 +37,22 @@ The server only listens on `127.0.0.1`.
 
 One server runs per user. If it is already running, `tako` prints its URL.
 
-In the browser, start a session with a directory and a first message, or continue a session from the list, including ones started in a terminal.
+In the browser, start a session with a directory, or continue a session from the list, including ones started in a terminal.
+The first message is optional. If you do not choose a permission mode, Claude Code starts in `permissions.defaultMode` from your settings, and the page shows the mode Claude Code reports, including modes tako does not offer, such as `bypassPermissions`.
 Sessions keep running when you close the page.
+
+Enter adds a new line, and ⌘ + Enter (Ctrl + Enter) sends.
+Paste or drop PNG, JPEG, GIF or WebP images into the message box to attach up to 5 images of 3.75 MB each (5 MB once encoded, the Claude API's limit). Images that Claude reads are shown in the conversation.
+While a permission request is waiting, a message you send denies the request and tells Claude why.
+The page starts in English. Choose another language at the top of the sidebar; the browser remembers it.
 
 A message that starts with `!` runs in your shell in the session's directory instead of going to Claude, as in the Claude Code CLI.
 Its output is sent to Claude with your next message.
 For commands that need input, such as `vim` or `ssh`, open a terminal from the message box.
 The terminal needs [node-pty](https://github.com/microsoft/node-pty), an optional dependency. If it cannot be installed on your system, tako runs without the terminal.
 
-Under **Scheduled runs**, add a prompt to run in a directory every N minutes, daily, or weekly, and choose the built-in tools it may use.
-At each time, tako starts a session and records its last reply. Permission requests are not answered automatically: the run waits until you answer it in its session.
+Under **Scheduled runs**, add a prompt to run in a directory every N minutes, daily, or weekly, and choose the built-in tools and the permission mode it uses.
+At each time, tako starts a session and records its last reply. tako does not answer permission requests: in auto mode Claude Code decides, and otherwise the run waits until you answer it in its session.
 tako must be running at the scheduled time. Runs missed while it was stopped are not run later.
 
 tako is not an official Anthropic product and is not affiliated with Anthropic.

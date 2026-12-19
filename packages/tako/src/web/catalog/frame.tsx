@@ -1,5 +1,6 @@
 import { themeCss } from "@yuske-nakajima/tako-plugin-kit";
 import { createRoot } from "react-dom/client";
+import { I18nProvider } from "../i18n.js";
 import "../styles.css";
 import "./catalog.css";
 import { catalogs } from "./catalogs.js";
@@ -46,8 +47,8 @@ window.addEventListener("message", (event: MessageEvent<ToFrame>) => {
     return;
   // data-tako-theme は OS の明暗より強いので、手元の端末に関わらず選んだ明暗で描ける
   document.documentElement.dataset.takoTheme = event.data.theme;
-  const { args } = event.data;
-  const next = JSON.stringify(args);
+  const { args, language } = event.data;
+  const next = JSON.stringify({ args, language });
   // 明暗だけが変わったときは、部品の途中の状態を残す
   if (next === shown) return;
   shown = next;
@@ -56,7 +57,11 @@ window.addEventListener("message", (event: MessageEvent<ToFrame>) => {
   try {
     server.use(catalog.server?.(args) ?? {});
     // StrictMode は開発のときに通信を 2 回行うので、通信の記録が本番と同じ数になるよう包まない
-    root.render(<div key={revision}>{catalog.render(args)}</div>);
+    root.render(
+      <I18nProvider language={language}>
+        <div key={revision}>{catalog.render(args)}</div>
+      </I18nProvider>,
+    );
   } catch (reason) {
     root.render(<Failure reason={reason} />);
   }

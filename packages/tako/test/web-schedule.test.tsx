@@ -11,11 +11,14 @@ import { App } from "../src/web/App.js";
 import { installFakeServer } from "../src/web/catalog/fakeServer.js";
 import type { CallRecord } from "../src/web/catalog/messages.js";
 import { appHandlers } from "../src/web/catalog/samples.js";
+import { translator } from "../src/web/i18n.js";
 import {
   describeFrequency,
   ScheduleForm,
   type ScheduleInput,
 } from "../src/web/SchedulePanel.js";
+
+const translate = translator("en");
 
 let calls: CallRecord[];
 let server: ReturnType<typeof installFakeServer>;
@@ -36,9 +39,18 @@ describe("定期実行の画面", () => {
     [{ kind: "interval", minutes: 30 }, "Every 30 min"],
     [{ kind: "interval", minutes: 120 }, "Every 2 h"],
     [{ kind: "daily", time: "09:00" }, "Daily at 09:00"],
-    [{ kind: "weekly", day: 5, time: "17:30" }, "Fridays at 17:30"],
+    [{ kind: "weekly", day: 5, time: "17:30" }, "Friday at 17:30"],
   ] as const)("%j を %s と示す", (frequency, text) => {
-    expect(describeFrequency(frequency)).toBe(text);
+    expect(describeFrequency(frequency, translate)).toBe(text);
+  });
+
+  it("日本語の辞書では、頻度を日本語で示す", () => {
+    expect(
+      describeFrequency(
+        { kind: "weekly", day: 5, time: "17:30" },
+        translator("ja"),
+      ),
+    ).toBe("毎週金曜日 17:30");
   });
 
   it("欄の内容から、登録の引数を組み立てる", async () => {
@@ -55,6 +67,7 @@ describe("定期実行の画面", () => {
     fireEvent.change(field("Day"), { target: { value: "5" } });
     fireEvent.change(field("Time"), { target: { value: "17:30" } });
     fireEvent.change(field("Tools"), { target: { value: " Read, Grep ,," } });
+    fireEvent.change(field("Mode"), { target: { value: "auto" } });
     fireEvent.click(screen.getByRole("button", { name: "Add schedule" }));
     await waitFor(() => expect(onCreate).toHaveBeenCalled());
     expect(onCreate.mock.calls[0]?.[0]).toEqual({
@@ -64,6 +77,7 @@ describe("定期実行の画面", () => {
       tools: ["Read", "Grep"],
       frequency: { kind: "weekly", day: 5, time: "17:30" },
       enabled: true,
+      permissionMode: "auto",
     });
   });
 

@@ -18,14 +18,30 @@ body {
   height: 100dvh;
 }
 
+/* 上の塊は動かさず、セッションの一覧だけを縦に送る */
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: var(--tako-space-xl);
-  padding: var(--tako-space-lg);
-  overflow-y: auto;
+  min-height: 0;
   background: var(--tako-color-surface);
   border-right: 1px solid var(--tako-color-border);
+}
+
+.sidebar-top {
+  display: grid;
+  gap: var(--tako-space-lg);
+  padding: var(--tako-space-lg);
+  border-bottom: 1px solid var(--tako-color-border);
+}
+
+.sidebar-lists {
+  display: grid;
+  align-content: start;
+  gap: var(--tako-space-lg);
+  flex: 1;
+  min-height: 0;
+  padding: var(--tako-space-lg);
+  overflow-y: auto;
 }
 
 .main {
@@ -242,6 +258,17 @@ pre {
   font-size: var(--tako-font-size-sm);
 }
 
+.language-select {
+  display: flex;
+  align-items: center;
+  gap: var(--tako-space-sm);
+}
+
+.language-select select {
+  width: auto;
+  padding-block: var(--tako-space-xs);
+}
+
 .new-session {
   display: grid;
   gap: var(--tako-space-sm);
@@ -258,6 +285,10 @@ pre {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.session-filter {
+  margin-bottom: var(--tako-space-sm);
 }
 
 .session-list summary {
@@ -283,7 +314,6 @@ pre {
 .nav-item {
   grid-auto-flow: column;
   justify-content: start;
-  margin-top: auto;
 }
 
 .session-item:hover:not(:disabled),
@@ -346,6 +376,31 @@ pre {
   font-size: var(--tako-font-size-sm);
 }
 
+.workspace-summary {
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-text-muted);
+}
+
+/* 同じ会話の根と枝 */
+.branch-list {
+  padding: var(--tako-space-sm) var(--tako-space-xl);
+  border-bottom: 1px solid var(--tako-color-border);
+}
+
+.branch-list ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tako-space-xs) var(--tako-space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.branch-list button[aria-current="page"] {
+  border-color: var(--tako-color-brand);
+  color: var(--tako-color-brand);
+}
+
 .conversation-scroll {
   display: flex;
   flex: 1;
@@ -370,8 +425,29 @@ pre {
 }
 
 .entry-user {
+  display: grid;
+  justify-items: end;
+  gap: var(--tako-space-xs);
+}
+
+/* 画像は置ける幅に縮め、縦にも伸ばしすぎない */
+.entry-images {
   display: flex;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--tako-space-sm);
+}
+
+.entry-images img {
+  max-width: 100%;
+  max-height: 24rem;
+  object-fit: contain;
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-md);
+}
+
+.tool-entry {
+  display: grid;
+  gap: var(--tako-space-sm);
 }
 
 .entry-user .entry-text {
@@ -505,6 +581,12 @@ pre {
   border-color: currentColor;
 }
 
+.tool-card[data-status="waiting"] .tool-status {
+  color: var(--tako-color-brand);
+  border-color: currentColor;
+  font-weight: var(--tako-font-weight-medium);
+}
+
 .tool-card[data-status="error"] .tool-status,
 .tool-card[data-status="denied"] .tool-status {
   color: var(--tako-color-danger);
@@ -562,6 +644,19 @@ pre {
 
 .permission-title {
   font-weight: var(--tako-font-weight-bold);
+}
+
+.permission-field {
+  display: grid;
+  gap: var(--tako-space-xs);
+}
+
+/* 長い引数も横に送らずに読めるよう折り返し、高さを決めて縦に送る */
+.permission-value {
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .permission-description {
@@ -647,12 +742,46 @@ pre {
   resize: none;
 }
 
-.composer > .actions:last-child {
+.composer-actions {
   justify-content: flex-end;
 }
 
-.composer > .actions:last-child > label {
+.composer-actions > label {
   margin-right: auto;
+}
+
+.composer-hint {
+  padding: var(--tako-space-xs) var(--tako-space-sm);
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-brand);
+  background: color-mix(in srgb, var(--tako-color-brand) 8%, transparent);
+  border-radius: var(--tako-radius-md);
+}
+
+.composer-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tako-space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.composer-images li {
+  position: relative;
+}
+
+.composer-images img {
+  display: block;
+  height: 4rem;
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-md);
+}
+
+.composer-images .image-remove {
+  position: absolute;
+  top: var(--tako-space-xs);
+  right: var(--tako-space-xs);
 }
 
 .composer[data-shell] {
@@ -664,7 +793,7 @@ pre {
 }
 
 /* 止まっているときの案内 */
-.composer > .actions:first-child {
+.composer-notice {
   justify-content: space-between;
   padding: var(--tako-space-xs) var(--tako-space-sm);
   color: var(--tako-color-text-muted);
@@ -855,11 +984,17 @@ pre {
 
   .sidebar {
     max-height: 40dvh;
+    overflow-y: auto;
     border-right: 0;
     border-bottom: 1px solid var(--tako-color-border);
   }
 
+  .sidebar-lists {
+    overflow-y: visible;
+  }
+
   .conversation-head,
+  .branch-list,
   .conversation-scroll,
   .schedules {
     padding-inline: var(--tako-space-md);

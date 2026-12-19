@@ -1,3 +1,5 @@
+import { useT } from "./i18n.js";
+
 /** 同じ返答から分かれたセッションを「‹ 1 / 2 ›」で切り替える。 */
 export function BranchSwitcher({
   sessionIds,
@@ -8,16 +10,17 @@ export function BranchSwitcher({
   current: string;
   onSwitch: (sessionId: string) => void;
 }) {
+  const t = useT();
   const index = sessionIds.indexOf(current);
   if (index < 0 || sessionIds.length < 2) return null;
   const previous = sessionIds[index - 1];
   const next = sessionIds[index + 1];
   return (
-    <nav className="branch-switcher" aria-label="Branches">
+    <nav className="branch-switcher" aria-label={t("branch.switcher")}>
       <button
         type="button"
         className="small"
-        aria-label="Previous branch"
+        aria-label={t("branch.previous")}
         disabled={!previous}
         onClick={() => previous && onSwitch(previous)}
       >
@@ -29,7 +32,7 @@ export function BranchSwitcher({
       <button
         type="button"
         className="small"
-        aria-label="Next branch"
+        aria-label={t("branch.next")}
         disabled={!next}
         onClick={() => next && onSwitch(next)}
       >

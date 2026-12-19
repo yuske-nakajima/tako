@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { rename } from "node:fs/promises";
+import path from "node:path";
 import {
   type Entry,
   type ForkOrigin,
+  type Image,
   type PastSession,
   type PermissionMode,
   type PermissionRequest,
+  permissionModeSchema,
   RPC_ERROR,
   type ServerEvent,
   type SessionProblem,
@@ -17,6 +20,7 @@ import {
 import type {
   AgentQuery,
   AgentSdk,
+  AgentUserContent,
   AgentUserMessage,
   PermissionDecision,
 } from "./agent.js";
@@ -56,7 +60,10 @@ class Session {
   readonly cwd: string;
   title: string;
   forkOf: ForkOrigin | null;
-  permissionMode: PermissionMode;
+  /** 起動のときに渡すモードで、claude が知らせたいまのモード。null は設定に任せる。 */
+  permissionMode: PermissionMode | null;
+  /** claude が知らせた、tako が選べないモード。 */
+  unsupportedMode: string | null = null;
   readonly settingSources: SettingSource[];
   readonly tools: string[] | null;
   status: SessionState["status"] = "stopped";
@@ -121,6 +128,7 @@ class Session {
       status: this.status,
       problem: this.problem,
       permissionMode: this.permissionMode,
+      unsupportedMode: this.unsupportedMode,
       permissions: [...this.permissions.values()].map(({ request }) => request),
       tasks: this.transcript.tasks(),
     };
@@ -157,10 +165,24 @@ function titleOf(prompt: string): string {
   return line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT)}…` : line;
 }
 
-function userMessage(text: string): AgentUserMessage {
+function userMessage(text: string, images: Image[] = []): AgentUserMessage {
+  const content: AgentUserContent =
+    images.length === 0
+      ? text
+      : [
+          ...images.map((image) => ({
+            type: "image" as const,
+            source: {
+              type: "base64" as const,
+              media_type: image.mediaType,
+              data: image.data,
+            },
+          })),
+          ...(text ? [{ type: "text" as const, text }] : []),
+        ];
   return {
     type: "user",
-    message: { role: "user", content: text },
+    message: { role: "user", content },
     parent_tool_use_id: null,
   };
 }
@@ -235,6 +257,7 @@ export class SessionManager {
   readonly #forkListeners = new Set<
     (sourceId: string, forkId: string) => void
   >();
+  readonly #stateListeners = new Set<(sessionId: string) => void>();
   #saving: Promise<void> = Promise.resolve();
   /** tako の停止で止めている。確認待ちを、次の起動のために記録に残す。 */
   #shuttingDown = false;
@@ -292,7 +315,15 @@ export class SessionManager {
       state: state ? session.state() : null,
       reset,
     });
-    if (state) this.#options.publish({ type: "sessions" });
+    if (!state) return;
+    this.#options.publish({ type: "sessions" });
+    for (const listener of this.#stateListeners) {
+      try {
+        listener(session.id);
+      } catch (error) {
+        this.#options.logError(error);
+      }
+    }
   }
 
   async #executable(): Promise<string> {
@@ -338,12 +369,35 @@ export class SessionManager {
     void this.#consume(session, query);
   }
 
+  /**
+   * claude が知らせたモードを、示すモードにする。tako が選べないモードも隠さずに示す。
+   * @returns 示すモードが変わったか
+   */
+  #report(session: Session, reported: string): boolean {
+    const parsed = permissionModeSchema.safeParse(reported);
+    const mode = parsed.success ? parsed.data : session.permissionMode;
+    const unsupported = parsed.success ? null : reported;
+    if (
+      mode === session.permissionMode &&
+      unsupported === session.unsupportedMode
+    )
+      return false;
+    session.permissionMode = mode;
+    session.unsupportedMode = unsupported;
+    return true;
+  }
+
   async #consume(session: Session, query: AgentQuery): Promise<void> {
     let failure: unknown = null;
     try {
       for await (const message of query) {
         const update = session.transcript.apply(message);
         let state = update.tasks !== null;
+        if (
+          update.reportedMode !== null &&
+          this.#report(session, update.reportedMode)
+        )
+          state = true;
         if (update.turnEnded && session.status === "running") {
           session.status = "idle";
           state = true;
@@ -420,8 +474,10 @@ export class SessionManager {
 
   async start(params: {
     cwd: string;
-    prompt: string;
-    permissionMode: PermissionMode;
+    /** 省くと、何も送らずに始めて、利用者の発言を待つ。 */
+    prompt?: string;
+    /** null は、設定の permissions.defaultMode に任せる。 */
+    permissionMode: PermissionMode | null;
     settingSources: SettingSource[];
     tools?: string[] | null;
     /** 一覧に出す名前。省くと最初の文から作る。 */
@@ -431,7 +487,9 @@ export class SessionManager {
     const session = new Session({
       id: randomUUID(),
       cwd: params.cwd,
-      title: params.title ?? titleOf(params.prompt),
+      title:
+        params.title ??
+        (params.prompt ? titleOf(params.prompt) : path.basename(params.cwd)),
       forkOf: null,
       permissionMode: params.permissionMode,
       settingSources: params.settingSources,
@@ -441,7 +499,8 @@ export class SessionManager {
     session.historyLoaded = true;
     this.#sessions.set(session.id, session);
     this.#launch(session, executable, { sessionId: session.id });
-    this.#sendTo(session, params.prompt);
+    if (params.prompt) this.#sendTo(session, params.prompt);
+    else this.#emit(session, [], { state: true });
     await this.#save();
     return session.id;
   }
@@ -483,7 +542,7 @@ export class SessionManager {
         cwd: info.cwd,
         title: info.summary,
         forkOf: null,
-        permissionMode: "default",
+        permissionMode: null,
         settingSources: DEFAULT_SETTING_SOURCES,
         // 定期実行の回とその枝は、開き直しても回のツールに絞ったまま続ける
         tools: this.#scheduled().tools.get(sessionId) ?? null,
@@ -529,6 +588,11 @@ export class SessionManager {
     this.#forkListeners.add(listener);
   }
 
+  /** 状態が変わったことを知らせる。 */
+  onStateChange(listener: (sessionId: string) => void) {
+    this.#stateListeners.add(listener);
+  }
+
   /** 閉じる直前の様子を知らせる。 */
   onClose(listener: (sessionId: string, snapshot: SessionSnapshot) => void) {
     this.#closeListeners.add(listener);
@@ -538,6 +602,7 @@ export class SessionManager {
     return {
       summary: session.summary(),
       state: session.state(),
+      workspace: null,
       entries: session.transcript.entries(),
       seq: session.seq,
     };
@@ -554,7 +619,7 @@ export class SessionManager {
     return this.#snapshot(session);
   }
 
-  #sendTo(session: Session, text: string): void {
+  #sendTo(session: Session, text: string, images: Image[] = []): void {
     if (!session.inbox)
       throw new CommandError(RPC_ERROR.conflict, "The session is stopped");
     // 終わった `!` の結果を、このメッセージの先頭に付けて送る。動いているものは次に回す
@@ -567,15 +632,37 @@ export class SessionManager {
     const sent = finished.map((entry) =>
       session.transcript.put({ ...entry, sent: true }),
     );
-    const entry = session.transcript.addUser(randomUUID(), text);
-    session.inbox.push(userMessage(formatShellResults(finished) + text));
+    const entry = session.transcript.addUser(randomUUID(), text, images);
+    session.inbox.push(
+      userMessage(formatShellResults(finished) + text, images),
+    );
     this.#emit(session, sent);
     session.status = "running";
     this.#emit(session, [entry], { state: true });
   }
 
-  send(sessionId: string, text: string): void {
-    this.#sendTo(this.#get(sessionId), text);
+  /**
+   * 確認待ちの間に送った文は、出ている確認をすべて断る理由として渡す。
+   * claude は確認の答えを待って止まっていて、ふつうの発言は答えるまで届かないため。
+   */
+  send(sessionId: string, text: string, images: Image[] = []): void {
+    const session = this.#get(sessionId);
+    const waiting = [...session.permissions.values()].filter(
+      ({ request }) => !request.stale,
+    );
+    if (waiting.length === 0 || !text.trim()) {
+      this.#sendTo(session, text, images);
+      return;
+    }
+    if (!session.inbox)
+      throw new CommandError(RPC_ERROR.conflict, "The session is stopped");
+    this.#emit(session, [session.transcript.addUser(randomUUID(), text, [])]);
+    for (const { request } of waiting)
+      this.respond(session.id, request.id, {
+        behavior: "deny",
+        message: text,
+      });
+    if (images.length > 0) this.#sendTo(session, "", images);
   }
 
   #live(sessionId: string): { session: Session; query: AgentQuery } {
@@ -597,6 +684,7 @@ export class SessionManager {
   ): Promise<PermissionMode> {
     const { session, query } = this.#live(sessionId);
     session.permissionMode = (await query.setPermissionMode(mode)) ?? mode;
+    session.unsupportedMode = null;
     this.#emit(session, [], { state: true });
     await this.#save();
     return session.permissionMode;

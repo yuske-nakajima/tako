@@ -5,6 +5,7 @@ import type {
   AgentQueryOptions,
   AgentSdk,
   AgentSessionInfo,
+  AgentUserContent,
   AgentUserMessage,
   PermissionDecision,
 } from "../src/server/agent.js";
@@ -16,7 +17,10 @@ type Step = { message: AgentMessage } | { error: Error } | { end: true };
 /** 認証も claude も使わずに、SDK の query の代わりをする。メッセージはテストが流す。 */
 export class FakeQuery implements AgentQuery {
   readonly options: AgentQueryOptions;
+  /** 受け取った文。画像を添えた発言は、文の部分だけ。 */
   readonly received: string[] = [];
+  /** 受け取った content を、そのままの形で。 */
+  readonly receivedContent: AgentUserContent[] = [];
   readonly stoppedTasks: string[] = [];
   interrupts = 0;
   closed = false;
@@ -30,7 +34,15 @@ export class FakeQuery implements AgentQuery {
     this.options = options;
     void (async () => {
       for await (const message of prompt) {
-        this.received.push(message.message.content);
+        const { content } = message.message;
+        this.receivedContent.push(content);
+        this.received.push(
+          typeof content === "string"
+            ? content
+            : content
+                .map((block) => (block.type === "text" ? block.text : ""))
+                .join(""),
+        );
         this.#onReceive?.();
       }
     })();

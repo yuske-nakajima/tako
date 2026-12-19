@@ -416,6 +416,62 @@ describe("セッションの操作とイベント", () => {
     expect(sdk.queries).toEqual([]);
   });
 
+  it("最初の発言なしで始め、cwd の概要を付けて会話を返す", async () => {
+    const endpoint = `http://127.0.0.1:${port}/rpc`;
+    const created = sdk.nextQuery();
+    const { sessionId } = await rpcCall(
+      "session.start",
+      { cwd: directory },
+      { endpoint },
+    );
+    const query = await created;
+    expect(query.options.permissionMode).toBeNull();
+    const snapshot = await rpcCall("session.get", { sessionId }, { endpoint });
+    expect(snapshot.entries).toEqual([]);
+    expect(snapshot.workspace).toMatchObject({ readable: true });
+  });
+
+  it("上限まで画像を添えた発言を受け付け、文も画像もない発言は受け付けない", async () => {
+    const endpoint = `http://127.0.0.1:${port}/rpc`;
+    const created = sdk.nextQuery();
+    const { sessionId } = await rpcCall(
+      "session.start",
+      { cwd: directory, prompt: "hello" },
+      { endpoint },
+    );
+    const query = await created;
+    await query.nextInput();
+    const data = "A".repeat(5 * 1024 * 1024);
+    const images = Array.from({ length: 5 }, () => ({
+      mediaType: "image/png" as const,
+      data,
+    }));
+    await rpcCall(
+      "session.send",
+      { sessionId, text: "", images },
+      { endpoint },
+    );
+    await query.nextInput();
+    expect(query.receivedContent.at(-1)).toHaveLength(5);
+    await expect(
+      rpcCall("session.send", { sessionId, text: "  " }, { endpoint }),
+    ).rejects.toMatchObject({ code: -32602 });
+    await expect(
+      rpcCall(
+        "session.send",
+        {
+          sessionId,
+          text: "x",
+          images: Array.from({ length: 6 }, () => ({
+            mediaType: "image/png" as const,
+            data: "AAAA",
+          })),
+        },
+        { endpoint },
+      ),
+    ).rejects.toMatchObject({ code: -32602 });
+  });
+
   it("ないセッションへの操作を notFound で返す", async () => {
     const endpoint = `http://127.0.0.1:${port}/rpc`;
     await expect(

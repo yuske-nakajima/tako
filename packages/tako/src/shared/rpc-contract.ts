@@ -15,6 +15,32 @@ export const permissionModeSchema = z.enum([
 ]);
 export type PermissionMode = z.infer<typeof permissionModeSchema>;
 
+/** 画像として受け付ける形式。 */
+export const imageMediaTypeSchema = z.enum([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+]);
+
+/** 1 枚の画像を base64 にした文字数の上限。Messages API は base64 で 5 MB を超える画像を受け付けない。 */
+const IMAGE_BASE64_LIMIT = 5 * 1024 * 1024;
+/** 1 枚の画像のファイルの上限のバイト数。base64 にすると IMAGE_BASE64_LIMIT に収まる。 */
+export const IMAGE_BYTES_LIMIT = (IMAGE_BASE64_LIMIT / 4) * 3;
+/** 1 回の発言に添えられる画像の数。 */
+export const IMAGES_PER_MESSAGE_LIMIT = 5;
+
+/** HTTP で受け付ける JSON-RPC の本文の上限のバイト数。上限まで画像を添えた発言が収まる。 */
+export const RPC_BODY_LIMIT =
+  IMAGE_BASE64_LIMIT * IMAGES_PER_MESSAGE_LIMIT + 1024 * 1024;
+
+/** base64 の画像。data は data: URL ではなく、base64 の本体だけ。 */
+export const imageSchema = z.object({
+  mediaType: imageMediaTypeSchema,
+  data: z.string().min(1).max(IMAGE_BASE64_LIMIT),
+});
+export type Image = z.infer<typeof imageSchema>;
+
 export const settingSourceSchema = z.enum(["user", "project", "local"]);
 export type SettingSource = z.infer<typeof settingSourceSchema>;
 
@@ -24,6 +50,7 @@ export const entrySchema = z.discriminatedUnion("kind", [
     kind: z.literal("user"),
     id: z.string(),
     text: z.string(),
+    images: z.array(imageSchema),
   }),
   z.object({
     kind: z.literal("assistant"),
@@ -42,6 +69,8 @@ export const entrySchema = z.discriminatedUnion("kind", [
     input: z.unknown(),
     status: z.enum(["running", "success", "error", "denied"]),
     output: z.string().nullable(),
+    /** 結果に含まれた画像。Read で画像を読んだときなど。 */
+    images: z.array(imageSchema),
   }),
   z.object({
     kind: z.literal("notice"),
@@ -101,7 +130,16 @@ export const sessionStateSchema = z.object({
    */
   status: z.enum(["idle", "running", "stopped"]),
   problem: sessionProblemSchema.nullable(),
-  permissionMode: permissionModeSchema,
+  /**
+   * いまの許可のモード。null は、モードを選ばずに始め、claude がまだモードを知らせていない。
+   * claude は設定の permissions.defaultMode で始める。
+   */
+  permissionMode: permissionModeSchema.nullable(),
+  /**
+   * claude が知らせた、tako が選べないモード。設定の permissions.defaultMode が
+   * bypassPermissions のときなど。画面は選べない値として示す。
+   */
+  unsupportedMode: z.string().nullable(),
   permissions: z.array(permissionRequestSchema),
   tasks: z.array(backgroundTaskSchema),
 });
@@ -136,9 +174,24 @@ export const pastSessionSchema = z.object({
 });
 export type PastSession = z.infer<typeof pastSessionSchema>;
 
+/** セッションの cwd の概要。会話の先頭に出す。 */
+export const workspaceSchema = z.object({
+  /** cwd を読めた。false のときは、ほかの項目がすべて null。 */
+  readable: z.boolean(),
+  /** git のリポジトリの中なら、いまのブランチ。 */
+  branch: z.string().nullable(),
+  /** cwd の README.md の最初の見出し。 */
+  readmeTitle: z.string().nullable(),
+  /** cwd の直下にある項目の数。 */
+  entryCount: z.int().nullable(),
+});
+export type Workspace = z.infer<typeof workspaceSchema>;
+
 export const sessionSnapshotSchema = z.object({
   summary: sessionSummarySchema,
   state: sessionStateSchema,
+  /** session.get でだけ読む。閉じる直前の様子などでは null。 */
+  workspace: workspaceSchema.nullable(),
   entries: z.array(entrySchema),
   /** この状態までに送ったイベントの番号。画面は、これより大きい番号のイベントだけを重ねる。 */
   seq: z.int(),
@@ -195,6 +248,8 @@ export const scheduleFields = {
   tools: z.array(z.string().min(1)).nullable(),
   frequency: frequencySchema,
   enabled: z.boolean(),
+  /** 回の許可のモード。null と省略は、設定の permissions.defaultMode に任せる。 */
+  permissionMode: permissionModeSchema.nullable().optional(),
 };
 
 export const scheduleSchema = z.object({
@@ -246,7 +301,9 @@ export const rpcMethods = {
   "session.start": {
     params: z.strictObject({
       cwd: z.string().min(1),
-      prompt: z.string().min(1),
+      /** 最初の発言。省くと、何も送らずに始めて、利用者の発言を待つ。 */
+      prompt: z.string().trim().min(1).optional(),
+      /** 省くと、設定の permissions.defaultMode に任せる。 */
       permissionMode: permissionModeSchema.optional(),
       settingSources: z.array(settingSourceSchema).optional(),
     }),
@@ -260,11 +317,20 @@ export const rpcMethods = {
     params: sessionIdParams,
     result: sessionSnapshotSchema,
   },
+  /**
+   * 確認待ちの間に送ると、出ている確認をすべて断り、text をそれぞれの理由として渡す。
+   * 添えた画像は、断ったあとに別の発言として送る。
+   */
   "session.send": {
-    params: z.strictObject({
-      sessionId: z.string().min(1),
-      text: z.string().min(1),
-    }),
+    params: z
+      .strictObject({
+        sessionId: z.string().min(1),
+        text: z.string(),
+        images: z.array(imageSchema).max(IMAGES_PER_MESSAGE_LIMIT).optional(),
+      })
+      .refine(
+        ({ text, images }) => text.trim() !== "" || (images?.length ?? 0) > 0,
+      ),
     result: ok,
   },
   "session.interrupt": {

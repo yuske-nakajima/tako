@@ -1,50 +1,57 @@
 import { type FormEvent, useState } from "react";
 import type {
   Frequency,
+  PermissionMode,
   RpcParams,
   Schedule,
   ScheduleRun,
 } from "../shared/rpc-contract.js";
+import { type MessageKey, type Translate, useI18n, useT } from "./i18n.js";
+import { onModEnter } from "./keys.js";
+import { ModeSelect } from "./NewSessionForm.js";
 
 export type ScheduleInput = RpcParams<"schedule.create">;
 
 const DAYS = [
-  "Sunday",
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-];
+  "day.sunday",
+  "day.monday",
+  "day.tuesday",
+  "day.wednesday",
+  "day.thursday",
+  "day.friday",
+  "day.saturday",
+] as const satisfies MessageKey[];
 
-export function describeFrequency(frequency: Frequency): string {
+export function describeFrequency(frequency: Frequency, t: Translate): string {
   switch (frequency.kind) {
     case "interval":
       return frequency.minutes % 60 === 0
-        ? `Every ${frequency.minutes / 60} h`
-        : `Every ${frequency.minutes} min`;
+        ? t("frequency.hours", { hours: frequency.minutes / 60 })
+        : t("frequency.minutes", { minutes: frequency.minutes });
     case "daily":
-      return `Daily at ${frequency.time}`;
+      return t("frequency.daily", { time: frequency.time });
     case "weekly":
-      return `${DAYS[frequency.day]}s at ${frequency.time}`;
+      return t("frequency.weekly", {
+        day: t(DAYS[frequency.day] ?? "day.sunday"),
+        time: frequency.time,
+      });
   }
 }
 
-function formatTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
+function formatTime(iso: string, language: string): string {
+  return new Date(iso).toLocaleString(language, {
     dateStyle: "medium",
     timeStyle: "short",
   });
 }
 
-const RUN_STATUS_LABEL: Record<ScheduleRun["status"], string> = {
-  running: "Running",
-  waiting: "Waiting for permission",
-  done: "Done",
-  failed: "Failed",
-  skipped: "Skipped",
-};
+const RUN_STATUS_LABEL = {
+  running: "run.running",
+  waiting: "run.waiting",
+  done: "run.done",
+  failed: "run.failed",
+  skipped: "run.skipped",
+} as const satisfies Record<ScheduleRun["status"], MessageKey>;
 
 /** 使えるツールの欄。空なら Claude Code の既定のまま。 */
 function parseTools(text: string): string[] | null {
@@ -63,6 +70,7 @@ export function ScheduleForm({
   disabled: boolean;
   onCreate: (input: ScheduleInput) => Promise<void>;
 }) {
+  const t = useT();
   const [name, setName] = useState("");
   const [cwd, setCwd] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -71,6 +79,7 @@ export function ScheduleForm({
   const [time, setTime] = useState("09:00");
   const [day, setDay] = useState(1);
   const [tools, setTools] = useState("");
+  const [mode, setMode] = useState<PermissionMode | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -81,9 +90,16 @@ export function ScheduleForm({
         ? { kind, time }
         : { kind, day, time };
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (submitting) return;
+  const canCreate =
+    !disabled &&
+    !submitting &&
+    name.trim() !== "" &&
+    cwd.trim() !== "" &&
+    prompt.trim() !== "";
+
+  async function submit(event?: FormEvent) {
+    event?.preventDefault();
+    if (!canCreate) return;
     setSubmitting(true);
     try {
       await onCreate({
@@ -93,6 +109,7 @@ export function ScheduleForm({
         tools: parseTools(tools),
         frequency,
         enabled: true,
+        permissionMode: mode,
       });
       setName("");
       setPrompt("");
@@ -107,11 +124,11 @@ export function ScheduleForm({
   return (
     <form className="schedule-form" onSubmit={submit}>
       <label>
-        <span>Name</span>
+        <span>{t("schedule.name")}</span>
         <input value={name} onChange={(event) => setName(event.target.value)} />
       </label>
       <label>
-        <span>Directory</span>
+        <span>{t("schedule.directory")}</span>
         <input
           value={cwd}
           placeholder="/path/to/project"
@@ -119,30 +136,31 @@ export function ScheduleForm({
         />
       </label>
       <label>
-        <span>Prompt</span>
+        <span>{t("schedule.prompt")}</span>
         <textarea
           rows={3}
           value={prompt}
           onChange={(event) => setPrompt(event.target.value)}
+          onKeyDown={onModEnter(() => void submit())}
         />
       </label>
       <div className="actions">
         <label>
-          <span>Frequency</span>
+          <span>{t("schedule.frequency")}</span>
           <select
             value={kind}
             onChange={(event) =>
               setKind(event.target.value as Frequency["kind"])
             }
           >
-            <option value="interval">Every N minutes</option>
-            <option value="daily">Daily</option>
-            <option value="weekly">Weekly</option>
+            <option value="interval">{t("schedule.interval")}</option>
+            <option value="daily">{t("schedule.daily")}</option>
+            <option value="weekly">{t("schedule.weekly")}</option>
           </select>
         </label>
         {kind === "interval" && (
           <label>
-            <span>Minutes</span>
+            <span>{t("schedule.minutes")}</span>
             <input
               type="number"
               min={5}
@@ -153,14 +171,14 @@ export function ScheduleForm({
         )}
         {kind === "weekly" && (
           <label>
-            <span>Day</span>
+            <span>{t("schedule.day")}</span>
             <select
               value={day}
               onChange={(event) => setDay(Number(event.target.value))}
             >
               {DAYS.map((label, index) => (
                 <option key={label} value={index}>
-                  {label}
+                  {t(label)}
                 </option>
               ))}
             </select>
@@ -168,7 +186,7 @@ export function ScheduleForm({
         )}
         {kind !== "interval" && (
           <label>
-            <span>Time</span>
+            <span>{t("schedule.time")}</span>
             <input
               type="time"
               value={time}
@@ -178,29 +196,21 @@ export function ScheduleForm({
         )}
       </div>
       <label>
-        <span>Tools (comma-separated, empty for the default set)</span>
+        <span>{t("schedule.tools")}</span>
         <input
           value={tools}
           placeholder="Read, Grep, Bash"
           onChange={(event) => setTools(event.target.value)}
         />
       </label>
+      <ModeSelect value={mode} onChange={setMode} />
       {error && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
-      <button
-        type="submit"
-        disabled={
-          disabled ||
-          submitting ||
-          !name.trim() ||
-          !cwd.trim() ||
-          !prompt.trim()
-        }
-      >
-        Add schedule
+      <button type="submit" disabled={!canCreate}>
+        {t("schedule.add")}
       </button>
     </form>
   );
@@ -220,6 +230,7 @@ export function ScheduleItem({
   onDelete: () => void;
   onOpenSession: (sessionId: string) => void;
 }) {
+  const { t, language } = useI18n();
   const active = schedule.runs.some(
     (run) => run.status === "running" || run.status === "waiting",
   );
@@ -230,14 +241,20 @@ export function ScheduleItem({
           <p className="schedule-name">
             {schedule.name}
             {schedule.plugin && (
-              <span className="muted"> · from {schedule.plugin}</span>
+              <span className="muted">
+                {" · "}
+                {t("schedule.fromPlugin", { plugin: schedule.plugin })}
+              </span>
             )}
           </p>
           <p className="session-meta">
-            {describeFrequency(schedule.frequency)}
+            {describeFrequency(schedule.frequency, t)}
+            {" · "}
             {schedule.nextRunAt
-              ? ` · next ${formatTime(schedule.nextRunAt)}`
-              : " · off"}
+              ? t("schedule.next", {
+                  time: formatTime(schedule.nextRunAt, language),
+                })
+              : t("schedule.off")}
           </p>
           <p className="session-cwd">{schedule.cwd}</p>
         </div>
@@ -248,7 +265,7 @@ export function ScheduleItem({
               checked={schedule.enabled}
               onChange={(event) => onToggle(event.target.checked)}
             />
-            <span>On</span>
+            <span>{t("schedule.on")}</span>
           </label>
           <button
             type="button"
@@ -256,18 +273,27 @@ export function ScheduleItem({
             disabled={active}
             onClick={onRun}
           >
-            Run now
+            {t("schedule.runNow")}
           </button>
           <button type="button" className="small" onClick={onDelete}>
-            Delete
+            {t("schedule.delete")}
           </button>
         </div>
       </div>
       <details>
-        <summary>Prompt and tools</summary>
+        <summary>{t("schedule.details")}</summary>
         <pre>{schedule.prompt}</pre>
         <p className="session-meta">
-          Tools: {schedule.tools ? schedule.tools.join(", ") : "default"}
+          {t("schedule.toolsValue", {
+            tools: schedule.tools
+              ? schedule.tools.join(", ")
+              : t("schedule.toolsDefault"),
+          })}
+        </p>
+        <p className="session-meta">
+          {t("schedule.modeValue", {
+            mode: schedule.permissionMode ?? t("mode.settings"),
+          })}
         </p>
       </details>
       {schedule.runs.length > 0 && (
@@ -275,12 +301,13 @@ export function ScheduleItem({
           {schedule.runs.map((run) => (
             <li key={run.id} data-status={run.status}>
               <p className="session-meta">
-                {formatTime(run.startedAt)} · {RUN_STATUS_LABEL[run.status]}
+                {formatTime(run.startedAt, language)} ·{" "}
+                {t(RUN_STATUS_LABEL[run.status])}
                 {run.reason && ` · ${run.reason}`}
               </p>
               {run.result && (
                 <details>
-                  <summary>Result</summary>
+                  <summary>{t("run.result")}</summary>
                   <pre>{run.result}</pre>
                 </details>
               )}
@@ -292,7 +319,9 @@ export function ScheduleItem({
                   }
                   onClick={() => onOpenSession(run.sessionId as string)}
                 >
-                  {run.status === "waiting" ? "Answer" : "Open session"}
+                  {run.status === "waiting"
+                    ? t("run.answer")
+                    : t("run.openSession")}
                 </button>
               )}
             </li>
@@ -321,15 +350,13 @@ export function SchedulePanel({
   onRun: (scheduleId: string) => void;
   onOpenSession: (sessionId: string) => void;
 }) {
+  const t = useT();
   return (
-    <section className="schedules" aria-label="Scheduled runs">
-      <h2>Scheduled runs</h2>
-      <p className="muted">
-        tako starts a session at each time. Permission requests are not answered
-        automatically: the run waits until you answer.
-      </p>
+    <section className="schedules" aria-label={t("nav.schedules")}>
+      <h2>{t("nav.schedules")}</h2>
+      <p className="muted">{t("schedule.intro")}</p>
       {schedules.length === 0 ? (
-        <p className="muted">No schedules yet.</p>
+        <p className="muted">{t("schedule.none")}</p>
       ) : (
         <ul className="schedule-list">
           {schedules.map((schedule) => (
@@ -344,7 +371,7 @@ export function SchedulePanel({
           ))}
         </ul>
       )}
-      <h3>Add a schedule</h3>
+      <h3>{t("schedule.addTitle")}</h3>
       <ScheduleForm disabled={disabled} onCreate={onCreate} />
     </section>
   );

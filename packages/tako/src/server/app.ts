@@ -1,6 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance } from "fastify";
+import { RPC_BODY_LIMIT } from "../shared/rpc-contract.js";
 import { denialReason } from "./access-guard.js";
 import type { Commands } from "./commands.js";
 import type { EventHub } from "./event-hub.js";
@@ -29,6 +30,7 @@ function closeUnusedUpgrade(request: IncomingMessage): void {
 export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const logError = options.logError ?? ((error) => console.error(error));
   const app = Fastify({
+    bodyLimit: RPC_BODY_LIMIT,
     // 停止のときに、開いたままの接続を待たない
     forceCloseConnections: true,
     // 経路を決められない不正な URL はフックを通らないため、同じ検証をここで行う

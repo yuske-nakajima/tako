@@ -51,7 +51,7 @@ describe("useSession", () => {
       type: "session",
       sessionId: "s1",
       seq,
-      entries: [{ kind: "user", id: `u${seq}`, text }],
+      entries: [{ kind: "user", id: `u${seq}`, text, images: [] }],
       state: null,
       reset: false,
     });
@@ -62,7 +62,7 @@ describe("useSession", () => {
     act(() => dispatchServerEvent(event(3, "old")));
     act(() => dispatchServerEvent(event(4, "new")));
     expect(result.current.snapshot?.entries).toEqual([
-      { kind: "user", id: "u4", text: "new" },
+      { kind: "user", id: "u4", text: "new", images: [] },
     ]);
     expect(result.current.snapshot?.seq).toBe(4);
   });
@@ -74,7 +74,7 @@ describe("useSession", () => {
     snapshot = {
       ...snapshot,
       seq: 9,
-      entries: [{ kind: "user", id: "u9", text: "reloaded" }],
+      entries: [{ kind: "user", id: "u9", text: "reloaded", images: [] }],
     };
     act(() => dispatchServerEvent(event(6, "skipped")));
     await waitFor(() => expect(result.current.snapshot?.seq).toBe(9));
@@ -180,7 +180,7 @@ describe("新しいセッションの欄", () => {
     fireEvent.change(screen.getByLabelText("Directory"), {
       target: { value: "/srv/projects/example" },
     });
-    fireEvent.change(screen.getByLabelText("First message"), {
+    fireEvent.change(screen.getByLabelText("First message", { exact: false }), {
       target: { value: "hello" },
     });
     const form = screen.getByRole("button", { name: "Start" }).closest("form");
@@ -193,10 +193,49 @@ describe("新しいセッションの欄", () => {
       true,
     );
     await act(async () => finish());
+    // 最初の発言は省けるので、ディレクトリーが残っていれば次も始められる
+    expect(screen.getByRole("button", { name: "Start" })).toHaveProperty(
+      "disabled",
+      false,
+    );
+    expect(
+      screen.getByLabelText("First message", { exact: false }),
+    ).toHaveProperty("value", "");
+  });
+});
+
+describe("新しいセッションの欄の始め方", () => {
+  it("ディレクトリーだけで始められ、⌘ + Enter でも始める", async () => {
+    const onStart = vi.fn(async () => {});
+    render(<NewSessionForm disabled={false} onStart={onStart} />);
     expect(screen.getByRole("button", { name: "Start" })).toHaveProperty(
       "disabled",
       true,
     );
-    expect(screen.getByLabelText("First message")).toHaveProperty("value", "");
+    fireEvent.change(screen.getByLabelText("Directory"), {
+      target: { value: "/srv/projects/example" },
+    });
+    const prompt = screen.getByLabelText("First message", { exact: false });
+    fireEvent.keyDown(prompt, { key: "Enter" });
+    expect(onStart).not.toHaveBeenCalled();
+    fireEvent.keyDown(prompt, { key: "Enter", metaKey: true });
+    await waitFor(() =>
+      expect(onStart).toHaveBeenCalledWith("/srv/projects/example", "", null),
+    );
+  });
+
+  it("選んだモードを渡す", async () => {
+    const onStart = vi.fn(async () => {});
+    render(<NewSessionForm disabled={false} onStart={onStart} />);
+    fireEvent.change(screen.getByLabelText("Directory"), {
+      target: { value: "/srv/x" },
+    });
+    fireEvent.change(screen.getByLabelText("Mode"), {
+      target: { value: "acceptEdits" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() =>
+      expect(onStart).toHaveBeenCalledWith("/srv/x", "", "acceptEdits"),
+    );
   });
 });

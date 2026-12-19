@@ -1,0 +1,56 @@
+import { execFile } from "node:child_process";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import type { Workspace } from "../shared/rpc-contract.js";
+
+/** git の応答を待つ上限。大きなリポジトリや壊れたリポジトリで、会話を開くのを待たせない。 */
+const GIT_TIMEOUT_MS = 2_000;
+
+function gitBranch(cwd: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile(
+      "git",
+      ["-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"],
+      { timeout: GIT_TIMEOUT_MS, windowsHide: true },
+      (error, stdout) => {
+        const branch = stdout.trim();
+        // まだコミットのないリポジトリでは HEAD を名前にできず、失敗する
+        resolve(error || !branch ? null : branch);
+      },
+    );
+  });
+}
+
+/** Markdown の最初の ATX 見出し。 */
+export function firstHeading(markdown: string): string | null {
+  for (const line of markdown.split("\n")) {
+    const match = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
+    if (match?.[1]) return match[1];
+  }
+  return null;
+}
+
+async function readmeTitle(cwd: string): Promise<string | null> {
+  try {
+    return firstHeading(await readFile(path.join(cwd, "README.md"), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** cwd の概要を読む。どの項目も、読めなければ null にして、会話を開くのを止めない。 */
+export async function readWorkspace(cwd: string): Promise<Workspace> {
+  let entryCount: number;
+  try {
+    entryCount = (await readdir(cwd)).length;
+  } catch {
+    return {
+      readable: false,
+      branch: null,
+      readmeTitle: null,
+      entryCount: null,
+    };
+  }
+  const [branch, title] = await Promise.all([gitBranch(cwd), readmeTitle(cwd)]);
+  return { readable: true, branch, readmeTitle: title, entryCount };
+}

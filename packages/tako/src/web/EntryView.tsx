@@ -1,13 +1,32 @@
 import { memo } from "react";
-import type { Entry } from "../shared/rpc-contract.js";
+import type { Entry, Image } from "../shared/rpc-contract.js";
+import { type MessageKey, useT } from "./i18n.js";
+import { imageSource } from "./images.js";
 import { Markdown } from "./Markdown.js";
 
 const STATUS_LABEL = {
-  running: "Running",
-  success: "Done",
-  error: "Failed",
-  denied: "Denied",
-} as const;
+  running: "tool.running",
+  success: "tool.done",
+  error: "tool.failed",
+  denied: "tool.denied",
+} as const satisfies Record<string, MessageKey>;
+
+/** 画像を、置ける幅に縮めて並べる。 */
+function ImageList({ images }: { images: Image[] }) {
+  const t = useT();
+  if (images.length === 0) return null;
+  return (
+    <div className="entry-images">
+      {images.map((image, index) => (
+        <img
+          key={`${index}:${image.data.slice(0, 16)}`}
+          src={imageSource(image)}
+          alt={t("entry.imageAlt", { number: index + 1 })}
+        />
+      ))}
+    </div>
+  );
+}
 
 function formatJson(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value, null, 2);
@@ -25,36 +44,49 @@ function inputSummary(input: unknown): string {
 /** ツールの手順 1 件。開くと入力と出力を見られる。 */
 export function ToolCard({
   entry,
+  waiting = false,
 }: {
   entry: Extract<Entry, { kind: "tool" }>;
+  /** このツールの許可の確認に、答えを待っている。 */
+  waiting?: boolean;
 }) {
+  const t = useT();
   const summary = inputSummary(entry.input);
+  const status =
+    waiting && entry.status === "running" ? "waiting" : entry.status;
   return (
-    <details className="tool-card" data-status={entry.status}>
-      <summary>
-        <span className="tool-name">{entry.name}</span>
-        {summary && <code className="tool-summary">{summary}</code>}
-        <span className="tool-status">{STATUS_LABEL[entry.status]}</span>
-      </summary>
-      <div className="tool-body">
-        <p className="tool-label">Input</p>
-        <pre>{formatJson(entry.input)}</pre>
-        {entry.output !== null && (
-          <>
-            <p className="tool-label">Output</p>
-            <pre>{entry.output}</pre>
-          </>
-        )}
-      </div>
-    </details>
+    <div className="tool-entry">
+      <details className="tool-card" data-status={status}>
+        <summary>
+          <span className="tool-name">{entry.name}</span>
+          {summary && <code className="tool-summary">{summary}</code>}
+          <span className="tool-status">
+            {status === "waiting"
+              ? t("tool.waiting")
+              : t(STATUS_LABEL[entry.status])}
+          </span>
+        </summary>
+        <div className="tool-body">
+          <p className="tool-label">{t("tool.input")}</p>
+          <pre>{formatJson(entry.input)}</pre>
+          {entry.output !== null && (
+            <>
+              <p className="tool-label">{t("tool.output")}</p>
+              <pre>{entry.output}</pre>
+            </>
+          )}
+        </div>
+      </details>
+      <ImageList images={entry.images} />
+    </div>
   );
 }
 
 const SHELL_STATUS_LABEL = {
-  running: "Running",
-  exited: "Exited",
-  stopped: "Stopped",
-} as const;
+  running: "shell.running",
+  exited: "shell.exited",
+  stopped: "shell.stopped",
+} as const satisfies Record<string, MessageKey>;
 
 /** `!` で動かしたコマンド 1 件。 */
 export function ShellCard({
@@ -64,10 +96,11 @@ export function ShellCard({
   entry: Extract<Entry, { kind: "shell" }>;
   onStop?: (runId: string) => void;
 }) {
+  const t = useT();
   const status =
     entry.status === "exited" && entry.exitCode !== null
-      ? `${SHELL_STATUS_LABEL.exited} ${entry.exitCode}`
-      : SHELL_STATUS_LABEL[entry.status];
+      ? t("shell.exitedWith", { code: entry.exitCode })
+      : t(SHELL_STATUS_LABEL[entry.status]);
   return (
     <div
       className="entry shell-card"
@@ -78,7 +111,7 @@ export function ShellCard({
         <code className="shell-command">! {entry.command}</code>
         <span className="tool-status">{status}</span>
         {!entry.sent && entry.status !== "running" && (
-          <span className="muted">Sent with your next message</span>
+          <span className="muted">{t("shell.pending")}</span>
         )}
         {onStop && entry.status === "running" && (
           <button
@@ -86,7 +119,7 @@ export function ShellCard({
             className="small"
             onClick={() => onStop(entry.id)}
           >
-            Stop
+            {t("shell.stop")}
           </button>
         )}
       </p>
@@ -101,17 +134,22 @@ export const EntryView = memo(function EntryView({
   entry,
   onFork,
   onStopShell,
+  waiting = false,
 }: {
   entry: Entry;
   /** 書き終えた返答から枝分かれする。 */
   onFork?: (messageId: string) => void;
   onStopShell?: (runId: string) => void;
+  /** ツールの許可の確認に、答えを待っている。 */
+  waiting?: boolean;
 }) {
+  const t = useT();
   switch (entry.kind) {
     case "user":
       return (
         <div className="entry entry-user">
-          <p className="entry-text">{entry.text}</p>
+          <ImageList images={entry.images} />
+          {entry.text && <p className="entry-text">{entry.text}</p>}
         </div>
       );
     case "assistant":
@@ -124,13 +162,13 @@ export const EntryView = memo(function EntryView({
               className="small"
               onClick={() => onFork(entry.messageId as string)}
             >
-              Branch from here
+              {t("entry.branch")}
             </button>
           )}
         </div>
       );
     case "tool":
-      return <ToolCard entry={entry} />;
+      return <ToolCard entry={entry} waiting={waiting} />;
     case "shell":
       return <ShellCard entry={entry} onStop={onStopShell} />;
     case "notice":

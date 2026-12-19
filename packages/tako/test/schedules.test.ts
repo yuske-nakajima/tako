@@ -8,7 +8,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextRunAfter } from "../src/server/schedule-time.js";
 import {
   SCHEDULE_RUN_LIMIT,
@@ -80,6 +80,7 @@ let failStart: Error | null;
 let manager: ScheduleManager;
 let closeListeners: ((sessionId: string, snapshot: SessionSnapshot) => void)[];
 let forkListeners: ((sourceId: string, forkId: string) => void)[];
+let stateListeners: ((sessionId: string) => void)[];
 
 function snapshotOf(run: FakeRun): SessionSnapshot {
   return {
@@ -95,12 +96,14 @@ function snapshotOf(run: FakeRun): SessionSnapshot {
       status: "running",
       problem: null,
       permissionMode: "default",
+      unsupportedMode: null,
       permissions: [],
       tasks: [],
       ...run.state,
     },
+    workspace: null,
     entries: [
-      { kind: "user", id: "u0", text: run.params.prompt },
+      { kind: "user", id: "u0", text: run.params.prompt, images: [] },
       ...(run.reply
         ? [
             {
@@ -165,6 +168,9 @@ const sessions: ScheduleSessions = {
   onFork(listener) {
     forkListeners.push(listener);
   },
+  onStateChange(listener) {
+    stateListeners.push(listener);
+  },
 };
 
 function create(): Promise<ScheduleManager> {
@@ -196,6 +202,7 @@ beforeEach(async () => {
   failStart = null;
   closeListeners = [];
   forkListeners = [];
+  stateListeners = [];
   manager = await create();
 });
 
@@ -205,6 +212,60 @@ afterEach(async () => {
 });
 
 describe("ScheduleManager", () => {
+  it("予定のモードを回に渡す。モードのない予定は、設定に任せる", async () => {
+    const auto = await manager.create({ ...DAILY, permissionMode: "auto" });
+    const plain = await manager.create({ ...DAILY, name: "Plain" });
+    await manager.runNow(auto);
+    await manager.runNow(plain);
+    expect(started.map((run) => run.params.permissionMode)).toEqual([
+      "auto",
+      null,
+    ]);
+  });
+
+  it("回のセッションの状態が変わったら、30 秒を待たずに回の記録を変える", async () => {
+    const id = await manager.create(DAILY);
+    await manager.runNow(id);
+    const [run] = started;
+    if (!run) throw new Error("no run");
+    run.state = {
+      status: "running",
+      permissions: [
+        {
+          id: "p1",
+          toolName: "Bash",
+          toolUseId: "t1",
+          input: { command: "ls" },
+          title: null,
+          description: null,
+          stale: false,
+        },
+      ],
+    };
+    events.length = 0;
+    for (const listener of stateListeners) listener(run.id);
+    await vi.waitFor(() =>
+      expect(manager.list()[0]?.runs[0]?.status).toBe("waiting"),
+    );
+    expect(events).toContainEqual({ type: "schedules" });
+
+    run.state = { status: "idle" };
+    run.reply = "Build is green.";
+    for (const listener of stateListeners) listener(run.id);
+    await vi.waitFor(() =>
+      expect(manager.list()[0]?.runs[0]?.status).toBe("done"),
+    );
+    expect(manager.list()[0]?.runs[0]?.result).toBe("Build is green.");
+  });
+
+  it("回ではないセッションの変化では、何も書き換えない", async () => {
+    await manager.create(DAILY);
+    events.length = 0;
+    for (const listener of stateListeners) listener("someone-else");
+    await manager.tick();
+    expect(events).toEqual([]);
+  });
+
   it("時刻が来たら、登録した内容とツールでセッションを始める", async () => {
     const id = await manager.create(DAILY);
     expect(manager.list()[0]?.nextRunAt).toBe(
@@ -218,7 +279,7 @@ describe("ScheduleManager", () => {
       {
         cwd: DAILY.cwd,
         prompt: DAILY.prompt,
-        permissionMode: "default",
+        permissionMode: null,
         settingSources: ["user", "project", "local"],
         tools: ["Read", "Bash"],
         title: "Daily check",
@@ -604,7 +665,9 @@ describe("ScheduleManager", () => {
     const [, joined] = started;
     if (!joined) throw new Error("no run");
     joined.state = { status: "idle" };
-    joined.extra = [{ kind: "user", id: "u1", text: "And the tests?" }];
+    joined.extra = [
+      { kind: "user", id: "u1", text: "And the tests?", images: [] },
+    ];
     await manager.tick();
     expect(manager.list()[0]?.runs[0]?.status).toBe("done");
     expect(joined.closed).toBe(false);

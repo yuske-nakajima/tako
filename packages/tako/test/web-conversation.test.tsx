@@ -1,0 +1,509 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  Image,
+  PermissionRequest,
+  SessionSummary,
+} from "../src/shared/rpc-contract.js";
+import { BranchList, branchTree } from "../src/web/BranchList.js";
+import { Composer } from "../src/web/Composer.js";
+import { workspaceText } from "../src/web/Conversation.js";
+import { ToolCard } from "../src/web/EntryView.js";
+import {
+  I18nProvider,
+  LANGUAGES,
+  LanguageSelect,
+  translator,
+  useT,
+} from "../src/web/i18n.js";
+import { PermissionPrompt } from "../src/web/PermissionPrompt.js";
+import { useRecentlyClosed } from "../src/web/recent.js";
+import { filterSessions, SessionList } from "../src/web/SessionList.js";
+
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+});
+
+const t = translator("en");
+
+function composer(props: Partial<Parameters<typeof Composer>[0]> = {}) {
+  const onSend = vi.fn(async (_text: string, _images: Image[]) => {});
+  const onShell = vi.fn(async () => {});
+  render(
+    <Composer
+      running={false}
+      stopped={false}
+      permissionMode="default"
+      terminal={false}
+      onSend={onSend}
+      onShell={onShell}
+      onInterrupt={() => {}}
+      onModeChange={() => {}}
+      onResume={() => {}}
+      onOpenTerminal={() => {}}
+      {...props}
+    />,
+  );
+  return { onSend, onShell, input: screen.getByLabelText("Message") };
+}
+
+function imageFile(name: string, type: string, size = 4): File {
+  return new File([new Uint8Array(size)], name, { type });
+}
+
+describe("入力欄", () => {
+  it("Enter は改行のまま、⌘ + Enter で送る", async () => {
+    const { onSend, input } = composer();
+    fireEvent.change(input, { target: { value: "hello" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("hello", []));
+  });
+
+  it("確認待ちの間は、送った文で断ることを示す", () => {
+    const { input } = composer({ waiting: 2 });
+    expect(screen.getByText(t("composer.denyHint"))).toBeDefined();
+    fireEvent.change(input, { target: { value: "Do it another way" } });
+    expect(screen.getByRole("button", { name: "Deny and send" })).toBeDefined();
+    fireEvent.change(input, { target: { value: "!ls" } });
+    expect(screen.getByRole("button", { name: "Run" })).toBeDefined();
+  });
+
+  it("貼った画像を添え、画像だけでも送れる", async () => {
+    const { onSend, input } = composer();
+    await act(async () => {
+      fireEvent.paste(input, {
+        clipboardData: {
+          files: [imageFile("shot.png", "image/png")],
+          types: ["Files"],
+        },
+      });
+    });
+    await waitFor(() =>
+      expect(screen.getByAltText("Attached image 1")).toBeDefined(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(onSend).toHaveBeenCalledWith("", [
+        { mediaType: "image/png", data: "AAAAAA==" },
+      ]),
+    );
+    await waitFor(() =>
+      expect(screen.queryByAltText("Attached image 1")).toBeNull(),
+    );
+  });
+
+  it("形式の違う画像と、大きすぎる画像は、理由を示して添えない", async () => {
+    const { input } = composer();
+    await act(async () => {
+      fireEvent.drop(input.closest("form") as HTMLFormElement, {
+        dataTransfer: {
+          files: [
+            imageFile("photo.bmp", "image/bmp"),
+            imageFile("huge.png", "image/png", 3.75 * 1024 * 1024 + 1),
+          ],
+          types: ["Files"],
+        },
+      });
+    });
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts.map((alert) => alert.textContent)).toEqual([
+      "photo.bmp is not a PNG, JPEG, GIF or WebP image.",
+      "huge.png is larger than 3.75 MB.",
+    ]);
+    expect(screen.queryByAltText("Attached image 1")).toBeNull();
+  });
+
+  it("6 枚目の画像は添えない", async () => {
+    const { input } = composer();
+    await act(async () => {
+      fireEvent.paste(input, {
+        clipboardData: {
+          files: Array.from({ length: 6 }, (_, index) =>
+            imageFile(`${index}.png`, "image/png"),
+          ),
+          types: ["Files"],
+        },
+      });
+    });
+    await waitFor(() =>
+      expect(screen.getByAltText("Attached image 5")).toBeDefined(),
+    );
+    expect(screen.queryByAltText("Attached image 6")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "You can attach up to 5 images to one message.",
+    );
+  });
+
+  it("文字を含む貼り付けは、画像として奪わずに文字のまま貼る", async () => {
+    const { input } = composer();
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.assign(event, {
+      clipboardData: {
+        files: [imageFile("cells.png", "image/png")],
+        types: ["text/plain", "text/html", "Files"],
+      },
+    });
+    await act(async () => {
+      input.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(false);
+    expect(screen.queryByAltText("Attached image 1")).toBeNull();
+  });
+
+  it("読み込みの途中で貼り足しても、先の画像も後の画像も残し、送ったものだけを外す", async () => {
+    const { onSend, input } = composer();
+    const paste = (name: string) =>
+      fireEvent.paste(input, {
+        clipboardData: {
+          files: [imageFile(name, "image/png")],
+          types: ["Files"],
+        },
+      });
+    await act(async () => {
+      paste("a.png");
+      paste("b.png");
+    });
+    await waitFor(() =>
+      expect(screen.getByAltText("Attached image 2")).toBeDefined(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalled());
+    expect(onSend.mock.calls[0]?.[1]).toHaveLength(2);
+    await waitFor(() =>
+      expect(screen.queryByAltText("Attached image 1")).toBeNull(),
+    );
+  });
+
+  it("tako が選べないモードで動いていれば、そのモードと案内を示す", () => {
+    composer({ permissionMode: null, unsupportedMode: "bypassPermissions" });
+    expect(
+      (screen.getByLabelText("Mode") as HTMLSelectElement).selectedOptions[0]
+        ?.textContent,
+    ).toBe("bypassPermissions");
+    expect(screen.getByRole("status").textContent).toContain(
+      "bypassPermissions mode from your settings",
+    );
+  });
+
+  it("claude がまだモードを知らせていなければ、確かめ中と示す", () => {
+    composer({ permissionMode: null });
+    expect(
+      (screen.getByLabelText("Mode") as HTMLSelectElement).selectedOptions[0]
+        ?.textContent,
+    ).toBe("Checking…");
+  });
+});
+
+function permission(
+  toolName: string,
+  input: Record<string, unknown>,
+): PermissionRequest {
+  return {
+    id: "p1",
+    toolName,
+    toolUseId: "t1",
+    input,
+    title: null,
+    description: null,
+    stale: false,
+  };
+}
+
+describe("許可の確認", () => {
+  it("Bash はコマンドと説明を並べる", () => {
+    render(
+      <PermissionPrompt
+        request={permission("Bash", {
+          command: "pnpm test",
+          description: "Run the tests",
+        })}
+        onAnswer={() => {}}
+      />,
+    );
+    expect(screen.getByText("pnpm test").className).toBe("permission-value");
+    expect(screen.getByText("Run the tests")).toBeDefined();
+    expect(screen.queryByText(/"command"/)).toBeNull();
+  });
+
+  it("Write はパスと内容、Edit はパスと置き換えの前後を並べる", () => {
+    const { unmount } = render(
+      <PermissionPrompt
+        request={permission("Write", { file_path: "a.txt", content: "body" })}
+        onAnswer={() => {}}
+      />,
+    );
+    expect(screen.getByText("a.txt")).toBeDefined();
+    expect(screen.getByText("body")).toBeDefined();
+    unmount();
+    render(
+      <PermissionPrompt
+        request={permission("Edit", {
+          file_path: "b.ts",
+          old_string: "before",
+          new_string: "after",
+        })}
+        onAnswer={() => {}}
+      />,
+    );
+    for (const text of ["b.ts", "before", "after", "Replace", "With"])
+      expect(screen.getByText(text)).toBeDefined();
+  });
+
+  it("知らないツールは、整えた JSON で示す", () => {
+    render(
+      <PermissionPrompt
+        request={permission("WebFetch", { url: "https://example.com" })}
+        onAnswer={() => {}}
+      />,
+    );
+    expect(screen.getByText(/"url": "https:\/\/example.com"/)).toBeDefined();
+  });
+
+  it("入力を直す欄では、⌘ + Enter で直した入力を許可する", () => {
+    const onAnswer = vi.fn();
+    render(
+      <PermissionPrompt
+        request={permission("Bash", { command: "ls" })}
+        onAnswer={onAnswer}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit input" }));
+    const field = screen.getByLabelText("Input (JSON", { exact: false });
+    fireEvent.change(field, { target: { value: '{"command":"ls -a"}' } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onAnswer).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+    expect(onAnswer).toHaveBeenCalledWith({
+      behavior: "allow",
+      updatedInput: { command: "ls -a" },
+    });
+  });
+});
+
+describe("ツールの行", () => {
+  it("確認を待っている間は、実行中ではなく確認待ちと示し、結果の画像を出す", () => {
+    render(
+      <ToolCard
+        waiting
+        entry={{
+          kind: "tool",
+          id: "t1",
+          name: "Read",
+          input: { file_path: "a.png" },
+          status: "running",
+          output: null,
+          images: [{ mediaType: "image/png", data: "AAAA" }],
+        }}
+      />,
+    );
+    expect(screen.getByText("Waiting for you")).toBeDefined();
+    expect(screen.getByAltText("Image 1").getAttribute("src")).toBe(
+      "data:image/png;base64,AAAA",
+    );
+  });
+});
+
+describe("cwd の概要", () => {
+  it("読めた項目だけを並べ、読めなければそう示す", () => {
+    expect(
+      workspaceText(
+        { readable: true, branch: "main", readmeTitle: "tako", entryCount: 3 },
+        t,
+      ),
+    ).toBe("git: main · README: tako · 3 items");
+    expect(
+      workspaceText(
+        { readable: true, branch: null, readmeTitle: null, entryCount: 0 },
+        t,
+      ),
+    ).toBe("0 items");
+    expect(
+      workspaceText(
+        {
+          readable: false,
+          branch: null,
+          readmeTitle: null,
+          entryCount: null,
+        },
+        t,
+      ),
+    ).toBe("This directory cannot be read.");
+  });
+});
+
+function summary(
+  id: string,
+  forkOf: string | null,
+  title = id,
+  cwd = "/srv/a",
+): SessionSummary {
+  return {
+    id,
+    cwd,
+    title,
+    status: "idle",
+    waiting: false,
+    forkOf: forkOf
+      ? { sessionId: forkOf, messageId: "m", localMessageId: null }
+      : null,
+  };
+}
+
+describe("枝の一覧", () => {
+  const sessions = [
+    summary("root", null),
+    summary("b1", "root"),
+    summary("b2", "root"),
+    summary("b1-1", "b1"),
+    summary("other", null),
+  ];
+
+  it("どの枝から見ても、根からすべての枝を深さ順に並べる", () => {
+    const tree = branchTree(sessions, "b1-1");
+    expect(tree.map((node) => [node.session.id, node.depth])).toEqual([
+      ["root", 0],
+      ["b1", 1],
+      ["b1-1", 2],
+      ["b2", 1],
+    ]);
+  });
+
+  it("押した枝に移り、分かれていない会話では出さない", () => {
+    const onSwitch = vi.fn();
+    const { unmount } = render(
+      <BranchList sessions={sessions} current="b2" onSwitch={onSwitch} />,
+    );
+    const list = screen.getByRole("navigation", {
+      name: "Branches of this conversation",
+    });
+    fireEvent.click(within(list).getByRole("button", { name: "b1-1" }));
+    expect(onSwitch).toHaveBeenCalledWith("b1-1");
+    expect(
+      within(list)
+        .getByRole("button", { name: "b2" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+    unmount();
+    render(
+      <BranchList sessions={sessions} current="other" onSwitch={onSwitch} />,
+    );
+    expect(screen.queryByRole("navigation")).toBeNull();
+  });
+});
+
+describe("セッションの一覧", () => {
+  it("題名かパスで絞り込み、同じ cwd のものを先に並べる", () => {
+    const past = [
+      { id: "1", title: "Fix login", cwd: "/srv/b", lastModified: 3 },
+      { id: "2", title: "Docs", cwd: "/srv/a", lastModified: 2 },
+      { id: "3", title: "Login page", cwd: "/srv/a", lastModified: 1 },
+    ];
+    expect(filterSessions(past, "", "/srv/a").map((item) => item.id)).toEqual([
+      "2",
+      "3",
+      "1",
+    ]);
+    expect(filterSessions(past, "login", null).map((item) => item.id)).toEqual([
+      "1",
+      "3",
+    ]);
+    expect(filterSessions(past, "SRV/B", null).map((item) => item.id)).toEqual([
+      "1",
+    ]);
+  });
+
+  it("最近閉じた会話を出し、押すと開き直す。開いているものは出さない", () => {
+    const onResume = vi.fn();
+    render(
+      <SessionList
+        open={[summary("open-1", null, "Open one")]}
+        past={[]}
+        recent={[
+          { id: "closed-1", title: "Closed one", cwd: "/srv/a" },
+          { id: "open-1", title: "Open one", cwd: "/srv/a" },
+        ]}
+        selected={null}
+        onSelect={() => {}}
+        onResume={onResume}
+      />,
+    );
+    const recent = screen.getByRole("list", { name: "Recently closed" });
+    expect(within(recent).getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(within(recent).getByRole("button", { name: /Closed one/ }));
+    expect(onResume).toHaveBeenCalledWith("closed-1");
+  });
+
+  it("閉じた会話は 5 件まで覚え、読み直しても残る", () => {
+    function Probe() {
+      const [recent, remember] = useRecentlyClosed();
+      return (
+        <>
+          <output>{recent.map((item) => item.id).join(",")}</output>
+          <button
+            type="button"
+            onClick={() => {
+              for (const id of ["1", "2", "3", "4", "5", "6", "2"])
+                remember({ id, title: id, cwd: "/srv" });
+            }}
+          >
+            close
+          </button>
+        </>
+      );
+    }
+    const { unmount } = render(<Probe />);
+    fireEvent.click(screen.getByRole("button", { name: "close" }));
+    expect(screen.getByRole("status").textContent).toBe("2,6,5,4,3");
+    unmount();
+    render(<Probe />);
+    expect(screen.getByRole("status").textContent).toBe("2,6,5,4,3");
+  });
+});
+
+describe("画面の言語", () => {
+  function Label() {
+    return <p>{useT()("nav.schedules")}</p>;
+  }
+
+  it("ブラウザーの言語によらず英語で始め、選んだ言語を覚える", () => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue("ja-JP");
+    const { unmount } = render(
+      <I18nProvider>
+        <LanguageSelect />
+        <Label />
+      </I18nProvider>,
+    );
+    expect(screen.getByText("Scheduled runs")).toBeDefined();
+    fireEvent.change(screen.getByLabelText("Language"), {
+      target: { value: "ja" },
+    });
+    expect(screen.getByText("定期実行")).toBeDefined();
+    expect(document.documentElement.lang).toBe("ja");
+    unmount();
+    render(
+      <I18nProvider>
+        <Label />
+      </I18nProvider>,
+    );
+    expect(screen.getByText("定期実行")).toBeDefined();
+    vi.restoreAllMocks();
+  });
+
+  it("どの言語の辞書も、英語の辞書と同じ鍵を持つ", () => {
+    const keys = Object.keys(LANGUAGES.en.messages).sort();
+    for (const { messages } of Object.values(LANGUAGES))
+      expect(Object.keys(messages).sort()).toEqual(keys);
+  });
+});

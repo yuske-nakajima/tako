@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { rpcCall } from "../shared/rpc-client.js";
+import type { SessionSummary } from "../shared/rpc-contract.js";
+import { I18nProvider, LanguageSelect, type Translate, useT } from "./i18n.js";
 import { NewSessionForm } from "./NewSessionForm.js";
+import { useRecentlyClosed } from "./recent.js";
 import { SchedulesPane } from "./SchedulesPane.js";
 import { SessionList } from "./SessionList.js";
 import { SessionPane } from "./SessionPane.js";
@@ -12,14 +15,14 @@ import { useSessionLists } from "./useSessions.js";
 const SESSION_HASH = /^#\/session\/(.+)$/;
 const SCHEDULES_HASH = "#/schedules";
 
-function statusText(status: ServerStatus): string {
+function statusText(status: ServerStatus, t: Translate): string {
   switch (status.state) {
     case "connecting":
-      return "Connecting…";
+      return t("status.connecting");
     case "connected":
-      return `Connected to tako v${status.version}`;
+      return t("status.connected", { version: status.version });
     case "disconnected":
-      return "Disconnected. Run tako to start the server again.";
+      return t("status.disconnected");
   }
 }
 
@@ -63,11 +66,30 @@ function useRoute(): [Route, (route: Route) => void] {
 }
 
 export function App() {
+  return (
+    <I18nProvider>
+      <TakoApp />
+    </I18nProvider>
+  );
+}
+
+function TakoApp() {
+  const t = useT();
   const status = useServerStatus();
   const connected = status.state === "connected";
   const connection = connected ? status.connection : null;
   const lists = useSessionLists(connection);
   const [route, navigate] = useRoute();
+  const [recent, rememberClosed] = useRecentlyClosed();
+  const closed = useCallback(
+    (summary: SessionSummary) =>
+      rememberClosed({
+        id: summary.id,
+        title: summary.title,
+        cwd: summary.cwd,
+      }),
+    [rememberClosed],
+  );
   const selected = route.view === "session" ? route.sessionId : null;
   const select = useCallback(
     (sessionId: string | null) =>
@@ -103,44 +125,51 @@ export function App() {
   return (
     <div className="app">
       <aside className="sidebar">
-        <header className="brand">
-          <TakoMark waiting={!connected} highlight={connected} />
-          <div>
-            <h1>tako</h1>
-            <p role="status">{statusText(status)}</p>
-          </div>
-        </header>
-        {executable === null && <SetupNotice reason="missing-claude" />}
-        <NewSessionForm
-          disabled={!connected || !executable}
-          onStart={async (cwd, prompt) => {
-            const { sessionId } = await rpcCall("session.start", {
-              cwd,
-              prompt,
-            });
-            select(sessionId);
-          }}
-        />
-        <SessionList
-          open={lists.open}
-          past={lists.past}
-          selected={selected}
-          onSelect={select}
-          onResume={resume}
-        />
-        {resumeError && (
-          <p className="error" role="alert">
-            {resumeError}
-          </p>
-        )}
-        <button
-          type="button"
-          className="nav-item"
-          aria-current={route.view === "schedules" ? "page" : undefined}
-          onClick={() => navigate({ view: "schedules" })}
-        >
-          Scheduled runs
-        </button>
+        <div className="sidebar-top">
+          <header className="brand">
+            <TakoMark waiting={!connected} highlight={connected} />
+            <div>
+              <h1>tako</h1>
+              <p role="status">{statusText(status, t)}</p>
+            </div>
+          </header>
+          <LanguageSelect />
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={route.view === "schedules" ? "page" : undefined}
+            onClick={() => navigate({ view: "schedules" })}
+          >
+            {t("nav.schedules")}
+          </button>
+          {executable === null && <SetupNotice reason="missing-claude" />}
+          <NewSessionForm
+            disabled={!connected || !executable}
+            onStart={async (cwd, prompt, mode) => {
+              const { sessionId } = await rpcCall("session.start", {
+                cwd,
+                ...(prompt ? { prompt } : {}),
+                ...(mode ? { permissionMode: mode } : {}),
+              });
+              select(sessionId);
+            }}
+          />
+        </div>
+        <div className="sidebar-lists">
+          <SessionList
+            open={lists.open}
+            past={lists.past}
+            recent={recent}
+            selected={selected}
+            onSelect={select}
+            onResume={resume}
+          />
+          {resumeError && (
+            <p className="error" role="alert">
+              {resumeError}
+            </p>
+          )}
+        </div>
       </aside>
       <main className="main">
         {selected ? (
@@ -148,13 +177,15 @@ export function App() {
             key={`${selected}:${resumed}`}
             sessionId={selected}
             connection={connection}
+            sessions={lists.open}
             terminal={terminal}
             onNavigate={select}
+            onClosed={closed}
           />
         ) : route.view === "schedules" ? (
           <SchedulesPane connection={connection} onOpenSession={resume} />
         ) : (
-          <p className="muted">Start a session or pick one from the list.</p>
+          <p className="muted">{t("main.empty")}</p>
         )}
       </main>
     </div>

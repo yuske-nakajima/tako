@@ -1,5 +1,6 @@
 import type {
   Entry,
+  Image,
   PermissionRequest,
   Schedule,
   SessionSnapshot,
@@ -34,9 +35,20 @@ flowchart LR
 <script>alert("raw HTML is not rendered")</script>
 [A link](https://example.com)`;
 
+/** 見本の画像。8×8 の青い四角の PNG。 */
+export const SAMPLE_IMAGE: Image = {
+  mediaType: "image/png",
+  data: "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mNQTX6NFTEMLQkADGRcwbWCQf4AAAAASUVORK5CYII=",
+};
+
 export function sampleEntries(): Entry[] {
   return [
-    { kind: "user", id: "u1", text: "Why do the date tests fail?" },
+    {
+      kind: "user",
+      id: "u1",
+      text: "Why do the date tests fail?",
+      images: [],
+    },
     {
       kind: "tool",
       id: "t1",
@@ -44,6 +56,7 @@ export function sampleEntries(): Entry[] {
       input: { command: "pnpm test date" },
       status: "error",
       output: "FAIL test/date.test.ts\n  × parses an offset",
+      images: [],
     },
     {
       kind: "tool",
@@ -52,6 +65,7 @@ export function sampleEntries(): Entry[] {
       input: { file_path: "src/date.ts" },
       status: "success",
       output: "export function parseDate(text: string) { … }",
+      images: [SAMPLE_IMAGE],
     },
     {
       kind: "assistant",
@@ -86,6 +100,7 @@ export function sampleState(
     status: "idle",
     problem: null,
     permissionMode: "default",
+    unsupportedMode: null,
     permissions: [],
     tasks: [],
     ...overrides,
@@ -116,12 +131,17 @@ export function sampleSnapshot(
       waiting: full.permissions.some((request) => !request.stale),
     }),
     state: full,
+    workspace: {
+      readable: true,
+      branch: "main",
+      readmeTitle: "date-utils",
+      entryCount: 12,
+    },
     entries: sampleEntries(),
     seq: 1,
   };
 }
 
-/** 画面全体の見本に答える偽のサーバー。開いたセッション 1 つと、ターミナルで始めたセッション 1 つを持つ。 */
 /** 定期実行の見本。回の記録は、動いた順の新しいほうが先。 */
 export function sampleSchedules(): Schedule[] {
   return [
@@ -133,6 +153,7 @@ export function sampleSchedules(): Schedule[] {
       tools: ["Read", "Grep", "Bash"],
       frequency: { kind: "daily", time: "09:00" },
       enabled: true,
+      permissionMode: "auto",
       plugin: null,
       nextRunAt: "2026-12-20T00:00:00.000Z",
       runs: [
@@ -186,6 +207,7 @@ export function sampleSchedules(): Schedule[] {
   ];
 }
 
+/** 画面全体の見本に答える偽のサーバー。開いたセッション 1 つと、ターミナルで始めたセッション 1 つを持つ。 */
 export function appHandlers({
   executable,
   state,
