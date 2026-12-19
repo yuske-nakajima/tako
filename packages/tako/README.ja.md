@@ -6,6 +6,17 @@
 
 Claude のセッションに、生成 UI をプラグインで足すローカルのホストアプリです。
 
+## 必要なもの
+
+tako は、利用者が入れた Claude Code の CLI（`claude`）を起動し、そのサインインを使います。
+セッションを始める前に、Claude Code を入れ、ターミナルでサインインしてください。
+tako にはサインインの画面がなく、認証情報を読み取りも保存もしません。
+`claude` の設定は[認証のドキュメント](https://code.claude.com/docs/en/authentication)にあります。
+
+tako は [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) を使います。
+Anthropic は、事前の承認なしに、Agent SDK で作った他者の製品が claude.ai のログインやその利用枠を提供することを認めておらず、API キーによる認証を使うよう求めています。
+Agent SDK の利用には [Anthropic の Commercial Terms of Service](https://www.anthropic.com/legal/commercial-terms) が適用されます。
+
 ## 使い方
 
 ```bash
@@ -25,6 +36,9 @@ npx -y @yuske-nakajima/tako
 | `-v`、`--version` | 版を表示する |
 
 サーバーは利用者ごとに 1 つです。すでに動いていれば、`tako` はその URL を表示します。
+
+ブラウザーでは、ディレクトリーと最初の文を入れてセッションを始めるか、一覧のセッションを続けます。ターミナルで始めたセッションも一覧に出ます。
+画面を閉じても、セッションは続きます。
 
 tako は Anthropic の公式製品ではなく、Anthropic の提携製品でもありません。
 

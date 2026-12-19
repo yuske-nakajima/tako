@@ -22,7 +22,7 @@ tako は開発中です。設計は [Issue #1](https://github.com/yuske-nakajima
 npx -y @yuske-nakajima/tako
 ```
 
-オプションは [packages/tako](./packages/tako/README.ja.md) にあります。
+tako には、入れてサインインした Claude Code の CLI（`claude`）が要ります。必要なものとオプションは [packages/tako](./packages/tako/README.ja.md) にあります。
 
 ## パッケージ
 
@@ -56,6 +56,7 @@ git config --local tako.privateTerms skip
 | `pnpm run typecheck` | 型検査 |
 | `pnpm run test` | テスト |
 | `pnpm run verify:package` | ビルドし、tarball を別の場所に入れて CLI を起動する |
+| `pnpm run dev:catalog` | 部品のカタログを `http://127.0.0.1:6400` で開く。部品ごとの見本は、隣の `*.catalog.tsx` にある |
 | `pnpm run sync:catalog` | `pnpm-workspace.yaml` の `catalog` を変えたあとに、依存の版を記録する |
 | `pnpm run check:public <file>` | Issue や PR に投稿する前に本文を調べる |
 
