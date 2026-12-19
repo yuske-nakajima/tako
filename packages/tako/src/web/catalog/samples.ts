@@ -1,0 +1,161 @@
+import type {
+  Entry,
+  PermissionRequest,
+  SessionSnapshot,
+  SessionState,
+  SessionSummary,
+} from "../../shared/rpc-contract.js";
+import type { Handlers } from "./fakeServer.js";
+
+export const SAMPLE_CWD = "/srv/projects/example";
+
+export const MARKDOWN = `The tests fail because \`parseDate\` rejects ISO dates with an offset.
+
+| Input | Expected | Actual |
+| --- | --- | --- |
+| \`2030-01-01T09:00+09:00\` | valid | **invalid** |
+
+\`\`\`ts
+export function parseDate(text: string): Date | null {
+  const value = new Date(text);
+  return Number.isNaN(value.getTime()) ? null : value;
+}
+\`\`\`
+
+- [x] Find the cause
+- [ ] Fix and rerun
+
+\`\`\`mermaid
+flowchart LR
+  input --> parseDate --> result
+\`\`\`
+
+<script>alert("raw HTML is not rendered")</script>
+[A link](https://example.com)`;
+
+export function sampleEntries(): Entry[] {
+  return [
+    { kind: "user", id: "u1", text: "Why do the date tests fail?" },
+    {
+      kind: "tool",
+      id: "t1",
+      name: "Bash",
+      input: { command: "pnpm test date" },
+      status: "error",
+      output: "FAIL test/date.test.ts\n  × parses an offset",
+    },
+    {
+      kind: "tool",
+      id: "t2",
+      name: "Read",
+      input: { file_path: "src/date.ts" },
+      status: "success",
+      output: "export function parseDate(text: string) { … }",
+    },
+    {
+      kind: "assistant",
+      id: "m1:t0",
+      text: MARKDOWN,
+      streaming: false,
+      messageId: "a1",
+    },
+    { kind: "notice", id: "n1", level: "info", text: "Interrupted." },
+  ];
+}
+
+export function samplePermission(
+  overrides: Partial<PermissionRequest> = {},
+): PermissionRequest {
+  return {
+    id: "p1",
+    toolName: "Bash",
+    toolUseId: "t3",
+    input: { command: "rm -r build", description: "Remove the build output" },
+    title: "Claude wants to run rm -r build",
+    description: null,
+    stale: false,
+    ...overrides,
+  };
+}
+
+export function sampleState(
+  overrides: Partial<SessionState> = {},
+): SessionState {
+  return {
+    status: "idle",
+    problem: null,
+    permissionMode: "default",
+    permissions: [],
+    tasks: [],
+    ...overrides,
+  };
+}
+
+export function sampleSummary(
+  overrides: Partial<SessionSummary> = {},
+): SessionSummary {
+  return {
+    id: "s1",
+    cwd: SAMPLE_CWD,
+    title: "Why do the date tests fail?",
+    status: "idle",
+    waiting: false,
+    forkOf: null,
+    ...overrides,
+  };
+}
+
+export function sampleSnapshot(
+  state: Partial<SessionState> = {},
+): SessionSnapshot {
+  const full = sampleState(state);
+  return {
+    summary: sampleSummary({
+      status: full.status,
+      waiting: full.permissions.some((request) => !request.stale),
+    }),
+    state: full,
+    entries: sampleEntries(),
+    seq: 1,
+  };
+}
+
+/** 画面全体の見本に答える偽のサーバー。開いたセッション 1 つと、ターミナルで始めたセッション 1 つを持つ。 */
+export function appHandlers({
+  executable,
+  state,
+}: {
+  executable: string | null;
+  state: Partial<SessionState>;
+}): Handlers {
+  const snapshot = sampleSnapshot(state);
+  return {
+    "server.health": () => ({
+      name: "tako",
+      version: "0.0.0",
+      instanceId: "catalog",
+      protocolVersion: 1,
+    }),
+    "agent.status": () => ({ executable }),
+    "session.list": () => ({
+      open: [snapshot.summary],
+      past: [
+        {
+          id: "s2",
+          cwd: SAMPLE_CWD,
+          title: "Started in a terminal",
+          lastModified: 0,
+        },
+      ],
+    }),
+    "session.get": () => snapshot,
+    "session.branches": () => ({ points: [] }),
+    "session.send": () => ({ ok: true as const }),
+    "session.interrupt": () => ({ ok: true as const }),
+    "session.setPermissionMode": ({ mode }) => ({ mode }),
+    "session.resume": ({ sessionId }) => ({ sessionId }),
+    "session.start": () => ({ sessionId: "s1" }),
+    "permission.respond": () => ({ ok: true as const }),
+    "session.stopTask": () => ({ ok: true as const }),
+  };
+}

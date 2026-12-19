@@ -1,0 +1,167 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SessionSnapshot } from "../src/shared/rpc-contract.js";
+import { installFakeServer } from "../src/web/catalog/fakeServer.js";
+import type { CallRecord } from "../src/web/catalog/messages.js";
+import {
+  samplePermission,
+  sampleSnapshot,
+} from "../src/web/catalog/samples.js";
+import { Markdown } from "../src/web/Markdown.js";
+import { PermissionPrompt } from "../src/web/PermissionPrompt.js";
+import { dispatchServerEvent } from "../src/web/server-events.js";
+import { useSession } from "../src/web/useSessions.js";
+
+let calls: CallRecord[];
+let server: ReturnType<typeof installFakeServer>;
+
+beforeEach(() => {
+  calls = [];
+  server = installFakeServer((call) => calls.push(call));
+});
+
+afterEach(() => {
+  cleanup();
+  server.uninstall();
+});
+
+describe("useSession", () => {
+  let snapshot: SessionSnapshot;
+
+  beforeEach(() => {
+    snapshot = { ...sampleSnapshot(), entries: [], seq: 3 };
+    server.use({
+      "session.get": () => snapshot,
+      "session.branches": () => ({ points: [] }),
+    });
+  });
+
+  const event = (seq: number, text: string) =>
+    JSON.stringify({
+      type: "session",
+      sessionId: "s1",
+      seq,
+      entries: [{ kind: "user", id: `u${seq}`, text }],
+      state: null,
+      reset: false,
+    });
+
+  it("続きの番号のイベントを重ね、古い番号は捨てる", async () => {
+    const { result } = renderHook(() => useSession("s1", 1));
+    await waitFor(() => expect(result.current.snapshot?.seq).toBe(3));
+    act(() => dispatchServerEvent(event(3, "old")));
+    act(() => dispatchServerEvent(event(4, "new")));
+    expect(result.current.snapshot?.entries).toEqual([
+      { kind: "user", id: "u4", text: "new" },
+    ]);
+    expect(result.current.snapshot?.seq).toBe(4);
+  });
+
+  it("番号が飛んだら、全体を読み直す", async () => {
+    const { result } = renderHook(() => useSession("s1", 1));
+    await waitFor(() => expect(result.current.snapshot?.seq).toBe(3));
+    const loads = calls.filter((call) => call.method === "session.get").length;
+    snapshot = {
+      ...snapshot,
+      seq: 9,
+      entries: [{ kind: "user", id: "u9", text: "reloaded" }],
+    };
+    act(() => dispatchServerEvent(event(6, "skipped")));
+    await waitFor(() => expect(result.current.snapshot?.seq).toBe(9));
+    expect(calls.filter((call) => call.method === "session.get").length).toBe(
+      loads + 1,
+    );
+    expect(result.current.snapshot?.entries).toEqual(snapshot.entries);
+  });
+
+  it("ほかのセッションのイベントは無視する", async () => {
+    const { result } = renderHook(() => useSession("s1", 1));
+    await waitFor(() => expect(result.current.snapshot?.seq).toBe(3));
+    act(() =>
+      dispatchServerEvent(
+        JSON.stringify({ ...JSON.parse(event(4, "x")), sessionId: "s2" }),
+      ),
+    );
+    expect(result.current.snapshot?.seq).toBe(3);
+  });
+});
+
+describe("PermissionPrompt", () => {
+  it("入力を直して許可すると、直した入力を返し、JSON でない間は押せない", () => {
+    const onAnswer = vi.fn();
+    render(
+      <PermissionPrompt request={samplePermission()} onAnswer={onAnswer} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit input" }));
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "{" } });
+    const allow = screen.getByRole("button", { name: "Allow with changes" });
+    expect((allow as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(field, { target: { value: '{"command":"ls"}' } });
+    fireEvent.click(allow);
+    expect(onAnswer).toHaveBeenCalledWith({
+      behavior: "allow",
+      updatedInput: { command: "ls" },
+    });
+  });
+
+  it("拒否は理由を付けて返す", () => {
+    const onAnswer = vi.fn();
+    render(
+      <PermissionPrompt request={samplePermission()} onAnswer={onAnswer} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(onAnswer).toHaveBeenCalledWith({
+      behavior: "deny",
+      message: expect.any(String),
+    });
+  });
+
+  it("答えられなくなった確認には、答えるボタンを出さない", () => {
+    render(
+      <PermissionPrompt
+        request={samplePermission({ stale: true })}
+        onAnswer={() => {}}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
+    expect(screen.getByText(/Resume the session/)).toBeTruthy();
+  });
+});
+
+describe("Markdown", () => {
+  it("HTML と危険な URL を描かない", () => {
+    const { container } = render(
+      <Markdown
+        text={
+          '<img src=x onerror="alert(1)"><script>alert(1)</script>\n\n[bad](javascript:alert(1)) [good](https://example.com)'
+        }
+      />,
+    );
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("script")).toBeNull();
+    const links = [...container.querySelectorAll("a")];
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "",
+      "https://example.com",
+    ]);
+    expect(links[1]?.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
+  it("表とコードの色分けを描く", () => {
+    const { container } = render(
+      <Markdown text={"| a |\n| - |\n| 1 |\n\n```ts\nconst x = 1;\n```"} />,
+    );
+    expect(container.querySelector("table")).not.toBeNull();
+    expect(container.querySelector("code.hljs")).not.toBeNull();
+  });
+});

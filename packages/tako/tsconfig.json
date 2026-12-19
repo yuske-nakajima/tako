@@ -8,5 +8,5 @@
       "@yuske-nakajima/tako-plugin-kit": ["../tako-plugin-kit/src/index.ts"]
     }
   },
-  "include": ["src", "test", "vite.config.ts"]
+  "include": ["src", "test", "vite.config.ts", "vite.catalog.config.ts"]
 }

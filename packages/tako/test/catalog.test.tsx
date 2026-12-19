@@ -1,0 +1,115 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ArgField } from "../src/web/catalog/ArgField.js";
+import { catalogs } from "../src/web/catalog/catalogs.js";
+import { installFakeServer } from "../src/web/catalog/fakeServer.js";
+import type { CallRecord } from "../src/web/catalog/messages.js";
+
+let calls: CallRecord[];
+let server: ReturnType<typeof installFakeServer>;
+
+beforeEach(() => {
+  calls = [];
+  server = installFakeServer((call) => calls.push(call));
+});
+
+afterEach(() => {
+  cleanup();
+  server.uninstall();
+  vi.restoreAllMocks();
+  window.location.hash = "";
+});
+
+function show(id: string, name: string) {
+  const catalog = catalogs.find((entry) => entry.id === id);
+  const story = catalog?.stories.find((entry) => entry.name === name);
+  if (!catalog || !story) throw new Error(`見本がありません: ${id} / ${name}`);
+  // iframe に送るときと同じく、JSON で表せる値だけが部品に届く
+  const args = JSON.parse(JSON.stringify(story.args));
+  expect(args).toEqual(story.args);
+  server.use(catalog.server?.(args) ?? {});
+  return render(catalog.render(args));
+}
+
+describe("カタログの見本", () => {
+  for (const { id, stories } of catalogs)
+    for (const { name } of stories)
+      it(`${id} / ${name} が描ける`, async () => {
+        const errors = vi.spyOn(console, "error");
+        const { container } = show(id, name);
+        await waitFor(() =>
+          expect(container.childElementCount).toBeGreaterThan(0),
+        );
+        // 部品が描いたあとに呼ぶ操作の答えまで待つ
+        await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+        expect(calls.filter((call) => call.error)).toEqual([]);
+        expect(errors).not.toHaveBeenCalled();
+      });
+
+  it("見本の名前は部品の中で重ならない", () => {
+    for (const { stories } of catalogs)
+      expect(new Set(stories.map(({ name }) => name)).size).toBe(
+        stories.length,
+      );
+  });
+
+  it("画面全体の見本で、一覧からセッションを開いて許可を返せる", async () => {
+    show("App", "Session waiting for permission");
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Why do the date tests fail/ }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Allow" }));
+    await waitFor(() =>
+      expect(calls.map((call) => call.method)).toContain("permission.respond"),
+    );
+    expect(
+      calls.find((call) => call.method === "permission.respond")?.params,
+    ).toEqual({
+      sessionId: "s1",
+      requestId: "p1",
+      decision: { behavior: "allow" },
+    });
+  });
+
+  it("claude がないときは、案内を出して開始を止める", async () => {
+    show("App", "claude not found");
+    expect(await screen.findByText(/was not found in PATH/)).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "Start" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+});
+
+describe("ArgField", () => {
+  it("JSON として読めない間は値を変えず、読めるようになったら渡す", () => {
+    const onChange = vi.fn();
+    const argField = (value: unknown) => (
+      <ArgField
+        name="options"
+        initial={["a"]}
+        value={value}
+        onChange={onChange}
+      />
+    );
+    const { rerender } = render(argField(["a"]));
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "[" } });
+    expect(screen.getByText("Not valid JSON")).toBeTruthy();
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: '["b"]' } });
+    expect(onChange).toHaveBeenLastCalledWith(["b"]);
+    expect(screen.queryByText("Not valid JSON")).toBeNull();
+    // 型の違う値を打っても、欄は JSON のまま残る
+    rerender(argField(5));
+    expect(screen.getByRole("textbox")).toBe(field);
+  });
+});

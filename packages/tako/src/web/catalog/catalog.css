@@ -1,0 +1,132 @@
+/* カタログの画面のスタイル。値は tako の画面と同じくテーマの変数で書く */
+
+.catalog {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  min-height: 100dvh;
+}
+
+.catalog h3 {
+  margin: 0;
+  font-size: var(--tako-font-size-md);
+}
+
+.catalog-nav {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: 100dvh;
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: var(--tako-space-xl) var(--tako-space-lg);
+  border-right: 1px solid var(--tako-color-border);
+  background: var(--tako-color-surface);
+}
+
+.catalog-nav h1 {
+  font-size: var(--tako-font-size-lg);
+}
+
+.catalog-nav ul,
+.catalog-calls {
+  margin: var(--tako-space-lg) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.catalog-nav a {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--tako-space-sm);
+  padding: var(--tako-space-sm) var(--tako-space-md);
+  border-radius: var(--tako-radius-md);
+  color: var(--tako-color-text);
+  text-decoration: none;
+}
+
+.catalog-nav a[aria-current] {
+  color: var(--tako-color-brand);
+  font-weight: var(--tako-font-weight-bold);
+}
+
+.catalog-count,
+.catalog-note {
+  color: var(--tako-color-text-muted);
+}
+
+.catalog-main {
+  display: grid;
+  align-content: start;
+  gap: var(--tako-space-xl);
+  padding: var(--tako-space-xl);
+}
+
+.catalog-head,
+.catalog-story-head,
+.catalog-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tako-space-md);
+}
+
+.catalog-tools label {
+  display: flex;
+  align-items: center;
+  gap: var(--tako-space-xs);
+}
+
+.catalog-story {
+  display: grid;
+  gap: var(--tako-space-md);
+  padding: var(--tako-space-lg);
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-lg);
+}
+
+/* 枠線は影で描き、中身を置く幅と高さを減らさない */
+.catalog-frame {
+  max-width: 100%;
+  border: 0;
+  box-shadow: 0 0 0 1px var(--tako-color-border);
+  border-radius: var(--tako-radius-md);
+}
+
+.catalog-args {
+  display: grid;
+  gap: var(--tako-space-md);
+  padding: var(--tako-space-md) 0;
+}
+
+.catalog-arg.inline {
+  display: flex;
+  align-items: center;
+  gap: var(--tako-space-sm);
+}
+
+.catalog-arg.inline input {
+  width: auto;
+}
+
+.catalog-json {
+  font-family: var(--tako-font-mono);
+}
+
+.catalog-calls li {
+  overflow-wrap: anywhere;
+  padding: var(--tako-space-xs) 0;
+}
+
+/*
+ * 枠の高さは中身に合わせて変わるので、縦のスクロールバーを出さない。
+ * 出すとバーの幅だけ中身が狭くなって背が伸び、枠の高さと中身の高さが合わなくなる。
+ */
+html:has(> .catalog-frame-body) {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.catalog-frame-body {
+  padding: var(--tako-space-lg);
+}
