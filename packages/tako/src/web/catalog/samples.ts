@@ -201,7 +201,7 @@ export function appHandlers({
       instanceId: "catalog",
       protocolVersion: 1,
     }),
-    "agent.status": () => ({ executable }),
+    "agent.status": () => ({ executable, terminal: true }),
     "session.list": () => ({
       open: [snapshot.summary],
       past: [

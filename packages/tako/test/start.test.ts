@@ -69,7 +69,10 @@ function deadProcess(): number {
 beforeEach(async () => {
   directory = await mkdtemp(path.join(os.tmpdir(), "tako-start-"));
   runtimeFile = path.join(directory, "run", "server.json");
-  await writeFile(path.join(directory, "index.html"), "<title>tako</title>");
+  await writeFile(
+    path.join(directory, "index.html"),
+    "<head><title>tako</title></head>",
+  );
 });
 
 afterEach(async () => {

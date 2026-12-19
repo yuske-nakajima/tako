@@ -1,20 +1,26 @@
 import { useMemo, useState } from "react";
 import { rpcCall } from "../shared/rpc-client.js";
 import { Conversation, type ConversationActions } from "./Conversation.js";
+import { callWithPageToken } from "./shell-auth.js";
+import { TerminalPanel } from "./TerminalPanel.js";
 import { useSession } from "./useSessions.js";
 
 /** 選んだセッションを読み、操作をサーバーに送る。 */
 export function SessionPane({
   sessionId,
   connection,
+  terminal,
   onNavigate,
 }: {
   sessionId: string;
   connection: number | null;
+  /** ターミナルを開ける。 */
+  terminal: boolean;
   onNavigate: (sessionId: string | null) => void;
 }) {
   const { snapshot, branches, error } = useSession(sessionId, connection);
   const [failure, setFailure] = useState<string | null>(null);
+  const [terminalOpen, setTerminalOpen] = useState(false);
 
   const actions = useMemo<ConversationActions>(() => {
     const run = async <T,>(action: () => Promise<T>) => {
@@ -34,6 +40,11 @@ export function SessionPane({
       onSend: async (text) => {
         await run(() => rpcCall("session.send", { sessionId, text }));
       },
+      onShell: async (command) => {
+        await run(() => callWithPageToken("shell.run", { sessionId, command }));
+      },
+      onStopShell: (runId) =>
+        quiet(() => callWithPageToken("shell.stop", { sessionId, runId })),
       onInterrupt: () =>
         quiet(() => rpcCall("session.interrupt", { sessionId })),
       onModeChange: (mode) =>
@@ -76,7 +87,21 @@ export function SessionPane({
           {failure}
         </p>
       )}
-      <Conversation snapshot={snapshot} branches={branches} actions={actions} />
+      <Conversation
+        snapshot={snapshot}
+        branches={branches}
+        actions={actions}
+        terminal={terminal && !terminalOpen}
+        onOpenTerminal={() => setTerminalOpen(true)}
+      >
+        {terminalOpen && (
+          <TerminalPanel
+            key={sessionId}
+            sessionId={sessionId}
+            onClose={() => setTerminalOpen(false)}
+          />
+        )}
+      </Conversation>
     </>
   );
 }

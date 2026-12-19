@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,7 @@ import {
 } from "./runtime-record.js";
 import { ScheduleManager } from "./schedules.js";
 import { SessionManager } from "./sessions.js";
+import { TerminalManager } from "./terminal.js";
 
 const HOST = "127.0.0.1";
 const WINNER_TIMEOUT_MS = 2_000;
@@ -101,6 +102,13 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     publish: (event) => events.publish(event),
     logError: (error) => console.error(error),
   });
+  const terminals = new TerminalManager({
+    send: (connectionId, event) => events.sendTo(connectionId, event),
+  });
+  events.onDisconnect((connectionId) =>
+    terminals.closeForConnection(connectionId),
+  );
+  const pageToken = randomBytes(32).toString("base64url");
   const schedules = await ScheduleManager.create({
     storeFile: path.join(path.dirname(options.runtimeFile), "schedules.json"),
     sessions,
@@ -110,6 +118,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
   sessions.setScheduledSessions(() => schedules.scheduledSessions());
   const app = await createApp({
     events,
+    pageToken,
     webRoot:
       options.webRoot ??
       fileURLToPath(new URL("../../dist/web", import.meta.url)),
@@ -118,6 +127,9 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
       sessions,
       schedules,
       sdk,
+      terminals,
+      isConnected: (connectionId) => events.has(connectionId),
+      pageToken,
       shutdown: async () => {
         try {
           await close();
@@ -129,6 +141,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
   });
   async function close() {
     await schedules.stop();
+    terminals.closeAll();
     await sessions.shutdown();
     await app.close();
     await removeRuntimeRecord(options.runtimeFile, instanceId);

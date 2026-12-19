@@ -32,6 +32,7 @@ export function catalogRecords() {
     );
     const names = Object.entries({
       ...manifest.dependencies,
+      ...manifest.optionalDependencies,
       ...manifest.devDependencies,
     })
       .filter(([, range]) => range === "catalog:")

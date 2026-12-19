@@ -12,10 +12,12 @@ import { type Commands, createCommands } from "../src/server/commands.js";
 import { EventHub } from "../src/server/event-hub.js";
 import { ScheduleManager } from "../src/server/schedules.js";
 import { SessionManager } from "../src/server/sessions.js";
+import { TerminalManager } from "../src/server/terminal.js";
 import { RpcClientError, rpcCall } from "../src/shared/rpc-client.js";
 import { createFakeSdk, type FakeSdk, success } from "./fake-agent.js";
 
 const INSTANCE_ID = "test-instance";
+const PAGE_TOKEN = "test-page-token";
 
 let directory: string;
 let app: FastifyInstance;
@@ -28,7 +30,13 @@ const shutdown = vi.fn();
 const logError = vi.fn();
 
 async function start(commands: Commands): Promise<void> {
-  app = await createApp({ commands, events, webRoot: directory, logError });
+  app = await createApp({
+    commands,
+    events,
+    webRoot: directory,
+    pageToken: PAGE_TOKEN,
+    logError,
+  });
   await app.listen({ host: "127.0.0.1", port: 0 });
   const address = app.server.address();
   if (address === null || typeof address === "string") throw new Error();
@@ -39,7 +47,10 @@ beforeEach(async () => {
   shutdown.mockReset();
   logError.mockReset();
   directory = await mkdtemp(path.join(os.tmpdir(), "tako-server-"));
-  await writeFile(path.join(directory, "index.html"), "<title>tako</title>");
+  await writeFile(
+    path.join(directory, "index.html"),
+    "<head><title>tako</title></head>",
+  );
   await mkdir(path.join(directory, "assets"));
   await writeFile(path.join(directory, "assets", "app.js"), "export {};");
   events = new EventHub();
@@ -63,6 +74,12 @@ beforeEach(async () => {
       sessions,
       schedules,
       sdk,
+      terminals: new TerminalManager({
+        load: async () => null,
+        send: (connectionId, event) => events.sendTo(connectionId, event),
+      }),
+      isConnected: (connectionId) => events.has(connectionId),
+      pageToken: PAGE_TOKEN,
     }),
   );
 });
@@ -238,6 +255,13 @@ describe("画面の配信", () => {
     expect((await send({ path: "/assets/app.js" })).status).toBe(200);
   });
 
+  it("画面に起動ごとのトークンを埋め込み、残さないよう指示する", async () => {
+    const page = await send({});
+    expect(page.body).toContain(
+      `<meta name="tako-page-token" content="${PAGE_TOKEN}" />`,
+    );
+  });
+
   it("画面とアセットを、種類を付けて返す", async () => {
     const page = await send({});
     expect(page.body).toContain("<title>tako</title>");
@@ -382,6 +406,54 @@ describe("セッションの操作とイベント", () => {
     await expect(
       rpcCall("session.send", { sessionId: "nope", text: "x" }, { endpoint }),
     ).rejects.toMatchObject({ code: -32002 });
+  });
+});
+
+describe("! とターミナルのトークン", () => {
+  it.each([
+    ["shell.run", { sessionId: "s", command: "ls" }],
+    ["shell.stop", { sessionId: "s", runId: "r" }],
+    [
+      "terminal.open",
+      { sessionId: "s", connectionId: "c", cols: 80, rows: 24 },
+    ],
+    ["terminal.write", { terminalId: "t", data: "x" }],
+    ["terminal.resize", { terminalId: "t", cols: 80, rows: 24 }],
+    ["terminal.close", { terminalId: "t" }],
+  ])("%s は、トークンが違えば何もせずに拒否する", async (method, params) => {
+    for (const token of ["wrong", ""]) {
+      const response = await rpc({
+        jsonrpc: "2.0",
+        id: 1,
+        method,
+        params: { ...params, token },
+      });
+      expect(JSON.parse(response.body).error.code).toBe(-32004);
+    }
+    const missing = await rpc({ jsonrpc: "2.0", id: 1, method, params });
+    expect(JSON.parse(missing.body).error.code).toBe(-32602);
+  });
+
+  it("ターミナルは、開いている画面の接続にだけ結び付けて開く", async () => {
+    const response = await rpc({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "terminal.open",
+      params: {
+        sessionId: "s",
+        connectionId: "closed-connection",
+        cols: 80,
+        rows: 24,
+        token: PAGE_TOKEN,
+      },
+    });
+    expect(JSON.parse(response.body).error.code).toBe(-32002);
+  });
+
+  it("PTY を読み込めない環境では、ターミナルを開けないと示す", async () => {
+    const endpoint = `http://127.0.0.1:${port}/rpc`;
+    const status = await rpcCall("agent.status", {}, { endpoint });
+    expect(status.terminal).toBe(false);
   });
 });
 

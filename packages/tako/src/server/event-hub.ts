@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ServerEvent } from "../shared/rpc-contract.js";
 
 /** WebSocket の接続のうち、イベントの送信に使う部分。 */
@@ -10,16 +11,42 @@ const OPEN = 1;
 
 /** 開いている画面のすべてに、サーバーのイベントを送る。 */
 export class EventHub {
-  readonly #sockets = new Set<EventSocket>();
+  readonly #sockets = new Map<EventSocket, string>();
+  readonly #disconnectListeners = new Set<(connectionId: string) => void>();
 
+  /** 接続を加え、その接続の識別子を送る。返した関数で外す。 */
   add(socket: EventSocket): () => void {
-    this.#sockets.add(socket);
-    return () => this.#sockets.delete(socket);
+    const connectionId = randomUUID();
+    this.#sockets.set(socket, connectionId);
+    if (socket.readyState === OPEN)
+      socket.send(JSON.stringify({ type: "connection", connectionId }));
+    return () => {
+      if (!this.#sockets.delete(socket)) return;
+      for (const listener of this.#disconnectListeners) listener(connectionId);
+    };
+  }
+
+  has(connectionId: string): boolean {
+    for (const id of this.#sockets.values())
+      if (id === connectionId) return true;
+    return false;
+  }
+
+  /** 接続が切れたときに呼ぶ。 */
+  onDisconnect(listener: (connectionId: string) => void): void {
+    this.#disconnectListeners.add(listener);
+  }
+
+  /** 1 つの接続にだけ送る。 */
+  sendTo(connectionId: string, event: ServerEvent): void {
+    for (const [socket, id] of this.#sockets)
+      if (id === connectionId && socket.readyState === OPEN)
+        socket.send(JSON.stringify(event));
   }
 
   publish(event: ServerEvent): void {
     const data = JSON.stringify(event);
-    for (const socket of this.#sockets)
+    for (const socket of this.#sockets.keys())
       if (socket.readyState === OPEN) socket.send(data);
   }
 }

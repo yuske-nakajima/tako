@@ -17,6 +17,14 @@ let calls: CallRecord[];
 let server: ReturnType<typeof installFakeServer>;
 
 beforeEach(() => {
+  // jsdom には ResizeObserver がない
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   calls = [];
   server = installFakeServer((call) => calls.push(call));
 });
@@ -25,6 +33,7 @@ afterEach(() => {
   cleanup();
   server.uninstall();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   window.location.hash = "";
 });
 

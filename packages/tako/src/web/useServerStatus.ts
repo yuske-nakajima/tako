@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { rpcCall } from "../shared/rpc-client.js";
-import { dispatchServerEvent } from "./server-events.js";
+import { connectionLost, dispatchServerEvent } from "./server-events.js";
 
 const RECONNECT_INTERVAL_MS = 2_000;
 
@@ -39,6 +39,7 @@ export function useServerStatus(): ServerStatus {
         }
       });
       current.addEventListener("close", () => {
+        if (socket === current) connectionLost();
         if (disposed) return;
         setStatus({ state: "disconnected" });
         timer = setTimeout(connect, RECONNECT_INTERVAL_MS);
