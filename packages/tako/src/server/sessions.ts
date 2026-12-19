@@ -78,7 +78,7 @@ class Session {
    * 動かしたすべての `!`。`cmd &` で裏に残したプロセスは、シェルが終わったあとも
    * 同じプロセスグループに残るので、閉じるときと tako を止めるときにまとめて止める。
    */
-  readonly shellGroups: ShellRun[] = [];
+  shellGroups: ShellRun[] = [];
   historyLoaded = false;
   /** このプロセスで許可を求めた回数。 */
   permissionsAsked = 0;
@@ -681,7 +681,7 @@ export class SessionManager {
     session.closing = true;
     session.closed = true;
     this.#closedSeq.set(session.id, session.seq);
-    for (const run of session.shellGroups) run.stop();
+    for (const run of session.shellGroups) if (!run.gone) run.stop();
     session.shells.clear();
     session.inbox?.end();
     session.query?.close();
@@ -733,7 +733,10 @@ export class SessionManager {
           update({ status: stopped ? "stopped" : "exited", exitCode });
       },
     });
-    session.shellGroups.push(run);
+    session.shellGroups = [
+      ...session.shellGroups.filter((group) => !group.gone),
+      run,
+    ];
     if (current().status === "running") session.shells.set(id, run);
     return id;
   }
@@ -794,6 +797,7 @@ export class SessionManager {
     for (const session of this.#sessions.values()) {
       // tako が終わると SIGKILL を待つ時計も止まるので、2 回呼んですぐに止める
       for (const run of session.shellGroups) {
+        if (run.gone) continue;
         run.stop();
         run.stop();
       }

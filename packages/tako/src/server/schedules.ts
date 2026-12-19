@@ -55,10 +55,18 @@ export type ScheduleFields = Pick<
   "name" | "prompt" | "cwd" | "tools" | "frequency" | "enabled"
 >;
 
+/** 使えるツールを覚えておく、回のセッションの数。古いものから忘れる。 */
+export const SCHEDULE_SESSION_LIMIT = 1_000;
+
 const fileSchema = z.object({
   version: z.literal(1),
   schedules: z.array(scheduleSchema),
+  /** 回のセッションと、始めたときの使えるツール。予定を消しても残す。 */
+  sessionTools: z
+    .array(z.tuple([z.string(), z.array(z.string()).nullable()]))
+    .default([]),
 });
+type StoreFile = z.infer<typeof fileSchema>;
 
 function notFound(): CommandError {
   return new CommandError(RPC_ERROR.notFound, "Schedule not found");
@@ -116,6 +124,8 @@ export class ScheduleManager {
   #saving: Promise<void> = Promise.resolve();
   /** 回を始めたときの、セッションのプロセスの起動回数。違えば利用者が開き直している。 */
   readonly #launches = new Map<string, number>();
+  /** 回のセッションと、始めたときの使えるツール。古い順。 */
+  readonly #sessionTools = new Map<string, string[] | null>();
 
   private constructor(options: ScheduleManagerOptions) {
     this.#options = options;
@@ -130,7 +140,10 @@ export class ScheduleManager {
       manager.#sessionClosed(sessionId, snapshot),
     );
     const now = manager.#now();
-    for (const schedule of await manager.#read()) {
+    const stored = await manager.#read();
+    for (const [sessionId, tools] of stored.sessionTools)
+      manager.#sessionTools.set(sessionId, tools);
+    for (const schedule of stored.schedules) {
       // tako が止まっていた間に過ぎた回は、後から動かさない
       if (!schedule.enabled) schedule.nextRunAt = null;
       else if (!schedule.nextRunAt || new Date(schedule.nextRunAt) <= now)
@@ -155,12 +168,13 @@ export class ScheduleManager {
     return this.#options.now?.() ?? new Date();
   }
 
-  async #read(): Promise<Schedule[]> {
+  async #read(): Promise<StoreFile> {
+    const empty: StoreFile = { version: 1, schedules: [], sessionTools: [] };
     let text: string;
     try {
       text = await readFile(this.#options.storeFile, "utf8");
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return empty;
       throw error;
     }
     let value: unknown;
@@ -170,13 +184,13 @@ export class ScheduleManager {
       value = undefined;
     }
     const parsed = fileSchema.safeParse(value);
-    if (parsed.success) return parsed.data.schedules;
+    if (parsed.success) return parsed.data;
     const broken = `${this.#options.storeFile}.broken-${Date.now()}`;
     await rename(this.#options.storeFile, broken);
     this.#options.logError(
       new Error(`定期実行の記録を読めないので、${broken} に移しました`),
     );
-    return [];
+    return empty;
   }
 
   /** 書き込みの失敗は記録だけにする。次の変化で書き直す。 */
@@ -185,7 +199,8 @@ export class ScheduleManager {
       writeJsonFile(this.#options.storeFile, {
         version: 1,
         schedules: [...this.#schedules.values()],
-      }).catch((error) => this.#options.logError(error)),
+        sessionTools: [...this.#sessionTools],
+      } satisfies StoreFile).catch((error) => this.#options.logError(error)),
     );
     return this.#saving;
   }
@@ -219,12 +234,17 @@ export class ScheduleManager {
   }
 
   /** 記録に残る回のセッションと、その予定の使えるツール。 */
+  /** 回のセッションと、始めたときの使えるツール。予定を消しても、開き直したときに絞り続ける。 */
   scheduledSessions(): Map<string, string[] | null> {
-    const sessions = new Map<string, string[] | null>();
-    for (const schedule of this.#schedules.values())
-      for (const run of schedule.runs)
-        if (run.sessionId) sessions.set(run.sessionId, schedule.tools);
-    return sessions;
+    return new Map(this.#sessionTools);
+  }
+
+  #rememberSession(sessionId: string, tools: string[] | null): void {
+    this.#sessionTools.set(sessionId, tools);
+    for (const oldest of this.#sessionTools.keys()) {
+      if (this.#sessionTools.size <= SCHEDULE_SESSION_LIMIT) break;
+      this.#sessionTools.delete(oldest);
+    }
   }
 
   /** 利用者がセッションを先に閉じた。閉じる直前の様子で、回を締める。 */
@@ -294,7 +314,7 @@ export class ScheduleManager {
 
   /** 動いている回のセッションは閉じない。利用者が一覧から続けられる。 */
   async delete(scheduleId: string): Promise<void> {
-    this.#get(scheduleId);
+    for (const run of this.#get(scheduleId).runs) this.#launches.delete(run.id);
     this.#schedules.delete(scheduleId);
     await this.#changed();
   }
@@ -431,6 +451,7 @@ export class ScheduleManager {
         title: schedule.name,
       });
       run.sessionId = sessionId;
+      this.#rememberSession(sessionId, schedule.tools);
       this.#launches.set(
         run.id,
         this.#options.sessions.activity(sessionId).launches,

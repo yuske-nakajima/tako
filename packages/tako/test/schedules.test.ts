@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { nextRunAfter } from "../src/server/schedule-time.js";
 import {
   SCHEDULE_RUN_LIMIT,
+  SCHEDULE_SESSION_LIMIT,
   ScheduleManager,
   type ScheduleSessions,
 } from "../src/server/schedules.js";
@@ -370,6 +371,33 @@ describe("ScheduleManager", () => {
     expect(manager.scheduledSessions()).toEqual(
       new Map([["s1", ["Read", "Bash"]]]),
     );
+  });
+
+  it("予定のツールを書き換えても消しても、回のセッションは始めたときのツールを保つ", async () => {
+    const id = await manager.create(DAILY);
+    now = local(2026, 12, 16, 9, 0);
+    await manager.tick();
+    await manager.update(id, { tools: null });
+    await manager.delete(id);
+    await manager.stop();
+    manager = await create();
+    expect(manager.scheduledSessions()).toEqual(
+      new Map([["s1", ["Read", "Bash"]]]),
+    );
+  });
+
+  it("覚えておく回のセッションは、古いものから忘れる", async () => {
+    const id = await manager.create(DAILY);
+    for (let index = 0; index < SCHEDULE_SESSION_LIMIT + 2; index += 1) {
+      await manager.runNow(id);
+      const run = started.at(-1);
+      if (run) run.state = { status: "idle" };
+      await manager.tick();
+    }
+    const sessions = manager.scheduledSessions();
+    expect(sessions.size).toBe(SCHEDULE_SESSION_LIMIT);
+    expect(sessions.has("s1")).toBe(false);
+    expect(sessions.has(`s${SCHEDULE_SESSION_LIMIT + 2}`)).toBe(true);
   });
 
   it("止めた予定は動かさず、すぐ動かす操作は前の回が終わるまで断る", async () => {

@@ -9,8 +9,16 @@ export const SHELL_KILL_DELAY_MS = 2_000;
 /** 1 つの出力の文字数の上限。超えた分は捨て、捨てたことを末尾に書く。 */
 export const SHELL_OUTPUT_LIMIT = 20_000;
 
+/** シェルが終わったあと、プロセスグループが空になったかを確かめる間隔。 */
+const GROUP_POLL_MS = 1_000;
+
 export interface ShellRun {
   stop(): void;
+  /**
+   * プロセスグループが空になった。空のグループの番号は OS がほかのプロセスに使い直すので、
+   * 空になったあとは合図を送らない。
+   */
+  readonly gone: boolean;
 }
 
 export interface ShellHandlers {
@@ -38,7 +46,25 @@ export const runShell: ShellRunner = (command, cwd, handlers) => {
   child.stdout.on("data", (text: string) => handlers.onOutput("stdout", text));
   child.stderr.on("data", (text: string) => handlers.onOutput("stderr", text));
   let exited = false;
+  let gone = false;
   let killTimer: NodeJS.Timeout | null = null;
+  let pollTimer: NodeJS.Timeout | null = null;
+  /** グループに 1 つもプロセスが残っていなければ、空になったと記録する。 */
+  const probe = () => {
+    if (gone || child.pid === undefined || process.platform === "win32") {
+      gone = true;
+      return;
+    }
+    try {
+      process.kill(-child.pid, 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") {
+        gone = true;
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
+  };
   const exit = (code: number | null) => {
     if (exited) return;
     exited = true;
@@ -53,6 +79,12 @@ export const runShell: ShellRunner = (command, cwd, handlers) => {
   // close は出力の管を持つ全員が終わるまで来ない。`cmd &` で裏に残したプロセスが
   // 管を持ち続けても、シェルが終わったら、残りの出力を少し待ってから終わりにする
   child.on("exit", (code) => {
+    // 裏に残ったプロセスが終わってグループが空になったら、番号の使い直しより先に気づく
+    probe();
+    if (!gone) {
+      pollTimer = setInterval(probe, GROUP_POLL_MS);
+      pollTimer.unref();
+    }
     setTimeout(() => {
       if (exited) return;
       child.stdout.destroy();
@@ -62,7 +94,7 @@ export const runShell: ShellRunner = (command, cwd, handlers) => {
   });
   // シェルが終わったあとも、`cmd &` で裏に残したプロセスがグループに残りうるので送る
   const signal = (name: NodeJS.Signals) => {
-    if (child.pid === undefined) return;
+    if (child.pid === undefined || gone) return;
     try {
       if (process.platform === "win32") child.kill(name);
       else process.kill(-child.pid, name);
@@ -71,6 +103,9 @@ export const runShell: ShellRunner = (command, cwd, handlers) => {
     }
   };
   return {
+    get gone() {
+      return gone;
+    },
     stop() {
       // SIGTERM を無視するコマンドも、待ってから SIGKILL で止める。2 回目はすぐに止める
       if (killTimer) return signal("SIGKILL");

@@ -27,6 +27,8 @@ interface FakeShell {
   handlers: ShellHandlers;
   stopped: boolean;
   stops: number;
+  /** プロセスグループが空になった。 */
+  gone: boolean;
 }
 let shells: FakeShell[];
 
@@ -37,12 +39,22 @@ async function createManager(): Promise<SessionManager> {
     publish: (event) => events.push(event),
     logError: (error) => errors.push(error),
     runShell: (command, cwd, handlers) => {
-      const shell = { command, cwd, handlers, stopped: false, stops: 0 };
+      const shell: FakeShell = {
+        command,
+        cwd,
+        handlers,
+        stopped: false,
+        stops: 0,
+        gone: false,
+      };
       shells.push(shell);
       return {
         stop: () => {
           shell.stopped = true;
           shell.stops += 1;
+        },
+        get gone() {
+          return shell.gone;
         },
       };
     },
@@ -789,5 +801,15 @@ describe("! コマンド", () => {
     shells[0]?.handlers.onExit(0);
     await manager.close(sessionId);
     expect(shells[0]?.stops).toBe(1);
+  });
+
+  it("空になったプロセスグループには、閉じるときも合図を送らず、記録からも外す", async () => {
+    const { sessionId } = await start();
+    await manager.runShell(sessionId, "ls");
+    shells[0]?.handlers.onExit(0);
+    if (shells[0]) shells[0].gone = true;
+    await manager.runShell(sessionId, "pwd");
+    await manager.close(sessionId);
+    expect(shells.map((shell) => shell.stops)).toEqual([0, 1]);
   });
 });
