@@ -666,6 +666,11 @@ export class SessionManager {
     run.stop();
   }
 
+  /** 開いているセッションか。 */
+  isOpen(sessionId: string): boolean {
+    return this.#sessions.has(sessionId);
+  }
+
   /** セッションの cwd。ターミナルを開くのに使う。 */
   cwdOf(sessionId: string): string {
     return this.#get(sessionId).cwd;

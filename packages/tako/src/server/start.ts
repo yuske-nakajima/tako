@@ -102,7 +102,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     logError: (error) => console.error(error),
   });
   const terminals = new TerminalManager({
-    publish: (event) => events.publish(event),
+    send: (connectionId, event) => events.sendTo(connectionId, event),
   });
   events.onDisconnect((connectionId) =>
     terminals.closeForConnection(connectionId),

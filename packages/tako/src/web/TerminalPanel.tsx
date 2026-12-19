@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { ServerEvent } from "../shared/rpc-contract.js";
-import { currentConnectionId, onServerEvent } from "./server-events.js";
+import { RpcClientError } from "../shared/rpc-client.js";
+import { RPC_ERROR, type ServerEvent } from "../shared/rpc-contract.js";
+import {
+  currentConnectionId,
+  onConnectionChange,
+  onServerEvent,
+} from "./server-events.js";
 import { callWithPageToken } from "./shell-auth.js";
 
 type TerminalEvent = Extract<ServerEvent, { type: "terminal" }>;
@@ -100,7 +105,13 @@ export function TerminalPanel({
         const data = pending;
         pending = "";
         await callWithPageToken("terminal.write", { terminalId, data }).catch(
-          () => {},
+          (error) => {
+            if (
+              error instanceof RpcClientError &&
+              error.code === RPC_ERROR.notFound
+            )
+              lost();
+          },
         );
       }
       writing = false;
@@ -118,6 +129,16 @@ export function TerminalPanel({
       if (!opened) early.push(event);
       else if (event.terminalId === terminalId) receive(event);
     });
+    let ownConnection: string | null = null;
+    // 接続が切れるか変わると、サーバーはこのターミナルを閉じている。終わりのイベントは届かない
+    const lost = () => {
+      if (!terminalId) return;
+      terminalId = null;
+      setStatus("exited");
+    };
+    const offConnection = onConnectionChange((id) => {
+      if (ownConnection !== null && id !== ownConnection) lost();
+    });
     const observer = new ResizeObserver(() => view?.fit());
 
     (async () => {
@@ -130,6 +151,7 @@ export function TerminalPanel({
         view = created;
         const connectionId = currentConnectionId();
         if (!connectionId) throw new Error("Not connected to tako");
+        ownConnection = connectionId;
         const result = await callWithPageToken("terminal.open", {
           sessionId,
           connectionId,
@@ -170,6 +192,7 @@ export function TerminalPanel({
     return () => {
       disposed = true;
       off();
+      offConnection();
       observer.disconnect();
       if (terminalId)
         callWithPageToken("terminal.close", { terminalId }).catch(() => {});

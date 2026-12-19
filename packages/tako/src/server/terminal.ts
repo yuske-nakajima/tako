@@ -51,16 +51,17 @@ interface OpenTerminal {
 /** vim や ssh のように対話の要るコマンドのために、セッションの cwd で PTY を開く。 */
 export class TerminalManager {
   readonly #load: () => Promise<PtyModule | null>;
-  readonly #publish: (event: ServerEvent) => void;
+  readonly #send: (connectionId: string, event: ServerEvent) => void;
   readonly #terminals = new Map<string, OpenTerminal>();
   #module: Promise<PtyModule | null> | null = null;
 
   constructor(options: {
     load?: () => Promise<PtyModule | null>;
-    publish: (event: ServerEvent) => void;
+    /** ターミナルを開いた画面の接続にだけ送る。ほかの画面には出力を見せない。 */
+    send: (connectionId: string, event: ServerEvent) => void;
   }) {
     this.#load = options.load ?? loadNodePty;
-    this.#publish = options.publish;
+    this.#send = options.send;
   }
 
   #pty(): Promise<PtyModule | null> {
@@ -72,16 +73,26 @@ export class TerminalManager {
     return (await this.#pty()) !== null;
   }
 
+  /**
+   * @param isAlive node-pty を読み込む間に、画面の接続が切れるかセッションが閉じたかを確かめる
+   */
   async open(
     owner: { sessionId: string; connectionId: string },
     cwd: string,
     size: { cols: number; rows: number },
+    isAlive: () => boolean = () => true,
   ): Promise<string> {
     const module = await this.#pty();
     if (!module)
       throw new CommandError(
         RPC_ERROR.conflict,
         "The terminal is not available on this system",
+      );
+    // 読み込みを待つ間に閉じる契機が過ぎていると、開いたターミナルを閉じる手段がなくなる
+    if (!isAlive())
+      throw new CommandError(
+        RPC_ERROR.notFound,
+        "Session or connection closed",
       );
     const id = randomUUID();
     const pty = module.spawn(defaultShell(), [], {
@@ -92,12 +103,13 @@ export class TerminalManager {
       env: process.env,
     });
     this.#terminals.set(id, { ...owner, pty });
+    const send = (event: ServerEvent) => this.#send(owner.connectionId, event);
     pty.onData((data) =>
-      this.#publish({ type: "terminal", terminalId: id, data, exitCode: null }),
+      send({ type: "terminal", terminalId: id, data, exitCode: null }),
     );
     pty.onExit(({ exitCode }) => {
       this.#terminals.delete(id);
-      this.#publish({ type: "terminal", terminalId: id, data: "", exitCode });
+      send({ type: "terminal", terminalId: id, data: "", exitCode });
     });
     return id;
   }

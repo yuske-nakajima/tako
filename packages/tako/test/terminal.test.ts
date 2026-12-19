@@ -43,6 +43,7 @@ class FakePty implements Pty {
 function setup() {
   const ptys: { pty: FakePty; cwd: string }[] = [];
   const events: ServerEvent[] = [];
+  const sent: string[] = [];
   const module: PtyModule = {
     spawn: (_file, _args, options) => {
       const pty = new FakePty(options.cols, options.rows);
@@ -52,9 +53,12 @@ function setup() {
   };
   const terminals = new TerminalManager({
     load: async () => module,
-    publish: (event) => events.push(event),
+    send: (connectionId, event) => {
+      sent.push(connectionId);
+      events.push(event);
+    },
   });
-  return { ptys, events, terminals };
+  return { ptys, events, sent, terminals };
 }
 
 let manager: TerminalManager | null = null;
@@ -111,7 +115,7 @@ describe("TerminalManager", () => {
   it("PTY を読み込めないときは、開けないことを返す", async () => {
     const terminals = new TerminalManager({
       load: async () => null,
-      publish: () => {},
+      send: () => {},
     });
     expect(await terminals.available()).toBe(false);
     await expect(
@@ -128,7 +132,7 @@ describe("TerminalManager", () => {
     const events: ServerEvent[] = [];
     const terminals = new TerminalManager({
       load: async () => module,
-      publish: (event) => events.push(event),
+      send: (_connectionId, event) => events.push(event),
     });
     manager = terminals;
     const id = await terminals.open(
@@ -170,5 +174,30 @@ describe("TerminalManager", () => {
     });
     terminals.closeForConnection("a");
     expect(ptys.map(({ pty }) => pty.killed)).toEqual([true, false]);
+  });
+
+  it("出力は、開いた画面の接続にだけ送る", async () => {
+    const { ptys, sent, terminals } = setup();
+    manager = terminals;
+    await terminals.open({ sessionId: "s1", connectionId: "a" }, "/a", {
+      cols: 80,
+      rows: 24,
+    });
+    ptys[0]?.pty.output("secret");
+    expect(sent).toEqual(["a"]);
+  });
+
+  it("読み込みを待つ間に画面かセッションが閉じたら、開かない", async () => {
+    const { ptys, terminals } = setup();
+    manager = terminals;
+    await expect(
+      terminals.open(
+        { sessionId: "s1", connectionId: "a" },
+        "/a",
+        { cols: 80, rows: 24 },
+        () => false,
+      ),
+    ).rejects.toThrow(/closed/);
+    expect(ptys).toEqual([]);
   });
 });

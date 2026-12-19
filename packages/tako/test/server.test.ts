@@ -67,7 +67,7 @@ beforeEach(async () => {
       sdk,
       terminals: new TerminalManager({
         load: async () => null,
-        publish: (event) => events.publish(event),
+        send: (connectionId, event) => events.sendTo(connectionId, event),
       }),
       isConnected: (connectionId) => events.has(connectionId),
       pageToken: PAGE_TOKEN,

@@ -147,6 +147,7 @@ export function createCommands(context: CommandContext): Commands {
           { sessionId, connectionId },
           sessions.cwdOf(sessionId),
           { cols, rows },
+          () => context.isConnected(connectionId) && sessions.isOpen(sessionId),
         ),
       };
     },

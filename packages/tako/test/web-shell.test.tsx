@@ -14,7 +14,10 @@ import { installFakeServer } from "../src/web/catalog/fakeServer.js";
 import type { CallRecord } from "../src/web/catalog/messages.js";
 import { sampleSnapshot } from "../src/web/catalog/samples.js";
 import { SessionPane } from "../src/web/SessionPane.js";
-import { dispatchServerEvent } from "../src/web/server-events.js";
+import {
+  connectionLost,
+  dispatchServerEvent,
+} from "../src/web/server-events.js";
 import { callWithPageToken, forgetPageToken } from "../src/web/shell-auth.js";
 import {
   type CreateTerminalView,
@@ -291,6 +294,54 @@ describe("ターミナル", () => {
     release();
     await waitFor(() => expect(received.join("")).toBe("ls -la\r"));
     expect(received).toEqual(["l", "s -la\r"]);
+  });
+});
+
+describe("ターミナルと接続", () => {
+  it("画面の接続が切れたら、シェルが終わったことを示す", async () => {
+    server.use({
+      "terminal.open": () => ({ terminalId: "t1" }),
+      "terminal.close": () => ({ ok: true }),
+    });
+    render(
+      <TerminalPanel
+        sessionId="s1"
+        onClose={() => {}}
+        createView={async () => new FakeView()}
+      />,
+    );
+    await screen.findByText("Terminal");
+    act(() => connectionLost());
+    await screen.findByText("The shell exited.");
+  });
+
+  it("書き込みにターミナルがないと返ったら、シェルが終わったことを示す", async () => {
+    const view = new FakeView();
+    server.use({
+      "terminal.open": () => ({ terminalId: "t1" }),
+      "terminal.write": () => {
+        throw new Error("Terminal not found");
+      },
+      "terminal.close": () => ({ ok: true }),
+    });
+    const fakeFetch = globalThis.fetch;
+    // 偽のサーバーは失敗を conflict の番号で返すので、見つからないの番号に置き換える
+    globalThis.fetch = async (input, init) => {
+      const response = await fakeFetch(input, init);
+      const body = await response.json();
+      if (body.error) body.error.code = -32002;
+      return new Response(JSON.stringify(body));
+    };
+    render(
+      <TerminalPanel
+        sessionId="s1"
+        onClose={() => {}}
+        createView={async () => view}
+      />,
+    );
+    await screen.findByText("Terminal");
+    view.type("x");
+    await screen.findByText("The shell exited.");
   });
 });
 

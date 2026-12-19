@@ -37,6 +37,13 @@ export class EventHub {
     this.#disconnectListeners.add(listener);
   }
 
+  /** 1 つの接続にだけ送る。 */
+  sendTo(connectionId: string, event: ServerEvent): void {
+    for (const [socket, id] of this.#sockets)
+      if (id === connectionId && socket.readyState === OPEN)
+        socket.send(JSON.stringify(event));
+  }
+
   publish(event: ServerEvent): void {
     const data = JSON.stringify(event);
     for (const socket of this.#sockets.keys())

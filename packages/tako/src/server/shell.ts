@@ -1,5 +1,8 @@
 import { spawn } from "node:child_process";
 
+/** シェルが終わってから、裏に残ったプロセスの出力を待つ時間。 */
+const SHELL_DRAIN_MS = 200;
+
 /** 止める操作で SIGTERM を送ってから、SIGKILL を送るまでの時間。 */
 export const SHELL_KILL_DELAY_MS = 2_000;
 
@@ -35,9 +38,11 @@ export const runShell: ShellRunner = (command, cwd, handlers) => {
   child.stdout.on("data", (text: string) => handlers.onOutput("stdout", text));
   child.stderr.on("data", (text: string) => handlers.onOutput("stderr", text));
   let exited = false;
+  let killTimer: NodeJS.Timeout | null = null;
   const exit = (code: number | null) => {
     if (exited) return;
     exited = true;
+    if (killTimer) clearTimeout(killTimer);
     handlers.onExit(code);
   };
   child.on("error", (error) => {
@@ -45,6 +50,16 @@ export const runShell: ShellRunner = (command, cwd, handlers) => {
     exit(null);
   });
   child.on("close", (code) => exit(code));
+  // close は出力の管を持つ全員が終わるまで来ない。`cmd &` で裏に残したプロセスが
+  // 管を持ち続けても、シェルが終わったら、残りの出力を少し待ってから終わりにする
+  child.on("exit", (code) => {
+    setTimeout(() => {
+      if (exited) return;
+      child.stdout.destroy();
+      child.stderr.destroy();
+      exit(code);
+    }, SHELL_DRAIN_MS).unref();
+  });
   const signal = (name: NodeJS.Signals) => {
     if (exited || child.pid === undefined) return;
     try {
@@ -54,10 +69,6 @@ export const runShell: ShellRunner = (command, cwd, handlers) => {
       // 止める前に終わっていた
     }
   };
-  let killTimer: NodeJS.Timeout | null = null;
-  child.on("close", () => {
-    if (killTimer) clearTimeout(killTimer);
-  });
   return {
     stop() {
       // SIGTERM を無視するコマンドも、待ってから SIGKILL で止める。2 回目はすぐに止める
