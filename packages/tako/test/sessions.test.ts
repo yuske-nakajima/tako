@@ -230,10 +230,60 @@ describe("ツールと許可の確認", () => {
     expect(manager.activity(sessionId)).toEqual({
       launches: 1,
       permissionsAsked: 0,
+      viewed: false,
     });
     void query.ask("Bash", { command: "ls" }, "t1");
     await settle();
     expect(manager.activity(sessionId).permissionsAsked).toBe(1);
+    await manager.get(sessionId, { view: false });
+    expect(manager.activity(sessionId).viewed).toBe(false);
+    await manager.get(sessionId);
+    expect(manager.activity(sessionId).viewed).toBe(true);
+
+    sdk.sessions = [
+      { sessionId, summary: "x", lastModified: 1, cwd: directory },
+    ];
+    await manager.close(sessionId);
+    await settle();
+    await manager.resume(sessionId);
+    expect(manager.activity(sessionId).launches).toBe(2);
+  });
+
+  it("閉じる直前の様子を知らせ、閉じたあとの知らせより大きい番号で再開する", async () => {
+    const { sessionId, query } = await start();
+    query.emit(assistantText("u1", "m1", "done"));
+    query.emit(success);
+    await settle();
+    const closed: string[] = [];
+    manager.onClose((id, snapshot) =>
+      closed.push(`${id}:${snapshot.state.status}`),
+    );
+    sdk.sessions = [
+      { sessionId, summary: "x", lastModified: 1, cwd: directory },
+    ];
+    await manager.close(sessionId);
+    await settle();
+    expect(closed).toEqual([`${sessionId}:idle`]);
+    const last = events
+      .filter((event) => event.type === "session")
+      .map((event) => event.seq)
+      .at(-1);
+    await manager.resume(sessionId);
+    expect((await manager.get(sessionId)).seq).toBeGreaterThan(last ?? 0);
+  });
+
+  it("定期実行の回は、過去の一覧から外し、開き直しても予定のツールで動かす", async () => {
+    sdk.sessions = [
+      { sessionId: "run-1", summary: "run", lastModified: 2, cwd: directory },
+      { sessionId: "mine", summary: "mine", lastModified: 1, cwd: directory },
+    ];
+    manager.setScheduledSessions(() => new Map([["run-1", ["Read"]]]));
+    expect((await manager.list()).past.map((item) => item.id)).toEqual([
+      "mine",
+    ]);
+    const created = sdk.nextQuery();
+    await manager.resume("run-1");
+    expect((await created).options.tools).toEqual(["Read"]);
   });
 
   it("拒否したツールは、結果が失敗でも拒否として示す", async () => {

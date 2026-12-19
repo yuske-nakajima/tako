@@ -64,10 +64,10 @@ class Session {
   /** 利用者が閉じた。再開の途中で閉じたときに、あとから起動しない。 */
   closed = false;
   historyLoaded = false;
-  /** プロセスを起動した回数。利用者が開き直したかを、定期実行が見分ける。 */
-  launches = 0;
   /** このプロセスで許可を求めた回数。 */
   permissionsAsked = 0;
+  /** 画面がこのセッションを開いた。 */
+  viewed = false;
   /** 読み込み中の履歴。同時に読み込んで、あとから終わった読み込みが会話を上書きしないようにする。 */
   historyLoading: Promise<void> | null = null;
   seq = 0;
@@ -173,6 +173,18 @@ function notFound(): CommandError {
  * tako で開いたセッションを持ち、SDK の query を生かし続ける。
  * 画面を閉じてもセッションは続き、状態の変化はイベントで画面に送る。
  */
+/** 過去のセッションの一覧に並べる数。 */
+const PAST_LIMIT = 50;
+
+export interface SessionActivity {
+  /** プロセスを起動した回数。閉じて再開しても数え続ける。 */
+  launches: number;
+  /** いまのプロセスで許可を求めた回数。 */
+  permissionsAsked: number;
+  /** 画面が開いた。 */
+  viewed: boolean;
+}
+
 export class SessionManager {
   readonly #options: SessionManagerOptions;
   readonly #sessions = new Map<string, Session>();
@@ -183,6 +195,13 @@ export class SessionManager {
    * 開いたままの画面が新しいイベントを古いものとして捨てないようにする。
    */
   readonly #closedSeq = new Map<string, number>();
+  /** セッションの id ごとの、プロセスを起動した回数。閉じて再開しても数え続ける。 */
+  readonly #launches = new Map<string, number>();
+  readonly #closeListeners = new Set<
+    (sessionId: string, snapshot: SessionSnapshot) => void
+  >();
+  /** 定期実行の回のセッションと、その予定の使えるツール。 */
+  #scheduled: () => ReadonlyMap<string, string[] | null> = () => new Map();
   #saving: Promise<void> = Promise.resolve();
   /** tako の停止で止めている。確認待ちを、次の起動のために記録に残す。 */
   #shuttingDown = false;
@@ -228,6 +247,8 @@ export class SessionManager {
   ): void {
     if (entries.length === 0 && !state && !reset) return;
     session.seq += 1;
+    // 閉じたあとに届いた終わりの知らせも数え、再開したときの番号を下げない
+    if (session.closed) this.#closedSeq.set(session.id, session.seq);
     this.#options.publish({
       type: "session",
       sessionId: session.id,
@@ -256,7 +277,7 @@ export class SessionManager {
   ): void {
     const inbox = new Inbox<AgentUserMessage>();
     session.inbox = inbox;
-    session.launches += 1;
+    this.#launches.set(session.id, (this.#launches.get(session.id) ?? 0) + 1);
     session.permissionsAsked = 0;
     session.closing = false;
     session.problem = null;
@@ -429,7 +450,8 @@ export class SessionManager {
         forkOf: null,
         permissionMode: "default",
         settingSources: DEFAULT_SETTING_SOURCES,
-        tools: null,
+        // 定期実行の回は、開き直しても予定のツールに絞ったまま続ける
+        tools: this.#scheduled().get(sessionId) ?? null,
         permissions: [],
       }),
     );
@@ -453,23 +475,45 @@ export class SessionManager {
   }
 
   /** 定期実行が、終わった回のセッションを閉じてよいか見分けるための数。 */
-  activity(sessionId: string): { launches: number; permissionsAsked: number } {
+  activity(sessionId: string): SessionActivity {
     const session = this.#get(sessionId);
     return {
-      launches: session.launches,
+      launches: this.#launches.get(sessionId) ?? 0,
       permissionsAsked: session.permissionsAsked,
+      viewed: session.viewed,
     };
   }
 
-  async get(sessionId: string): Promise<SessionSnapshot> {
-    const session = this.#get(sessionId);
-    if (!session.historyLoaded) await this.#loadHistory(session);
+  /** 定期実行の回のセッションを、過去の一覧から外し、開き直したときのツールを決める。 */
+  setScheduledSessions(
+    scheduled: () => ReadonlyMap<string, string[] | null>,
+  ): void {
+    this.#scheduled = scheduled;
+  }
+
+  /** 閉じる直前の様子を知らせる。 */
+  onClose(listener: (sessionId: string, snapshot: SessionSnapshot) => void) {
+    this.#closeListeners.add(listener);
+  }
+
+  #snapshot(session: Session): SessionSnapshot {
     return {
       summary: session.summary(),
       state: session.state(),
       entries: session.transcript.entries(),
       seq: session.seq,
     };
+  }
+
+  /** @param options.view false なら、画面が開いたものとして数えない */
+  async get(
+    sessionId: string,
+    { view = true }: { view?: boolean } = {},
+  ): Promise<SessionSnapshot> {
+    const session = this.#get(sessionId);
+    if (view) session.viewed = true;
+    if (!session.historyLoaded) await this.#loadHistory(session);
+    return this.#snapshot(session);
   }
 
   #sendTo(session: Session, text: string): void {
@@ -595,6 +639,14 @@ export class SessionManager {
 
   async close(sessionId: string): Promise<void> {
     const session = this.#get(sessionId);
+    const snapshot = this.#snapshot(session);
+    for (const listener of this.#closeListeners) {
+      try {
+        listener(sessionId, snapshot);
+      } catch (error) {
+        this.#options.logError(error);
+      }
+    }
     session.closing = true;
     session.closed = true;
     this.#closedSeq.set(session.id, session.seq);
@@ -615,8 +667,14 @@ export class SessionManager {
     );
     let past: PastSession[] = [];
     try {
-      past = (await this.#options.sdk.listSessions())
-        .filter((info) => !this.#sessions.has(info.sessionId))
+      const scheduled = this.#scheduled();
+      past = (await this.#options.sdk.listSessions(PAST_LIMIT + scheduled.size))
+        .filter(
+          (info) =>
+            !this.#sessions.has(info.sessionId) &&
+            !scheduled.has(info.sessionId),
+        )
+        .slice(0, PAST_LIMIT)
         .map((info) => ({
           id: info.sessionId,
           cwd: info.cwd,

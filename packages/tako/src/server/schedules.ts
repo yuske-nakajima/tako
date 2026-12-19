@@ -15,7 +15,7 @@ import {
 import { CommandError } from "./command-error.js";
 import { nextRunAfter } from "./schedule-time.js";
 import { writeJsonFile } from "./session-store.js";
-import { DEFAULT_SETTING_SOURCES } from "./sessions.js";
+import { DEFAULT_SETTING_SOURCES, type SessionActivity } from "./sessions.js";
 
 /** 1 つの予定に残す、新しい順の回の数。 */
 export const SCHEDULE_RUN_LIMIT = 20;
@@ -34,9 +34,12 @@ export interface ScheduleSessions {
     tools: string[] | null;
     title: string;
   }): Promise<string>;
-  get(sessionId: string): Promise<SessionSnapshot>;
-  activity(sessionId: string): { launches: number; permissionsAsked: number };
+  get(sessionId: string, options: { view: false }): Promise<SessionSnapshot>;
+  activity(sessionId: string): SessionActivity;
   close(sessionId: string): Promise<void>;
+  onClose(
+    listener: (sessionId: string, snapshot: SessionSnapshot) => void,
+  ): void;
 }
 
 export interface ScheduleManagerOptions {
@@ -123,6 +126,9 @@ export class ScheduleManager {
     options: ScheduleManagerOptions,
   ): Promise<ScheduleManager> {
     const manager = new ScheduleManager(options);
+    options.sessions.onClose((sessionId, snapshot) =>
+      manager.#sessionClosed(sessionId, snapshot),
+    );
     const now = manager.#now();
     for (const schedule of await manager.#read()) {
       // tako が止まっていた間に過ぎた回は、後から動かさない
@@ -210,6 +216,48 @@ export class ScheduleManager {
 
   list(): Schedule[] {
     return [...this.#schedules.values()];
+  }
+
+  /** 記録に残る回のセッションと、その予定の使えるツール。 */
+  scheduledSessions(): Map<string, string[] | null> {
+    const sessions = new Map<string, string[] | null>();
+    for (const schedule of this.#schedules.values())
+      for (const run of schedule.runs)
+        if (run.sessionId) sessions.set(run.sessionId, schedule.tools);
+    return sessions;
+  }
+
+  /** 利用者がセッションを先に閉じた。閉じる直前の様子で、回を締める。 */
+  #sessionClosed(sessionId: string, snapshot: SessionSnapshot): void {
+    const run = [...this.#schedules.values()]
+      .flatMap((schedule) => schedule.runs)
+      .find((item) => item.sessionId === sessionId && isActive(item));
+    if (!run) return;
+    this.#launches.delete(run.id);
+    if (!this.#settle(run, snapshot)) {
+      run.status = "failed";
+      run.reason = "The session was closed before it finished";
+    }
+    void this.#changed().catch((error) => this.#options.logError(error));
+  }
+
+  /**
+   * 終わったターンなら、結果を記録する。
+   * @returns 終わっていたか
+   */
+  #settle(run: ScheduleRun, snapshot: SessionSnapshot): boolean {
+    const { state } = snapshot;
+    if (
+      state.status !== "idle" ||
+      state.tasks.length > 0 ||
+      state.permissions.some((request) => !request.stale)
+    )
+      return false;
+    const failure = state.problem?.message ?? turnError(snapshot);
+    run.status = failure ? "failed" : "done";
+    run.reason = failure;
+    run.result = lastReply(snapshot);
+    return true;
   }
 
   async create(
@@ -398,11 +446,14 @@ export class ScheduleManager {
   async #follow(run: ScheduleRun): Promise<boolean> {
     if (!run.sessionId) return false;
     let snapshot: SessionSnapshot;
-    let activity: { launches: number; permissionsAsked: number };
+    let activity: SessionActivity;
     try {
-      snapshot = await this.#options.sessions.get(run.sessionId);
+      snapshot = await this.#options.sessions.get(run.sessionId, {
+        view: false,
+      });
       activity = this.#options.sessions.activity(run.sessionId);
     } catch {
+      // 閉じたときの様子は #sessionClosed が記録する。ここに来るのは、それより前に消えたとき
       this.#launches.delete(run.id);
       run.status = "failed";
       run.reason = "The session was closed before it finished";
@@ -417,27 +468,27 @@ export class ScheduleManager {
     }
     const { state } = snapshot;
     const before = run.status;
-    const failure = state.problem?.message ?? turnError(snapshot);
     if (state.permissions.some((request) => !request.stale)) {
       run.status = "waiting";
     } else if (state.status === "running" || state.tasks.length > 0) {
       // 裏で動いている作業が残るうちは、終わったとみなさない
       run.status = "running";
-    } else if (state.status === "idle") {
-      run.status = failure ? "failed" : "done";
-      run.reason = failure;
-      run.result = lastReply(snapshot);
-      // 終わった回のプロセスは残さない。会話は、過去のセッションの一覧から開ける。
-      // 確認に答えたり話しかけたりした会話は、利用者が閉じるまで残す
-      if (activity.permissionsAsked === 0 && !userJoined(snapshot))
+    } else if (this.#settle(run, snapshot)) {
+      this.#launches.delete(run.id);
+      // 終わった回のプロセスは残さない。会話は、定期実行の一覧から開ける。
+      // 画面で開いたり、確認に答えたり、話しかけたりした会話は、利用者が閉じるまで残す
+      const joined =
+        activity.viewed ||
+        activity.permissionsAsked > 0 ||
+        userJoined(snapshot);
+      if (!joined)
         await this.#options.sessions.close(run.sessionId).catch((error) => {
           this.#options.logError(error);
         });
-      this.#launches.delete(run.id);
     } else {
       this.#launches.delete(run.id);
       run.status = "failed";
-      run.reason = failure ?? "The session stopped";
+      run.reason = state.problem?.message ?? "The session stopped";
     }
     return run.status !== before || !isActive(run);
   }

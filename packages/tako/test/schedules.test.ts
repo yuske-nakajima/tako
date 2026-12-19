@@ -65,6 +65,7 @@ interface FakeRun {
   extra: Entry[];
   launches: number;
   permissionsAsked: number;
+  viewed: boolean;
   closed: boolean;
 }
 
@@ -76,6 +77,50 @@ let events: ServerEvent[];
 let errors: unknown[];
 let failStart: Error | null;
 let manager: ScheduleManager;
+let closeListeners: ((sessionId: string, snapshot: SessionSnapshot) => void)[];
+
+function snapshotOf(run: FakeRun): SessionSnapshot {
+  return {
+    summary: {
+      id: run.id,
+      cwd: run.params.cwd,
+      title: run.params.title,
+      status: run.state.status ?? "running",
+      waiting: false,
+      forkOf: null,
+    },
+    state: {
+      status: "running",
+      problem: null,
+      permissionMode: "default",
+      permissions: [],
+      tasks: [],
+      ...run.state,
+    },
+    entries: [
+      { kind: "user", id: "u0", text: run.params.prompt },
+      ...(run.reply
+        ? [
+            {
+              kind: "assistant" as const,
+              id: "a1",
+              text: run.reply,
+              streaming: false,
+              messageId: "m1",
+            },
+          ]
+        : []),
+      ...run.extra,
+    ],
+    seq: 0,
+  };
+}
+
+/** 利用者が画面から閉じる。 */
+function closeByUser(run: FakeRun): void {
+  for (const listener of closeListeners) listener(run.id, snapshotOf(run));
+  run.closed = true;
+}
 
 const sessions: ScheduleSessions = {
   async start(params) {
@@ -88,6 +133,7 @@ const sessions: ScheduleSessions = {
       extra: [],
       launches: 1,
       permissionsAsked: 0,
+      viewed: false,
       closed: false,
     };
     started.push(run);
@@ -96,50 +142,23 @@ const sessions: ScheduleSessions = {
   async get(sessionId) {
     const run = started.find((item) => item.id === sessionId);
     if (!run || run.closed) throw new Error("Session not found");
-    const snapshot: SessionSnapshot = {
-      summary: {
-        id: run.id,
-        cwd: run.params.cwd,
-        title: run.params.title,
-        status: run.state.status ?? "running",
-        waiting: false,
-        forkOf: null,
-      },
-      state: {
-        status: "running",
-        problem: null,
-        permissionMode: "default",
-        permissions: [],
-        tasks: [],
-        ...run.state,
-      },
-      entries: [
-        { kind: "user", id: "u0", text: run.params.prompt },
-        ...(run.reply
-          ? [
-              {
-                kind: "assistant" as const,
-                id: "a1",
-                text: run.reply,
-                streaming: false,
-                messageId: "m1",
-              },
-            ]
-          : []),
-        ...run.extra,
-      ],
-      seq: 0,
-    };
-    return snapshot;
+    return snapshotOf(run);
   },
   activity(sessionId) {
     const run = started.find((item) => item.id === sessionId);
     if (!run || run.closed) throw new Error("Session not found");
-    return { launches: run.launches, permissionsAsked: run.permissionsAsked };
+    return {
+      launches: run.launches,
+      permissionsAsked: run.permissionsAsked,
+      viewed: run.viewed,
+    };
   },
   async close(sessionId) {
     const run = started.find((item) => item.id === sessionId);
-    if (run) run.closed = true;
+    if (run) closeByUser(run);
+  },
+  onClose(listener) {
+    closeListeners.push(listener);
   },
 };
 
@@ -170,6 +189,7 @@ beforeEach(async () => {
   events = [];
   errors = [];
   failStart = null;
+  closeListeners = [];
   manager = await create();
 });
 
@@ -302,13 +322,54 @@ describe("ScheduleManager", () => {
     });
   });
 
-  it("利用者が先に閉じた回を、失敗として記録する", async () => {
+  it("利用者が途中で閉じた回は失敗、終わってから閉じた回は結果を残す", async () => {
+    await manager.create({
+      ...DAILY,
+      frequency: { kind: "interval", minutes: 30 },
+    });
+    now = local(2026, 12, 16, 8, 30);
+    await manager.tick();
+    const [midway] = started;
+    if (!midway) throw new Error("no run");
+    closeByUser(midway);
+    expect(manager.list()[0]?.runs[0]).toMatchObject({
+      status: "failed",
+      reason: "The session was closed before it finished",
+    });
+
+    now = local(2026, 12, 16, 9, 0);
+    await manager.tick();
+    const [, finished] = started;
+    if (!finished) throw new Error("no run");
+    finished.state = { status: "idle" };
+    finished.reply = "All green.";
+    closeByUser(finished);
+    expect(manager.list()[0]?.runs[0]).toMatchObject({
+      status: "done",
+      result: "All green.",
+    });
+  });
+
+  it("画面で開いた回は、終わってもセッションを閉じない", async () => {
     await manager.create(DAILY);
     now = local(2026, 12, 16, 9, 0);
     await manager.tick();
-    if (started[0]) started[0].closed = true;
+    const [run] = started;
+    if (!run) throw new Error("no run");
+    run.viewed = true;
+    run.state = { status: "idle" };
     await manager.tick();
-    expect(manager.list()[0]?.runs[0]?.status).toBe("failed");
+    expect(manager.list()[0]?.runs[0]?.status).toBe("done");
+    expect(run.closed).toBe(false);
+  });
+
+  it("回のセッションと予定のツールを、セッションの管理に渡す", async () => {
+    await manager.create(DAILY);
+    now = local(2026, 12, 16, 9, 0);
+    await manager.tick();
+    expect(manager.scheduledSessions()).toEqual(
+      new Map([["s1", ["Read", "Bash"]]]),
+    );
   });
 
   it("止めた予定は動かさず、すぐ動かす操作は前の回が終わるまで断る", async () => {

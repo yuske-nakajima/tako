@@ -107,6 +107,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     publish: (event) => events.publish(event),
     logError: (error) => console.error(error),
   });
+  sessions.setScheduledSessions(() => schedules.scheduledSessions());
   const app = await createApp({
     events,
     webRoot:

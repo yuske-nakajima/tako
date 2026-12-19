@@ -72,7 +72,8 @@ export interface AgentSdk {
     prompt: AsyncIterable<AgentUserMessage>,
     options: AgentQueryOptions,
   ): AgentQuery;
-  listSessions(): Promise<AgentSessionInfo[]>;
+  /** 新しい順に、limit 件まで。 */
+  listSessions(limit: number): Promise<AgentSessionInfo[]>;
   /** 一覧の件数の上限によらず、id で探す。 */
   findSession(sessionId: string): Promise<AgentSessionInfo | null>;
   getSessionMessages(
@@ -88,19 +89,38 @@ export interface AgentSdk {
   findExecutable(): Promise<string | null>;
 }
 
-const EXECUTABLE_NAMES =
-  process.platform === "win32" ? ["claude.exe", "claude.cmd"] : ["claude"];
+/**
+ * npm で入れた Windows の claude は claude.cmd で、Node の spawn は .cmd を shell なしで起動できない。
+ * 同じディレクトリーにある、npm が入れた本体の JavaScript を使う。
+ */
+const NPM_CLAUDE_ENTRY = path.join(
+  "node_modules",
+  "@anthropic-ai",
+  "claude-code",
+  "cli.js",
+);
 
 /** PATH から claude を探す。tako は claude を同梱しないので、利用者が入れたものだけを使う。 */
 export async function findClaudeExecutable(
   searchPath = process.env.PATH ?? "",
+  platform: NodeJS.Platform = process.platform,
 ): Promise<string | null> {
-  for (const directory of searchPath.split(path.delimiter)) {
+  const delimiter = platform === "win32" ? ";" : ":";
+  const candidates = (directory: string) =>
+    platform === "win32"
+      ? [
+          path.join(directory, "claude.exe"),
+          path.join(directory, NPM_CLAUDE_ENTRY),
+        ]
+      : [path.join(directory, "claude")];
+  for (const directory of searchPath.split(delimiter)) {
     if (!directory) continue;
-    for (const name of EXECUTABLE_NAMES) {
-      const candidate = path.join(directory, name);
+    for (const candidate of candidates(directory)) {
       try {
-        await access(candidate, constants.X_OK);
+        await access(
+          candidate,
+          candidate.endsWith(".js") ? constants.R_OK : constants.X_OK,
+        );
         return candidate;
       } catch {}
     }
@@ -191,8 +211,8 @@ export function createAgentSdk(): AgentSdk {
         },
       };
     },
-    async listSessions() {
-      const sessions = await (await load()).listSessions({ limit: 50 });
+    async listSessions(limit) {
+      const sessions = await (await load()).listSessions({ limit });
       return sessions.map((session) => ({
         sessionId: session.sessionId,
         summary: session.customTitle ?? session.summary,

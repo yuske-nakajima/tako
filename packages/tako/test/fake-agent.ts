@@ -143,8 +143,8 @@ export function createFakeSdk(): FakeSdk {
         waiting = resolve;
       });
     },
-    async listSessions() {
-      return sdk.sessions;
+    async listSessions(limit) {
+      return sdk.sessions.slice(0, limit);
     },
     async findSession(sessionId) {
       return sdk.sessions.find((item) => item.sessionId === sessionId) ?? null;
