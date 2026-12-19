@@ -78,7 +78,7 @@ class Session {
    * 動かしたすべての `!`。`cmd &` で裏に残したプロセスは、シェルが終わったあとも
    * 同じプロセスグループに残るので、閉じるときと tako を止めるときにまとめて止める。
    */
-  readonly shellGroups: ShellRun[] = [];
+  shellGroups: ShellRun[] = [];
   historyLoaded = false;
   /** このプロセスで許可を求めた回数。 */
   permissionsAsked = 0;
@@ -205,6 +205,14 @@ export interface SessionActivity {
   viewed: boolean;
 }
 
+/** 定期実行の回のセッション。 */
+export interface ScheduledSessions {
+  /** 定期実行の画面から開ける回のセッション。過去の一覧に並べない。 */
+  listed: ReadonlySet<string>;
+  /** 回のセッションとその枝の、使えるツール。開き直したときに絞る。 */
+  tools: ReadonlyMap<string, string[] | null>;
+}
+
 export class SessionManager {
   readonly #options: SessionManagerOptions;
   readonly #sessions = new Map<string, Session>();
@@ -220,8 +228,13 @@ export class SessionManager {
   readonly #closeListeners = new Set<
     (sessionId: string, snapshot: SessionSnapshot) => void
   >();
-  /** 定期実行の回のセッションと、その予定の使えるツール。 */
-  #scheduled: () => ReadonlyMap<string, string[] | null> = () => new Map();
+  #scheduled: () => ScheduledSessions = () => ({
+    listed: new Set(),
+    tools: new Map(),
+  });
+  readonly #forkListeners = new Set<
+    (sourceId: string, forkId: string) => void
+  >();
   #saving: Promise<void> = Promise.resolve();
   /** tako の停止で止めている。確認待ちを、次の起動のために記録に残す。 */
   #shuttingDown = false;
@@ -266,6 +279,8 @@ export class SessionManager {
     { state = false, reset = false } = {},
   ): void {
     if (entries.length === 0 && !state && !reset) return;
+    // 閉じてすぐ開き直すと、古いプロセスの残りの知らせが、新しいセッションと番号を取り合う
+    if (session.closed && this.#sessions.has(session.id)) return;
     session.seq += 1;
     // 閉じたあとに届いた終わりの知らせも数え、再開したときの番号を下げない
     if (session.closed) this.#closedSeq.set(session.id, session.seq);
@@ -470,8 +485,8 @@ export class SessionManager {
         forkOf: null,
         permissionMode: "default",
         settingSources: DEFAULT_SETTING_SOURCES,
-        // 定期実行の回は、開き直しても予定のツールに絞ったまま続ける
-        tools: this.#scheduled().get(sessionId) ?? null,
+        // 定期実行の回とその枝は、開き直しても回のツールに絞ったまま続ける
+        tools: this.#scheduled().tools.get(sessionId) ?? null,
         permissions: [],
       }),
     );
@@ -505,10 +520,13 @@ export class SessionManager {
   }
 
   /** 定期実行の回のセッションを、過去の一覧から外し、開き直したときのツールを決める。 */
-  setScheduledSessions(
-    scheduled: () => ReadonlyMap<string, string[] | null>,
-  ): void {
+  setScheduledSessions(scheduled: () => ScheduledSessions): void {
     this.#scheduled = scheduled;
+  }
+
+  /** 枝を作ったことを知らせる。 */
+  onFork(listener: (sourceId: string, forkId: string) => void) {
+    this.#forkListeners.add(listener);
   }
 
   /** 閉じる直前の様子を知らせる。 */
@@ -635,6 +653,13 @@ export class SessionManager {
       tools: source.tools,
       permissions: [],
     });
+    for (const listener of this.#forkListeners) {
+      try {
+        listener(source.id, forkId);
+      } catch (error) {
+        this.#options.logError(error);
+      }
+    }
     return this.#relaunch(session);
   }
 
@@ -681,7 +706,7 @@ export class SessionManager {
     session.closing = true;
     session.closed = true;
     this.#closedSeq.set(session.id, session.seq);
-    for (const run of session.shellGroups) run.stop();
+    for (const run of session.shellGroups) if (!run.gone) run.stop();
     session.shells.clear();
     session.inbox?.end();
     session.query?.close();
@@ -733,7 +758,10 @@ export class SessionManager {
           update({ status: stopped ? "stopped" : "exited", exitCode });
       },
     });
-    session.shellGroups.push(run);
+    session.shellGroups = [
+      ...session.shellGroups.filter((group) => !group.gone),
+      run,
+    ];
     if (current().status === "running") session.shells.set(id, run);
     return id;
   }
@@ -768,12 +796,11 @@ export class SessionManager {
     );
     let past: PastSession[] = [];
     try {
-      const scheduled = this.#scheduled();
-      past = (await this.#options.sdk.listSessions(PAST_LIMIT + scheduled.size))
+      const { listed } = this.#scheduled();
+      past = (await this.#options.sdk.listSessions(PAST_LIMIT + listed.size))
         .filter(
           (info) =>
-            !this.#sessions.has(info.sessionId) &&
-            !scheduled.has(info.sessionId),
+            !this.#sessions.has(info.sessionId) && !listed.has(info.sessionId),
         )
         .slice(0, PAST_LIMIT)
         .map((info) => ({
@@ -794,6 +821,7 @@ export class SessionManager {
     for (const session of this.#sessions.values()) {
       // tako が終わると SIGKILL を待つ時計も止まるので、2 回呼んですぐに止める
       for (const run of session.shellGroups) {
+        if (run.gone) continue;
         run.stop();
         run.stop();
       }

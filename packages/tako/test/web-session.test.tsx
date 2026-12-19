@@ -17,6 +17,7 @@ import {
   sampleSnapshot,
 } from "../src/web/catalog/samples.js";
 import { Markdown } from "../src/web/Markdown.js";
+import { NewSessionForm } from "../src/web/NewSessionForm.js";
 import { PermissionPrompt } from "../src/web/PermissionPrompt.js";
 import { dispatchServerEvent } from "../src/web/server-events.js";
 import { useSession } from "../src/web/useSessions.js";
@@ -163,5 +164,39 @@ describe("Markdown", () => {
     );
     expect(container.querySelector("table")).not.toBeNull();
     expect(container.querySelector("code.hljs")).not.toBeNull();
+  });
+});
+
+describe("新しいセッションの欄", () => {
+  it("始める途中にもう一度送っても、セッションを 1 つだけ始める", async () => {
+    let finish: () => void = () => {};
+    const onStart = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(<NewSessionForm disabled={false} onStart={onStart} />);
+    fireEvent.change(screen.getByLabelText("Directory"), {
+      target: { value: "/srv/projects/example" },
+    });
+    fireEvent.change(screen.getByLabelText("First message"), {
+      target: { value: "hello" },
+    });
+    const form = screen.getByRole("button", { name: "Start" }).closest("form");
+    if (!form) throw new Error("form がない");
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(onStart).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Start" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    await act(async () => finish());
+    expect(screen.getByRole("button", { name: "Start" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect(screen.getByLabelText("First message")).toHaveProperty("value", "");
   });
 });

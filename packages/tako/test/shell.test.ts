@@ -58,6 +58,33 @@ describe.skipIf(process.platform === "win32")("runShell", () => {
       .toBe("gone");
   });
 
+  it("グループが空になったと記録し、そのあとは合図を送らない", async () => {
+    const { handle, exited } = run("echo done");
+    expect(await exited).toBe(0);
+    await expect.poll(() => handle.gone).toBe(true);
+    expect(() => handle.stop()).not.toThrow();
+  });
+
+  it("裏に残したプロセスが動く間は、グループが空になったとしない", async () => {
+    const { handle, exited, output } = run("sleep 30 & echo $!");
+    expect(await exited).toBe(0);
+    expect(handle.gone).toBe(false);
+    handle.stop();
+    handle.stop();
+    const pid = Number(output().stdout.trim());
+    await expect
+      .poll(() => {
+        try {
+          process.kill(pid, 0);
+          return "alive";
+        } catch {
+          return "gone";
+        }
+      })
+      .toBe("gone");
+    await expect.poll(() => handle.gone, { timeout: 5_000 }).toBe(true);
+  });
+
   it("SIGTERM を無視するコマンドも、待ってから止める", async () => {
     const { handle, exited, output } = run(
       "trap '' TERM; echo ready; while true; do sleep 0.1; done",
@@ -67,6 +94,30 @@ describe.skipIf(process.platform === "win32")("runShell", () => {
     handle.stop();
     expect(await exited).toBeNull();
     expect(Date.now() - started).toBeGreaterThanOrEqual(1_500);
+  });
+
+  it("シェルが先に終わっても、SIGTERM を無視する裏のプロセスを待ってから止める", async () => {
+    const { handle, exited, output } = run(
+      "(trap '' TERM; sleep 30) & echo $!; sleep 30",
+    );
+    await expect.poll(() => output().stdout).not.toBe("");
+    const pid = Number(output().stdout.trim());
+    handle.stop();
+    await exited;
+    expect(() => process.kill(pid, 0)).not.toThrow();
+    await expect
+      .poll(
+        () => {
+          try {
+            process.kill(pid, 0);
+            return "alive";
+          } catch {
+            return "gone";
+          }
+        },
+        { timeout: 5_000 },
+      )
+      .toBe("gone");
   });
 
   it("2 回目の停止は、すぐに止める", async () => {

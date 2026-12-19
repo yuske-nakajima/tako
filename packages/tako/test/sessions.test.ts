@@ -27,6 +27,8 @@ interface FakeShell {
   handlers: ShellHandlers;
   stopped: boolean;
   stops: number;
+  /** プロセスグループが空になった。 */
+  gone: boolean;
 }
 let shells: FakeShell[];
 
@@ -37,12 +39,22 @@ async function createManager(): Promise<SessionManager> {
     publish: (event) => events.push(event),
     logError: (error) => errors.push(error),
     runShell: (command, cwd, handlers) => {
-      const shell = { command, cwd, handlers, stopped: false, stops: 0 };
+      const shell: FakeShell = {
+        command,
+        cwd,
+        handlers,
+        stopped: false,
+        stops: 0,
+        gone: false,
+      };
       shells.push(shell);
       return {
         stop: () => {
           shell.stopped = true;
           shell.stops += 1;
+        },
+        get gone() {
+          return shell.gone;
         },
       };
     },
@@ -270,6 +282,31 @@ describe("ツールと許可の確認", () => {
     expect(manager.activity(sessionId).launches).toBe(2);
   });
 
+  it("閉じてすぐ開き直したら、古いプロセスの残りの知らせを送らない", async () => {
+    const { sessionId, query } = await start();
+    sdk.sessions = [
+      { sessionId, summary: "x", lastModified: 1, cwd: directory },
+    ];
+    // 実際の SDK は、閉じたあとも読み終えていない知らせを返しうる
+    query.close = () => {
+      query.closed = true;
+    };
+    await manager.close(sessionId);
+    await manager.resume(sessionId);
+    const seqs = () =>
+      events
+        .filter(
+          (event) => event.type === "session" && event.sessionId === sessionId,
+        )
+        .map((event) => (event.type === "session" ? event.seq : 0));
+    const before = seqs();
+    query.emit(assistantText("u1", "m1", "late"));
+    query.end();
+    await settle();
+    expect(seqs()).toEqual(before);
+    expect((await manager.get(sessionId)).state.status).not.toBe("stopped");
+  });
+
   it("閉じる直前の様子を知らせ、閉じたあとの知らせより大きい番号で再開する", async () => {
     const { sessionId, query } = await start();
     query.emit(assistantText("u1", "m1", "done"));
@@ -298,7 +335,10 @@ describe("ツールと許可の確認", () => {
       { sessionId: "run-1", summary: "run", lastModified: 2, cwd: directory },
       { sessionId: "mine", summary: "mine", lastModified: 1, cwd: directory },
     ];
-    manager.setScheduledSessions(() => new Map([["run-1", ["Read"]]]));
+    manager.setScheduledSessions(() => ({
+      listed: new Set(["run-1"]),
+      tools: new Map([["run-1", ["Read"]]]),
+    }));
     expect((await manager.list()).past.map((item) => item.id)).toEqual([
       "mine",
     ]);
@@ -557,6 +597,14 @@ describe("枝分かれ", () => {
     await manager.close(sessionId);
     expect(manager.branches(fork)).toEqual([]);
   });
+
+  it("枝を作ったことを、元のセッションと枝の id で知らせる", async () => {
+    const { sessionId } = await start();
+    const forks: string[] = [];
+    manager.onFork((source, fork) => forks.push(`${source}>${fork}`));
+    const fork = await manager.fork(sessionId, "h2");
+    expect(forks).toEqual([`${sessionId}>${fork}`]);
+  });
 });
 
 describe("未認証と claude がないとき", () => {
@@ -789,5 +837,15 @@ describe("! コマンド", () => {
     shells[0]?.handlers.onExit(0);
     await manager.close(sessionId);
     expect(shells[0]?.stops).toBe(1);
+  });
+
+  it("空になったプロセスグループには、閉じるときも合図を送らず、記録からも外す", async () => {
+    const { sessionId } = await start();
+    await manager.runShell(sessionId, "ls");
+    shells[0]?.handlers.onExit(0);
+    if (shells[0]) shells[0].gone = true;
+    await manager.runShell(sessionId, "pwd");
+    await manager.close(sessionId);
+    expect(shells.map((shell) => shell.stops)).toEqual([0, 1]);
   });
 });

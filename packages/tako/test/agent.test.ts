@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { findClaudeExecutable } from "../src/server/agent.js";
 
@@ -31,7 +33,7 @@ describe("findClaudeExecutable", () => {
     expect(await findClaudeExecutable(first, "darwin")).toBeNull();
   });
 
-  it("Windows では claude.exe を使い、npm の claude.cmd は隣の本体の JavaScript に置き換える", async () => {
+  it("Windows では claude.exe を使い、npm の claude.cmd は npm が入れた本体に置き換える", async () => {
     const npm = path.join(directory, "npm");
     await executable(path.join(npm, "claude.cmd"));
     expect(await findClaudeExecutable(npm, "win32")).toBeNull();
@@ -41,7 +43,8 @@ describe("findClaudeExecutable", () => {
       "node_modules",
       "@anthropic-ai",
       "claude-code",
-      "cli.js",
+      "bin",
+      "claude.exe",
     );
     await executable(entry);
     expect(await findClaudeExecutable(npm, "win32")).toBe(entry);
@@ -52,4 +55,17 @@ describe("findClaudeExecutable", () => {
       path.join(native, "claude.exe"),
     );
   });
+
+  // CI の Windows のジョブで、npm で入れた本物の claude を探して起動する
+  it.runIf(process.env.TAKO_REAL_CLAUDE === "1")(
+    "PATH にある本物の claude を見つけ、shell なしで起動できる",
+    async () => {
+      const found = await findClaudeExecutable();
+      expect(found).not.toBeNull();
+      const { stdout } = await promisify(execFile)(found as string, [
+        "--version",
+      ]);
+      expect(stdout).toContain("Claude Code");
+    },
+  );
 });

@@ -1,3 +1,5 @@
+/* 値はテーマの変数だけで書く。色の濃淡は color-mix でテーマの色から作る */
+
 body {
   margin: 0;
   background: var(--tako-color-background);
@@ -5,21 +7,24 @@ body {
   font-family: var(--tako-font-sans);
   font-size: var(--tako-font-size-md);
   line-height: var(--tako-line-height-normal);
+  -webkit-font-smoothing: antialiased;
 }
 
-/* 画面の配置と見た目は最小限にとどめ、値はテーマの変数だけで書く */
+/* ---- 配置 ---- */
+
 .app {
   display: grid;
-  grid-template-columns: minmax(240px, 320px) 1fr;
+  grid-template-columns: 18rem minmax(0, 1fr);
   height: 100dvh;
 }
 
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: var(--tako-space-lg);
+  gap: var(--tako-space-xl);
   padding: var(--tako-space-lg);
   overflow-y: auto;
+  background: var(--tako-color-surface);
   border-right: 1px solid var(--tako-color-border);
 }
 
@@ -28,14 +33,9 @@ body {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: var(--tako-space-lg);
 }
 
-.brand {
-  display: flex;
-  align-items: center;
-  gap: var(--tako-space-md);
-}
+/* ---- 文字 ---- */
 
 h1 {
   margin: 0;
@@ -47,7 +47,21 @@ h1 {
 h2 {
   margin: 0;
   font-size: var(--tako-font-size-lg);
+  font-weight: var(--tako-font-weight-bold);
+  line-height: var(--tako-line-height-tight);
+}
+
+h3 {
+  margin: 0;
+  font-size: var(--tako-font-size-md);
+  font-weight: var(--tako-font-weight-bold);
+}
+
+/* 一覧の区切りの見出し */
+.sidebar h2 {
+  font-size: var(--tako-font-size-sm);
   font-weight: var(--tako-font-weight-medium);
+  color: var(--tako-color-text-muted);
 }
 
 p {
@@ -63,6 +77,11 @@ p {
   color: var(--tako-color-danger);
 }
 
+/* 何も開いていないときと読み込み中の文 */
+.main > .muted {
+  margin: auto;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -71,6 +90,8 @@ p {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* ---- 入力 ---- */
 
 button,
 input,
@@ -85,60 +106,115 @@ select,
 textarea {
   box-sizing: border-box;
   width: 100%;
-  padding: var(--tako-space-xs) var(--tako-space-sm);
+  padding: var(--tako-space-sm) var(--tako-space-md);
+  font-size: var(--tako-font-size-md);
+  color: var(--tako-color-text);
   background: var(--tako-color-background);
   border: 1px solid var(--tako-color-border);
-  border-radius: var(--tako-radius-sm);
+  border-radius: var(--tako-radius-md);
+  transition: border-color var(--tako-duration-short)
+    var(--tako-easing-standard);
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  width: auto;
+  padding: 0;
+  accent-color: var(--tako-color-brand);
+}
+
+textarea {
+  resize: vertical;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--tako-color-brand);
+  outline: none;
 }
 
 textarea[aria-invalid="true"] {
   border-color: var(--tako-color-danger);
 }
 
-button {
-  padding: var(--tako-space-xs) var(--tako-space-md);
-  background: var(--tako-color-surface);
-  border: 1px solid var(--tako-color-border);
-  border-radius: var(--tako-radius-sm);
-  cursor: pointer;
-}
-
-button[type="submit"] {
-  background: var(--tako-color-brand);
-  border-color: var(--tako-color-brand);
-  color: var(--tako-color-on-brand);
-}
-
-button:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-
-button.small {
-  padding: 0 var(--tako-space-sm);
-  font-size: var(--tako-font-size-sm);
+:focus-visible {
+  outline: 2px solid var(--tako-color-brand);
+  outline-offset: 2px;
 }
 
 label {
   display: grid;
   gap: var(--tako-space-xs);
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-text-muted);
+}
+
+/* ---- ボタン ---- */
+
+button {
+  padding: var(--tako-space-xs) var(--tako-space-md);
+  background: var(--tako-color-background);
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-md);
+  font-weight: var(--tako-font-weight-medium);
+  cursor: pointer;
+  transition:
+    background var(--tako-duration-short) var(--tako-easing-standard),
+    border-color var(--tako-duration-short) var(--tako-easing-standard);
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--tako-color-brand);
+}
+
+/* 1 つの塊で、いちばん先に押してほしい操作 */
+button[type="submit"],
+button.primary {
+  background: var(--tako-color-brand);
+  border-color: var(--tako-color-brand);
+  color: var(--tako-color-on-brand);
+}
+
+button[type="submit"]:hover:not(:disabled),
+button.primary:hover:not(:disabled) {
+  background: color-mix(
+    in srgb,
+    var(--tako-color-brand) 88%,
+    var(--tako-color-text)
+  );
+}
+
+button.small {
+  padding: 0 var(--tako-space-sm);
+  font-size: var(--tako-font-size-sm);
+  border-radius: var(--tako-radius-sm);
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: end;
+  align-items: center;
   gap: var(--tako-space-sm);
 }
 
 .actions label {
   display: flex;
   align-items: center;
+  gap: var(--tako-space-sm);
 }
 
 .actions select {
   width: auto;
+  padding-block: var(--tako-space-xs);
 }
+
+/* ---- コード ---- */
 
 pre,
 code {
@@ -148,10 +224,22 @@ code {
 
 pre {
   margin: 0;
-  padding: var(--tako-space-sm);
+  padding: var(--tako-space-sm) var(--tako-space-md);
   overflow-x: auto;
   background: var(--tako-color-surface);
-  border-radius: var(--tako-radius-sm);
+  border-radius: var(--tako-radius-md);
+}
+
+/* ---- サイドバー ---- */
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--tako-space-md);
+}
+
+.brand [role="status"] {
+  font-size: var(--tako-font-size-sm);
 }
 
 .new-session {
@@ -159,22 +247,63 @@ pre {
   gap: var(--tako-space-sm);
 }
 
+.session-list {
+  display: grid;
+  gap: var(--tako-space-sm);
+}
+
 .session-list ul {
   display: grid;
   gap: var(--tako-space-xs);
-  margin: var(--tako-space-sm) 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.session-item {
-  display: grid;
-  width: 100%;
-  text-align: start;
+.session-list summary {
+  margin-bottom: var(--tako-space-sm);
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-text-muted);
+  cursor: pointer;
 }
 
-.session-item[aria-current="page"] {
+/* 一覧の行と、画面を切り替える行は同じ形にする */
+.session-item,
+.nav-item {
+  display: grid;
+  gap: var(--tako-space-xs);
+  width: 100%;
+  padding: var(--tako-space-sm) var(--tako-space-md);
+  text-align: start;
+  background: transparent;
+  border: 1px solid transparent;
+  font-weight: var(--tako-font-weight-regular);
+}
+
+.nav-item {
+  grid-auto-flow: column;
+  justify-content: start;
+  margin-top: auto;
+}
+
+.session-item:hover:not(:disabled),
+.nav-item:hover {
+  background: var(--tako-color-background);
+  border-color: var(--tako-color-border);
+}
+
+.session-item[aria-current="page"],
+.nav-item[aria-current="page"] {
+  background: var(--tako-color-background);
   border-color: var(--tako-color-brand);
+  box-shadow: var(--tako-shadow-raised);
+}
+
+.session-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--tako-font-weight-medium);
 }
 
 .session-meta,
@@ -184,44 +313,96 @@ pre {
   overflow-wrap: anywhere;
 }
 
+.session-cwd {
+  font-family: var(--tako-font-mono);
+}
+
+/* 確認待ちのセッションは、一覧でも目に入るようにする */
+.session-item[data-waiting] .session-meta {
+  color: var(--tako-color-brand);
+  font-weight: var(--tako-font-weight-medium);
+}
+
+/* ---- 会話 ---- */
+
 .conversation {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: var(--tako-space-md);
   min-height: 0;
 }
 
 .conversation-head {
   display: flex;
-  align-items: start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--tako-space-md);
+  padding: var(--tako-space-md) var(--tako-space-xl);
+  border-bottom: 1px solid var(--tako-color-border);
+}
+
+.conversation-head .muted {
+  font-family: var(--tako-font-mono);
+  font-size: var(--tako-font-size-sm);
 }
 
 .conversation-scroll {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: var(--tako-space-md);
+  gap: var(--tako-space-lg);
   min-height: 0;
+  padding: var(--tako-space-xl);
   overflow-y: auto;
 }
 
+/* 会話の本文と入力欄は、読みやすい幅にそろえて中央に置く */
+.conversation-scroll > * {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 52rem;
+  margin-inline: auto;
+}
+
+.entry-row {
+  display: grid;
+  gap: var(--tako-space-xs);
+}
+
+.entry-user {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .entry-user .entry-text {
+  max-width: 80%;
   padding: var(--tako-space-sm) var(--tako-space-md);
   white-space: pre-wrap;
-  background: var(--tako-color-surface);
-  border-radius: var(--tako-radius-md);
+  background: color-mix(in srgb, var(--tako-color-brand) 12%, transparent);
+  border-radius: var(--tako-radius-lg);
+}
+
+.entry-assistant {
+  display: grid;
+  gap: var(--tako-space-sm);
+  justify-items: start;
 }
 
 .entry-notice {
   font-size: var(--tako-font-size-sm);
   color: var(--tako-color-text-muted);
+  text-align: center;
 }
 
 .entry-notice[data-level="error"] {
   color: var(--tako-color-danger);
+}
+
+/* ---- Markdown ---- */
+
+.markdown {
+  width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .markdown > :first-child {
@@ -236,6 +417,12 @@ pre {
   color: var(--tako-color-brand);
 }
 
+.markdown :not(pre) > code {
+  padding: 0 var(--tako-space-xs);
+  background: var(--tako-color-surface);
+  border-radius: var(--tako-radius-sm);
+}
+
 .markdown table {
   border-collapse: collapse;
 }
@@ -246,12 +433,36 @@ pre {
   border: 1px solid var(--tako-color-border);
 }
 
+.markdown th {
+  background: var(--tako-color-surface);
+}
+
+/* チェックの付いた箇条書きは、点の代わりにチェックを並べる */
+.markdown .contains-task-list {
+  padding-left: var(--tako-space-sm);
+  list-style: none;
+}
+
+.markdown .task-list-item input {
+  margin: 0 var(--tako-space-sm) 0 0;
+}
+
+.mermaid {
+  padding: var(--tako-space-md);
+  background: var(--tako-color-surface);
+  border-radius: var(--tako-radius-md);
+}
+
 .mermaid svg {
   max-width: 100%;
   height: auto;
 }
 
-.tool-card {
+/* ---- ツールと ! の記録 ---- */
+
+.tool-card,
+.shell-card {
+  overflow: hidden;
   border: 1px solid var(--tako-color-border);
   border-radius: var(--tako-radius-md);
 }
@@ -260,12 +471,14 @@ pre {
   display: flex;
   align-items: center;
   gap: var(--tako-space-sm);
-  padding: var(--tako-space-xs) var(--tako-space-sm);
+  padding: var(--tako-space-xs) var(--tako-space-md);
+  font-size: var(--tako-font-size-sm);
+  background: var(--tako-color-surface);
   cursor: pointer;
 }
 
 .tool-name {
-  font-weight: var(--tako-font-weight-medium);
+  font-weight: var(--tako-font-weight-bold);
 }
 
 .tool-summary {
@@ -274,27 +487,34 @@ pre {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--tako-color-text-muted);
 }
 
+/* 状態は小さな札で示す */
 .tool-status {
   margin-left: auto;
+  padding: 0 var(--tako-space-sm);
   font-size: var(--tako-font-size-sm);
   color: var(--tako-color-text-muted);
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-full);
 }
 
 .tool-card[data-status="success"] .tool-status {
   color: var(--tako-color-success);
+  border-color: currentColor;
 }
 
 .tool-card[data-status="error"] .tool-status,
 .tool-card[data-status="denied"] .tool-status {
   color: var(--tako-color-danger);
+  border-color: currentColor;
 }
 
 .tool-body {
   display: grid;
   gap: var(--tako-space-xs);
-  padding: var(--tako-space-sm);
+  padding: var(--tako-space-md);
 }
 
 .tool-label,
@@ -303,21 +523,58 @@ pre {
   color: var(--tako-color-text-muted);
 }
 
+.shell-card {
+  display: grid;
+  gap: var(--tako-space-sm);
+  padding: var(--tako-space-sm) var(--tako-space-md);
+}
+
+.shell-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tako-space-sm);
+  margin: 0;
+  font-size: var(--tako-font-size-sm);
+}
+
+.shell-command {
+  font-family: var(--tako-font-mono);
+  font-weight: var(--tako-font-weight-bold);
+}
+
+.shell-stderr {
+  color: var(--tako-color-danger);
+}
+
+/* ---- 確認と案内 ---- */
+
 .permission,
 .setup-notice {
   display: grid;
-  gap: var(--tako-space-sm);
-  padding: var(--tako-space-md);
+  gap: var(--tako-space-md);
+  padding: var(--tako-space-lg);
+  background: var(--tako-color-background);
   border: 1px solid var(--tako-color-brand);
-  border-radius: var(--tako-radius-md);
+  border-radius: var(--tako-radius-lg);
+  box-shadow: var(--tako-shadow-overlay);
 }
 
 .permission-title {
-  font-weight: var(--tako-font-weight-medium);
+  font-weight: var(--tako-font-weight-bold);
+}
+
+.permission-description {
+  color: var(--tako-color-text-muted);
 }
 
 .permission-stale {
   color: var(--tako-color-text-muted);
+}
+
+.permission[data-stale] {
+  border-color: var(--tako-color-border);
+  box-shadow: none;
 }
 
 .branch-switcher {
@@ -325,6 +582,15 @@ pre {
   align-items: center;
   gap: var(--tako-space-xs);
   font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-text-muted);
+}
+
+/* ---- 入力欄の上の帯 ---- */
+
+.task-list {
+  padding: var(--tako-space-sm) var(--tako-space-md);
+  background: var(--tako-color-surface);
+  border-radius: var(--tako-radius-md);
 }
 
 .task-list ul {
@@ -341,10 +607,172 @@ pre {
   gap: var(--tako-space-sm);
 }
 
+.terminal-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tako-space-xs);
+  margin-bottom: var(--tako-space-sm);
+}
+
+.terminal-view {
+  height: 18rem;
+  padding: var(--tako-space-sm);
+  background: var(--tako-color-surface);
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-md);
+}
+
+/* ---- 入力欄 ---- */
+
 .composer {
   display: grid;
   gap: var(--tako-space-sm);
+  margin-bottom: var(--tako-space-lg);
+  padding: var(--tako-space-sm);
+  background: var(--tako-color-background);
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-lg);
+  box-shadow: var(--tako-shadow-raised);
+  transition: border-color var(--tako-duration-short)
+    var(--tako-easing-standard);
 }
+
+.composer:focus-within {
+  border-color: var(--tako-color-brand);
+}
+
+.composer textarea {
+  padding: var(--tako-space-xs) var(--tako-space-sm);
+  border: 0;
+  resize: none;
+}
+
+.composer > .actions:last-child {
+  justify-content: flex-end;
+}
+
+.composer > .actions:last-child > label {
+  margin-right: auto;
+}
+
+.composer[data-shell] {
+  border-color: var(--tako-color-text-muted);
+}
+
+.composer[data-shell] textarea {
+  font-family: var(--tako-font-mono);
+}
+
+/* 止まっているときの案内 */
+.composer > .actions:first-child {
+  justify-content: space-between;
+  padding: var(--tako-space-xs) var(--tako-space-sm);
+  color: var(--tako-color-text-muted);
+  background: var(--tako-color-surface);
+  border-radius: var(--tako-radius-md);
+}
+
+/* ---- 定期実行 ---- */
+
+.schedules {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tako-space-lg);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 52rem;
+  margin-inline: auto;
+  padding: var(--tako-space-xl);
+  overflow-y: auto;
+}
+
+.schedules > h3 {
+  margin-top: var(--tako-space-md);
+}
+
+.schedule-form {
+  display: grid;
+  gap: var(--tako-space-md);
+  padding: var(--tako-space-lg);
+  background: var(--tako-color-surface);
+  border-radius: var(--tako-radius-lg);
+}
+
+.schedule-form > :last-child {
+  justify-self: start;
+}
+
+.schedule-list,
+.schedule-runs {
+  display: grid;
+  gap: var(--tako-space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.schedule-item {
+  display: grid;
+  gap: var(--tako-space-md);
+  padding: var(--tako-space-lg);
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-lg);
+  box-shadow: var(--tako-shadow-raised);
+}
+
+.schedule-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--tako-space-md);
+}
+
+.schedule-name {
+  font-weight: var(--tako-font-weight-bold);
+}
+
+.schedule-item details summary {
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-text-muted);
+  cursor: pointer;
+}
+
+.schedule-item details[open] > :not(summary) {
+  margin-top: var(--tako-space-sm);
+}
+
+/* 回は左の線の色で状態を示す */
+.schedule-runs > li {
+  display: grid;
+  gap: var(--tako-space-xs);
+  justify-items: start;
+  padding: var(--tako-space-xs) var(--tako-space-md);
+  border-left: 3px solid var(--tako-color-border);
+}
+
+.schedule-runs > li[data-status="done"] {
+  border-left-color: var(--tako-color-success);
+}
+
+.schedule-runs > li[data-status="failed"] {
+  border-left-color: var(--tako-color-danger);
+}
+
+.schedule-runs > li[data-status="failed"] .session-meta {
+  color: var(--tako-color-danger);
+}
+
+.schedule-runs > li[data-status="running"],
+.schedule-runs > li[data-status="waiting"] {
+  border-left-color: var(--tako-color-brand);
+}
+
+.schedule-runs > li[data-status="waiting"] .session-meta {
+  color: var(--tako-color-brand);
+  font-weight: var(--tako-font-weight-medium);
+}
+
+/* ---- シンボル ---- */
 
 .tako-mark {
   display: block;
@@ -382,6 +810,8 @@ pre {
   transform-origin: 50% 50%;
 }
 
+/* ---- コードの色 ---- */
+
 /* rehype-highlight が付けるクラス。色はテーマの変数から選ぶ */
 .hljs-keyword,
 .hljs-built_in,
@@ -404,96 +834,41 @@ pre {
   color: var(--tako-color-danger);
 }
 
-.shell-card {
-  padding: var(--tako-space-sm);
-  border: 1px solid var(--tako-color-border);
-  border-radius: var(--tako-radius-sm);
+/* ---- 会話の列の幅 ---- */
+
+/* 入力欄の上の帯と入力欄を、会話の本文と同じ幅にそろえる */
+.conversation > .task-list,
+.conversation > .terminal-panel,
+.conversation > .setup-notice,
+.conversation > .composer {
+  box-sizing: border-box;
+  width: min(52rem, calc(100% - 2 * var(--tako-space-xl)));
+  margin-inline: auto;
 }
 
-.shell-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--tako-space-sm);
-  margin: 0;
-  font-size: var(--tako-font-size-sm);
-}
+/* 狭い画面では、一覧を上に、会話を下に並べる */
+@media (max-width: 767px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
 
-.shell-command {
-  font-family: var(--tako-font-mono);
-}
+  .sidebar {
+    max-height: 40dvh;
+    border-right: 0;
+    border-bottom: 1px solid var(--tako-color-border);
+  }
 
-.shell-stderr {
-  color: var(--tako-color-danger);
-}
+  .conversation-head,
+  .conversation-scroll,
+  .schedules {
+    padding-inline: var(--tako-space-md);
+  }
 
-.composer[data-shell] textarea {
-  font-family: var(--tako-font-mono);
-}
-
-.terminal-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--tako-space-xs);
-}
-
-.terminal-view {
-  height: 18rem;
-  padding: var(--tako-space-xs);
-  background: var(--tako-color-surface);
-  border-radius: var(--tako-radius-sm);
-}
-
-.schedules {
-  display: flex;
-  flex-direction: column;
-  gap: var(--tako-space-md);
-  overflow-y: auto;
-}
-
-.schedule-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--tako-space-sm);
-  max-width: 40rem;
-}
-
-.schedule-form > label {
-  display: flex;
-  flex-direction: column;
-  gap: var(--tako-space-xs);
-}
-
-.schedule-list,
-.schedule-runs {
-  display: flex;
-  flex-direction: column;
-  gap: var(--tako-space-sm);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.schedule-item {
-  display: flex;
-  flex-direction: column;
-  gap: var(--tako-space-sm);
-  padding: var(--tako-space-sm);
-  border: 1px solid var(--tako-color-border);
-  border-radius: var(--tako-radius-sm);
-}
-
-.schedule-head {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--tako-space-md);
-}
-
-.schedule-name {
-  margin: 0;
-  font-weight: var(--tako-font-weight-medium);
-}
-
-.schedule-runs > li[data-status="failed"] .session-meta {
-  color: var(--tako-color-danger);
+  .conversation > .task-list,
+  .conversation > .terminal-panel,
+  .conversation > .setup-notice,
+  .conversation > .composer {
+    width: calc(100% - 2 * var(--tako-space-md));
+  }
 }

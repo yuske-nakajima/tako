@@ -1,10 +1,10 @@
 {
-  "design/readme/header-light.png": "06269195a0669c79227bd33447933e03b992e0b05d03389167d362fac2b8995d",
-  "design/readme/header-dark.png": "cfddf1f9de724ec139952709c076430627cde92ba44c7200cfda4341a1dd021c",
-  "design/social/social-preview.png": "8f262ecd965e07ebdba1afbc5b60999e988b7ad695755bfd5e1c912fe972c402",
-  "packages/tako/src/web/public/favicon.ico": "8d9211398415dfd90bb308325b0bf19de2699c9abe010f4d4e04f17228475517",
-  "packages/tako/src/web/public/apple-touch-icon.png": "27a39d1a43c5b7a6d26f18a1e02de899bf71acb12c559eb4cbc756a88717171d",
-  "packages/tako/src/web/public/icon-192.png": "db4c2e336ec0fe56ef41242f090930870ecb0de93834145d17ea3074f8e2c426",
-  "packages/tako/src/web/public/icon-512.png": "88dbf61a05924b69aca63a4421d36653af01b9977e1efa836817079f2973a428",
-  "packages/tako/src/web/public/icon-maskable-512.png": "f6e9d40782fc66e311414704e6ac7466d7610286cc93bc1b098f212b6c7c5cb1"
+  "design/readme/header-light.png": "b962c11c90b0657aee4d49b78b4066318e587310a826cea797e482c98dae372d",
+  "design/readme/header-dark.png": "bb1105269a68e519e608b0b4d1767df4d5dec2ab51329a54228c6e3b8177c626",
+  "design/social/social-preview.png": "04a0b9b144d45155aba99708ac588cb3d2f75d290571459277fefdb32f726ec8",
+  "packages/tako/src/web/public/favicon.ico": "b4ea2b7b27e25ad09f915f2388e3ba1ded2e374ffdb550fa4b3f103ef09beda8",
+  "packages/tako/src/web/public/apple-touch-icon.png": "b1ac66771411b472f5b8727cdcacc130964ca09b975be859b0e2070b3255bc68",
+  "packages/tako/src/web/public/icon-192.png": "4c901b71b1450e451ee18bafb49c79f82d0d79cbbcb2527865413df62f04c1fc",
+  "packages/tako/src/web/public/icon-512.png": "120b1abec0dd6fcea01c0591ef6c1483a247820ecf855b6b32219db8a6071667",
+  "packages/tako/src/web/public/icon-maskable-512.png": "b26aa52f17e0cc5e7e4e20431040df872d67a6aad521b10b7a37ff933d1062f0"
 }

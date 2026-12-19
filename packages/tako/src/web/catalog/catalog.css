@@ -130,3 +130,13 @@ html:has(> .catalog-frame-body) {
 .catalog-frame-body {
   padding: var(--tako-space-lg);
 }
+
+/* 画面全体の見本。画面は表示域の高さを使うので、枠の高さを決めておく */
+.catalog-viewport {
+  height: 45rem;
+  margin: calc(-1 * var(--tako-space-lg));
+}
+
+.catalog-viewport .app {
+  height: 100%;
+}
