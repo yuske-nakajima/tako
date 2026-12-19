@@ -10,7 +10,7 @@ tako は、Claude のセッションを 1 本生かし続け、ターミナル�
 | tako | サーバーと画面。セッション、会話の描画、プラグインの起動と終了、定期実行の仕組みを持つ |
 | セッション | Agent SDK の streaming input で生かし続ける。利用者が入れた無改変の `claude` を使い、認証はそれに任せる |
 | プラグイン | エージェント向けのツール（MCP）と、人向けの画面を一緒に足す。プラグインごとに別のプロセス、別のポートで動く |
-| tako-plugin-kit | プラグインが tako と取り決める宣言の型を持つ |
+| tako-plugin-kit | プラグインが tako と取り決める宣言の型と、画面のテーマのトークンを持つ |
 
 - プラグインの画面は、tako とは別のオリジンの iframe で描きます。画面の操作は、利用者のメッセージとして会話に戻します
 - プラグインは Claude Code のプラグイン形式に `.tako-plugin/plugin.json` を並べたもので、ターミナルでも動きます
@@ -26,7 +26,9 @@ tako は、Claude のセッションを 1 本生かし続け、ターミナル�
 | `packages/tako/src/server` | HTTP と WebSocket の入口、Commands、起動と記録 |
 | `packages/tako/src/cli` | 引数の解釈、サーバーの起動と停止 |
 | `packages/tako/src/web` | React の画面 |
-| `packages/tako-plugin-kit` | プラグインの宣言の型 |
+| `packages/tako-plugin-kit` | プラグインの宣言の型と、テーマのトークン |
+| `design` | シンボル、ロゴ、プラグインのアイコンの原本と、見た目の指針 |
+| `scripts/design` | 原本からアイコンと公開用の画像を書き出す |
 | `scripts/public-check` | 公開してはいけない情報の検査 |
 | `scripts/verify-package.mjs` | 配布物の検証 |
 | `scripts/release` | npm と GitHub Release への公開 |
@@ -72,6 +74,13 @@ CLI はサーバーを端末から切り離して起動し、待ち受けたポ�
 - どれでもないのに応答を確かめられないサーバーの記録は消さず、エラーにします
 - 画面のファイルは起動時に読み込みます。動いている間に tako を更新しても、止めるまでは起動時の版で動き、CLI が版の違いを知らせます
 - `tako --stop` は、記録の識別子を示して停止を求め、サーバーが終わるまで待ちます。記録にないプロセスは止めません
+
+## 見た目
+
+色、文字、余白、角丸、影、動きの値は、tako-plugin-kit のトークンだけで定義します。
+tako の画面とプラグインの画面は、`themeCss()` が作る `--tako-` の CSS 変数を使い、値を直書きしません。
+ロゴとアイコンは `design/` の原本の SVG から `pnpm run design:export` で書き出し、テストが原本と揃っていることを確かめます。
+指針は [design/README.md](../design/README.md) にあります。
 
 ## 配布物の検証
 

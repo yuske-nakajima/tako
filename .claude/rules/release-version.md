@@ -11,6 +11,7 @@ YOU MUST 公開済みの版とタグを付け直さないこと。
 YOU MUST パッケージを足すときは、`scripts/release/packages.mjs`、`release-please-config.json`、`.release-please-manifest.json`、`release.yml` を同じ PR で更新すること。
 YOU MUST 依存の版は `pnpm-workspace.yaml` の `catalog` に `^` を付けずに書き、`package.json` からは `catalog:` で参照すること。依存チェックは `catalog` だけを調べる。
 YOU MUST `catalog` を変えたら `pnpm run sync:catalog` を実行し、`packages/*/catalog-versions.json` を同じコミットに入れること。
+YOU MUST `packages/tako-plugin-kit/src` か `design/symbol/symbol.svg` を変えたら `pnpm run sync:bundled` を実行し、`packages/tako/bundled-sources.json` を同じコミットに入れること。
 YOU MUST ビルド用のスクリプトを動かす依存は、`pnpm-workspace.yaml` の `allowBuilds` に書くこと。
 YOU MUST `pnpm-workspace.yaml` の `minimumReleaseAge` と `minimumReleaseAgeStrict` を下げたり外したりしないこと。公開から 7 日経っていない版は、推移的な依存を含めてロックファイルに入れない。
 YOU MUST `minimumReleaseAgeExclude` は、作者と合意してから足すこと。対話式の install で追記を聞かれても承認しないこと。
