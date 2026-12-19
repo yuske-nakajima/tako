@@ -72,4 +72,5 @@ jobs:
       - name: Find and start claude
         env:
           TAKO_REAL_CLAUDE: "1"
-        run: pnpm exec vitest run packages/tako/test/agent.test.ts
+        # PATH の区切りを ":" とする macOS と Linux 向けのテストは、ドライブ名を含む Windows のパスでは成り立たない
+        run: pnpm exec vitest run packages/tako/test/agent.test.ts -t "Windows では|本物の claude"
