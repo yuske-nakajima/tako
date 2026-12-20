@@ -122,10 +122,47 @@ function TakoApp() {
   const lists = useSessionLists(connection);
   const place = usePlace();
   const route = place.page;
+  const filter = place.params.get("q") ?? "";
+  // 打つたびに URL を書き換えると、ブラウザーが履歴の操作の回数を制限するので、打ち終えてから書く。
+  // 書く前に履歴を積むときは先に今の項目へ書き、戻る・進むで項目が替わったときは書かずに捨てる
+  const pendingFilter = useRef<{
+    value: string;
+    timer: ReturnType<typeof setTimeout>;
+  } | null>(null);
+  const flushFilter = useCallback(() => {
+    const pending = pendingFilter.current;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pendingFilter.current = null;
+    updateLocation({ params: { q: pending.value || null } }, { replace: true });
+  }, []);
+  const writeFilter = useCallback(
+    (next: string) => {
+      if (pendingFilter.current) clearTimeout(pendingFilter.current.timer);
+      pendingFilter.current = {
+        value: next,
+        timer: setTimeout(flushFilter, FILTER_DELAY_MS),
+      };
+    },
+    [flushFilter],
+  );
+  useEffect(() => {
+    const discard = () => {
+      if (pendingFilter.current) clearTimeout(pendingFilter.current.timer);
+      pendingFilter.current = null;
+    };
+    window.addEventListener("popstate", discard);
+    return () => {
+      window.removeEventListener("popstate", discard);
+      discard();
+    };
+  }, []);
   const navigate = useCallback(
-    (page: Page, options: { replace?: boolean } = {}) =>
-      updateLocation({ page }, options),
-    [],
+    (page: Page, options: { replace?: boolean } = {}) => {
+      flushFilter();
+      updateLocation({ page }, options);
+    },
+    [flushFilter],
   );
   const [recent, rememberClosed] = useRecentlyClosed();
   const closed = useCallback(
@@ -163,16 +200,31 @@ function TakoApp() {
   const newCwd = place.params.get("new");
   // 開くたびに増やす。始めている間に閉じたり開き直したりしたダイアログに、前の開始の結果を効かせない
   const dialogOpening = useRef(0);
+  const dialogInUrl = useRef(newCwd !== null);
+  /** 開始の結果を効かせてよいダイアログが開いているか。 */
   const dialogOpen = useRef(newCwd !== null);
   // このページで履歴に積んだダイアログか。積んだものは、閉じるときに履歴から戻して外す
   const dialogPushed = useRef(false);
-  if (newCwd !== null && !dialogOpen.current) dialogOpening.current += 1;
-  if (newCwd === null) dialogPushed.current = false;
-  dialogOpen.current = newCwd !== null;
-  const openNewSession = useCallback((cwd: string) => {
-    if (updateLocation({ params: { new: cwd } })) dialogPushed.current = true;
-  }, []);
+  // 閉じ始めたか。履歴から戻すと、popstate が届くまでダイアログが残るので、その間の閉じる操作と開始の結果を受けない
+  const dialogClosing = useRef(false);
+  if (newCwd !== null && !dialogInUrl.current) dialogOpening.current += 1;
+  dialogInUrl.current = newCwd !== null;
+  if (newCwd === null) {
+    dialogPushed.current = false;
+    dialogClosing.current = false;
+  }
+  dialogOpen.current = newCwd !== null && !dialogClosing.current;
+  const openNewSession = useCallback(
+    (cwd: string) => {
+      flushFilter();
+      if (updateLocation({ params: { new: cwd } })) dialogPushed.current = true;
+    },
+    [flushFilter],
+  );
   const closeNewSession = () => {
+    if (dialogClosing.current) return;
+    dialogClosing.current = true;
+    dialogOpen.current = false;
     if (dialogPushed.current) {
       dialogPushed.current = false;
       window.history.back();
@@ -180,17 +232,6 @@ function TakoApp() {
   };
   const canStart = connected && Boolean(executable);
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
-  const filter = place.params.get("q") ?? "";
-  // 打つたびに URL を書き換えると、ブラウザーが履歴の操作の回数を制限するので、打ち終えてから書く
-  const filterTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const writeFilter = useCallback((next: string) => {
-    clearTimeout(filterTimer.current);
-    filterTimer.current = setTimeout(
-      () => updateLocation({ params: { q: next || null } }, { replace: true }),
-      FILTER_DELAY_MS,
-    );
-  }, []);
-  useEffect(() => () => clearTimeout(filterTimer.current), []);
   const title = pageTitle(route, lists, t);
   useEffect(() => {
     document.title = title ? `${title} · tako` : "tako";

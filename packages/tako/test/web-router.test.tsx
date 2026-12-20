@@ -147,6 +147,59 @@ describe("URL で動く画面", () => {
     expect(window.location.search).not.toContain("new=");
   });
 
+  it("打ち終える前にダイアログを開いても、検索の文字は閉じたあとに残る", async () => {
+    window.history.replaceState(null, "", "/?q=hello");
+    render(<App />);
+    const search = (await screen.findByLabelText(
+      "Search sessions",
+    )) as HTMLInputElement;
+    const newButton = screen.getByRole("button", { name: "+ New session" });
+    await waitFor(() =>
+      expect((newButton as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.change(search, { target: { value: "tako" } });
+    fireEvent.click(newButton);
+    expect(new URLSearchParams(window.location.search).get("q")).toBe("tako");
+    await act(async () => {
+      const popped = new Promise((resolve) =>
+        window.addEventListener("popstate", resolve, { once: true }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await popped;
+    });
+    expect(new URLSearchParams(window.location.search).get("q")).toBe("tako");
+    expect(search.value).toBe("tako");
+  });
+
+  it("閉じ始めたダイアログへの 2 回目の閉じる操作では、履歴を書き換えない", async () => {
+    render(<App />);
+    const newButton = await screen.findByRole("button", {
+      name: "+ New session",
+    });
+    await waitFor(() =>
+      expect((newButton as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(newButton);
+    await act(async () => {
+      const popped = new Promise((resolve) =>
+        window.addEventListener("popstate", resolve, { once: true }),
+      );
+      fireEvent.keyDown(window, { key: "Escape" });
+      fireEvent.keyDown(window, { key: "Escape" });
+      await popped;
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // 戻った先から進むと、ダイアログの項目に戻れる。2 回目で置き換えていれば ?new= が消えている
+    await act(async () => {
+      const popped = new Promise((resolve) =>
+        window.addEventListener("popstate", resolve, { once: true }),
+      );
+      window.history.forward();
+      await popped;
+    });
+    expect(window.location.search).toContain("new=");
+  });
+
   it("開いていないセッションの URL では、tako で続けるボタンを出す", async () => {
     const calls: string[] = [];
     server.uninstall();
