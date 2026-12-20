@@ -286,6 +286,26 @@ describe("画面の配信", () => {
     expect(asset.type).toContain("text/javascript");
   });
 
+  it.each(["/schedules", "/sessions/abc-123"])(
+    "画面の場所のパスにも、トークン入りの同じ画面を返す: %s",
+    async (pathname) => {
+      const page = await send({ path: pathname });
+      expect(page.status).toBe(200);
+      expect(page.type).toContain("text/html");
+      expect(page.headers["cache-control"]).toBe("no-store");
+      expect(page.body).toContain(
+        `<meta name="tako-page-token" content="${PAGE_TOKEN}" />`,
+      );
+    },
+  );
+
+  it.each(["/sessions", "/sessions/a/b", "/unknown"])(
+    "画面の場所でないパスには画面を返さない: %s",
+    async (pathname) => {
+      expect((await send({ path: pathname })).status).toBe(404);
+    },
+  );
+
   it.each(["/assets/../../package.json", "/assets/..%2f..%2fpackage.json"])(
     "配信する場所の外を返さない: %s",
     async (target) => {

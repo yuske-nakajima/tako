@@ -7,7 +7,10 @@ import {
 } from "../../shared/rpc-contract.js";
 import type { CallRecord } from "./messages.js";
 
-/** RPC の操作ごとの答え方。投げた Error は、サーバーが返した失敗として部品に届く。 */
+/**
+ * RPC の操作ごとの答え方。投げた Error は、サーバーが返した失敗として部品に届く。
+ * Error に数の code を付けると、その番号の失敗になる。付けなければ conflict になる。
+ */
 export type Handlers = {
   [M in RpcMethod]?: (params: RpcParams<M>) => RpcResult<M>;
 };
@@ -80,7 +83,13 @@ export function installFakeServer(
       onCall({ method, params, error: null });
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : String(reason);
-      body = { error: { code: RPC_ERROR.conflict, message } };
+      const code =
+        reason instanceof Error &&
+        "code" in reason &&
+        typeof reason.code === "number"
+          ? reason.code
+          : RPC_ERROR.conflict;
+      body = { error: { code, message } };
       onCall({ method, params, error: message });
     }
     if (!READ_METHOD.test(method)) emit({ type: "sessions" });

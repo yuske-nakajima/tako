@@ -611,6 +611,13 @@ pre {
   width: 100%;
 }
 
+.not-open {
+  display: grid;
+  justify-items: start;
+  gap: var(--tako-space-sm);
+  padding: var(--tako-space-lg);
+}
+
 /* ダイアログは画面の中ほどに重ね、後ろを暗くする */
 .dialog-backdrop {
   position: fixed;

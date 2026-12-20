@@ -14,6 +14,7 @@ export function SessionPane({
   sessions = [],
   terminal,
   onNavigate,
+  onResume,
   onClosed = () => {},
 }: {
   sessionId: string;
@@ -23,11 +24,16 @@ export function SessionPane({
   /** ターミナルを開ける。 */
   terminal: boolean;
   onNavigate: (sessionId: string | null) => void;
+  /** tako で開いていないセッションを続ける。URL から開いたときに出す。 */
+  onResume?: () => void;
   /** 発言のあるセッションを閉じた。閉じる前の概要を渡す。 */
   onClosed?: (summary: SessionSummary) => void;
 }) {
   const t = useT();
-  const { snapshot, branches, error } = useSession(sessionId, connection);
+  const { snapshot, branches, error, missing } = useSession(
+    sessionId,
+    connection,
+  );
   // 閉じたあとに、閉じる前の題名と cwd を覚えるため。発言のない会話は claude が保存せず開き直せないので覚えない
   const summary = useRef<SessionSummary | null>(null);
   if (snapshot)
@@ -101,6 +107,15 @@ export function SessionPane({
     };
   }, [sessionId, onNavigate, onClosed]);
 
+  if (missing && onResume)
+    return (
+      <div className="not-open">
+        <p>{t("session.notOpenHere")}</p>
+        <button type="button" onClick={onResume}>
+          {t("session.continue")}
+        </button>
+      </div>
+    );
   if (error)
     return (
       <p className="error" role="alert">

@@ -34,7 +34,7 @@ afterEach(() => {
   server.uninstall();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  window.location.hash = "";
+  window.history.replaceState(null, "", "/");
 });
 
 function show(id: string, name: string) {
@@ -73,7 +73,7 @@ describe("カタログの見本", () => {
   it("画面全体の見本で、一覧からセッションを開いて許可を返せる", async () => {
     show("App", "Session waiting for permission");
     fireEvent.click(
-      await screen.findByRole("button", {
+      await screen.findByRole("link", {
         name: /^Why do the date tests fail/,
       }),
     );
@@ -143,7 +143,21 @@ describe("カタログの見本", () => {
       expect(calls.map((call) => call.method)).toContain("session.start"),
     );
     expect(screen.getByRole("dialog", { name: "New session" })).toBeDefined();
-    expect(window.location.hash).toBe("");
+    expect(window.location.pathname).toBe("/");
+  });
+
+  it("一覧の検索の文字を URL の ?q= から読み、打つたびに書く", async () => {
+    window.history.replaceState(null, "", "/?q=hello");
+    show("App", "Idle session");
+    const search = (await screen.findByLabelText(
+      "Search sessions",
+    )) as HTMLInputElement;
+    expect(search.value).toBe("hello");
+    fireEvent.change(search, { target: { value: "tako" } });
+    expect(new URLSearchParams(window.location.search).get("q")).toBe("tako");
+    fireEvent.change(search, { target: { value: "" } });
+    expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
+    window.history.replaceState(null, "", "/");
   });
 
   it("claude がないときは、案内を出して開始を止める", async () => {

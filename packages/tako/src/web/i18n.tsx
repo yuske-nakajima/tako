@@ -9,6 +9,7 @@ import {
 } from "react";
 import { en } from "./messages/en.js";
 import { ja } from "./messages/ja.js";
+import { updateLocation, usePlace } from "./router.js";
 
 /** 文言の鍵。英語の辞書が鍵の正本になる。 */
 export type MessageKey = keyof typeof en;
@@ -24,6 +25,7 @@ export type Language = keyof typeof LANGUAGES;
 
 export const DEFAULT_LANGUAGE: Language = "en";
 const STORAGE_KEY = "tako.language";
+const QUERY = "lang";
 
 export function isLanguage(value: unknown): value is Language {
   return typeof value === "string" && Object.hasOwn(LANGUAGES, value);
@@ -71,8 +73,10 @@ function storedLanguage(): Language {
 }
 
 /**
- * 画面の文言の言語。ブラウザーの言語によらず英語で始め、選んだ言語はブラウザーに保存する。
- * language を渡すと、保存した言語を読まずにその言語で描く。見本で使う。
+ * 画面の文言の言語。ページを開いたときの URL の ?lang= で始め、URL にないときはブラウザーに
+ * 保存した言語、それもないときは英語で始める。選んだ言語はブラウザーに保存し、URL の ?lang= を
+ * いつも今の言語にそろえるので、URL を渡すと同じ言語で開く。戻る・進むでは言語を変えない。
+ * language を渡すと、URL と保存した言語を読み書きせずにその言語で描く。見本で使う。
  */
 export function I18nProvider({
   language: fixed,
@@ -81,16 +85,47 @@ export function I18nProvider({
   language?: Language;
   children: ReactNode;
 }) {
-  const [chosen, setChosen] = useState<Language>(() =>
-    fixed === undefined ? storedLanguage() : fixed,
+  return fixed === undefined ? (
+    <UrlLanguage>{children}</UrlLanguage>
+  ) : (
+    <LanguageScope language={fixed} setLanguage={() => {}}>
+      {children}
+    </LanguageScope>
   );
-  const language = fixed ?? chosen;
+}
+
+function UrlLanguage({ children }: { children: ReactNode }) {
+  const { params } = usePlace();
+  const fromUrl = params.get(QUERY);
+  const [language, setChosen] = useState<Language>(() =>
+    isLanguage(fromUrl) ? fromUrl : storedLanguage(),
+  );
   const setLanguage = useCallback((next: Language) => {
     setChosen(next);
     try {
       window.localStorage.setItem(STORAGE_KEY, next);
     } catch {}
   }, []);
+  useEffect(() => {
+    if (fromUrl !== language)
+      updateLocation({ params: { [QUERY]: language } }, { replace: true });
+  }, [fromUrl, language]);
+  return (
+    <LanguageScope language={language} setLanguage={setLanguage}>
+      {children}
+    </LanguageScope>
+  );
+}
+
+function LanguageScope({
+  language,
+  setLanguage,
+  children,
+}: {
+  language: Language;
+  setLanguage: (language: Language) => void;
+  children: ReactNode;
+}) {
   useEffect(() => {
     document.documentElement.lang = language;
   }, [language]);

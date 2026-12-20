@@ -3,7 +3,7 @@ import { App } from "./App.js";
 import { defineCatalog } from "./catalog/defineCatalog.js";
 import { appHandlers, samplePermission } from "./catalog/samples.js";
 
-const ROUTES = ["", "#/session/s1", "#/schedules"] as const;
+const ROUTES = ["/", "/sessions/s1", "/schedules"] as const;
 
 export default defineCatalog<{
   executable: string | null;
@@ -15,7 +15,8 @@ export default defineCatalog<{
   description:
     "The app with a fake server. Pick the session in the list to open it.",
   render: ({ route }) => {
-    window.history.replaceState(null, "", route || window.location.pathname);
+    // 言語と検索の部分は残し、開く画面のパスだけを替える
+    window.history.replaceState(null, "", `${route}${window.location.search}`);
     return (
       <div className="catalog-viewport">
         <App />
@@ -30,7 +31,7 @@ export default defineCatalog<{
       args: {
         executable: "/usr/local/bin/claude",
         state: { status: "running", permissions: [samplePermission()] },
-        route: "#/session/s1",
+        route: "/sessions/s1",
       },
     },
     {
@@ -38,7 +39,7 @@ export default defineCatalog<{
       args: {
         executable: "/usr/local/bin/claude",
         state: { status: "idle" },
-        route: "#/session/s1",
+        route: "/sessions/s1",
       },
     },
     {
@@ -46,16 +47,16 @@ export default defineCatalog<{
       args: {
         executable: "/usr/local/bin/claude",
         state: { status: "idle" },
-        route: "#/schedules",
+        route: "/schedules",
       },
     },
     {
       name: "Nothing open",
-      args: { executable: "/usr/local/bin/claude", state: {}, route: "" },
+      args: { executable: "/usr/local/bin/claude", state: {}, route: "/" },
     },
     {
       name: "claude not found",
-      args: { executable: null, state: {}, route: "" },
+      args: { executable: null, state: {}, route: "/" },
     },
   ],
 });

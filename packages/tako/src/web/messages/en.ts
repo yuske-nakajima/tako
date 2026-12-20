@@ -14,6 +14,8 @@ export const en = {
   "newSession.open": "+ New session",
   "newSession.inDirectory": "New session in {name}",
   "dialog.close": "Close",
+  "session.notOpenHere": "This session is not open in tako.",
+  "session.continue": "Continue in tako",
   "sidebar.resize": "Resize sidebar",
   "sidebar.resizeHint": "Drag to resize. Double-click to reset.",
   "newSession.directory": "Directory",

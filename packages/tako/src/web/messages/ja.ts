@@ -17,6 +17,8 @@ export const ja: Dictionary = {
   "newSession.open": "＋ 新しいセッション",
   "newSession.inDirectory": "{name} で新しいセッションを始める",
   "dialog.close": "閉じる",
+  "session.notOpenHere": "このセッションは tako で開いていません。",
+  "session.continue": "tako で続ける",
   "sidebar.resize": "左の欄の幅",
   "sidebar.resizeHint": "ドラッグで幅を変え、ダブルクリックで元に戻します",
   "newSession.directory": "ディレクトリー",

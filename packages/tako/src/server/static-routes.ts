@@ -1,6 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
+
+/** 画面の場所を表すパス。どれにも同じ画面を返し、画面が URL から開く場所を決める。 */
+const PAGE_PATHS = ["/", "/schedules", "/sessions/:sessionId"];
 
 const CONTENT_TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
@@ -29,17 +32,17 @@ export function registerStaticRoutes(
   if (!files.includes(index)) throw new Error("index.html がありません");
 
   for (const file of files) {
-    const url =
+    const urls =
       file === index
-        ? "/"
-        : `/${path.relative(webRoot, file).split(path.sep).join("/")}`;
+        ? PAGE_PATHS
+        : [`/${path.relative(webRoot, file).split(path.sep).join("/")}`];
     const type =
       CONTENT_TYPES[path.extname(file)] ?? "application/octet-stream";
     const body =
       file === index
         ? withPageToken(readFileSync(file, "utf8"), pageToken)
         : readFileSync(file);
-    app.get(url, async (_request, reply) => {
+    const send = async (_request: unknown, reply: FastifyReply) => {
       reply
         .type(type)
         .header("x-content-type-options", "nosniff")
@@ -49,7 +52,8 @@ export function registerStaticRoutes(
       // 起動ごとのトークンを含むので、ほかの起動の画面を残さない
       if (file === index) reply.header("cache-control", "no-store");
       return reply.send(body);
-    });
+    };
+    for (const url of urls) app.get(url, send);
   }
 }
 

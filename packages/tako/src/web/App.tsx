@@ -1,5 +1,6 @@
 import {
   type CSSProperties,
+  type ReactNode,
   useCallback,
   useEffect,
   useRef,
@@ -11,6 +12,14 @@ import { useUnread } from "./activity.js";
 import { I18nProvider, LanguageSelect, type Translate, useT } from "./i18n.js";
 import { NewSessionDialog } from "./NewSessionForm.js";
 import { useRecentlyClosed } from "./recent.js";
+import {
+  hrefFor,
+  isPlainClick,
+  migrateLegacyHash,
+  type Page,
+  updateLocation,
+  usePlace,
+} from "./router.js";
 import { SchedulesPane } from "./SchedulesPane.js";
 import { SessionList } from "./SessionList.js";
 import { SessionPane } from "./SessionPane.js";
@@ -19,9 +28,6 @@ import { SidebarResizer, useSidebarWidth } from "./SidebarResizer.js";
 import { TakoMark } from "./TakoMark.js";
 import { type ServerStatus, useServerStatus } from "./useServerStatus.js";
 import { useSessionLists } from "./useSessions.js";
-
-const SESSION_HASH = /^#\/session\/(.+)$/;
-const SCHEDULES_HASH = "#/schedules";
 
 function statusText(status: ServerStatus, t: Translate): string {
   switch (status.state) {
@@ -34,43 +40,56 @@ function statusText(status: ServerStatus, t: Translate): string {
   }
 }
 
-type Route =
-  | { view: "session"; sessionId: string }
-  | { view: "schedules" }
-  | { view: "none" };
-
-function routeFromHash(): Route {
-  if (window.location.hash === SCHEDULES_HASH) return { view: "schedules" };
-  const match = SESSION_HASH.exec(window.location.hash);
-  return match?.[1]
-    ? { view: "session", sessionId: decodeURIComponent(match[1]) }
-    : { view: "none" };
-}
-
-function hashOf(route: Route): string {
-  switch (route.view) {
-    case "session":
-      return `/session/${encodeURIComponent(route.sessionId)}`;
+/** ページの題名。会話の画面では、その会話の題名にする。 */
+function pageTitle(
+  page: Page,
+  lists: { open: SessionSummary[]; past: { id: string; title: string }[] },
+  t: Translate,
+): string | null {
+  switch (page.view) {
     case "schedules":
-      return SCHEDULES_HASH.slice(1);
+      return t("nav.schedules");
+    case "session": {
+      const found =
+        lists.open.find((session) => session.id === page.sessionId) ??
+        lists.past.find((session) => session.id === page.sessionId);
+      return found?.title || null;
+    }
     case "none":
-      return "";
+      return null;
   }
 }
 
-/** 開いている画面は URL の hash に持ち、再読み込みしても同じ画面を開く。 */
-function useRoute(): [Route, (route: Route) => void] {
-  const [route, setRoute] = useState(routeFromHash);
-  useEffect(() => {
-    const update = () => setRoute(routeFromHash());
-    window.addEventListener("hashchange", update);
-    return () => window.removeEventListener("hashchange", update);
-  }, []);
-  const navigate = useCallback((next: Route) => {
-    window.location.hash = hashOf(next);
-    setRoute(next);
-  }, []);
-  return [route, navigate];
+/** 画面を移るリンク。ふつうの押下はページを読み直さずに移り、修飾キー付きの押下は新しいタブなどで開く。 */
+function PageLink({
+  page,
+  params,
+  current,
+  className,
+  onNavigate,
+  children,
+}: {
+  page: Page;
+  params: URLSearchParams;
+  current: boolean;
+  className: string;
+  onNavigate: (page: Page) => void;
+  children: ReactNode;
+}) {
+  return (
+    <a
+      className={className}
+      href={hrefFor(page, params)}
+      aria-current={current ? "page" : undefined}
+      onClick={(event) => {
+        if (!isPlainClick(event)) return;
+        event.preventDefault();
+        onNavigate(page);
+      }}
+    >
+      {children}
+    </a>
+  );
 }
 
 function isEditable(target: EventTarget | null): boolean {
@@ -84,6 +103,8 @@ function isEditable(target: EventTarget | null): boolean {
 }
 
 export function App() {
+  // 子の部品が URL を読む前に、hash の古い URL をパスの URL に置き換える
+  useState(migrateLegacyHash);
   return (
     <I18nProvider>
       <TakoApp />
@@ -97,7 +118,13 @@ function TakoApp() {
   const connected = status.state === "connected";
   const connection = connected ? status.connection : null;
   const lists = useSessionLists(connection);
-  const [route, navigate] = useRoute();
+  const place = usePlace();
+  const route = place.page;
+  const navigate = useCallback(
+    (page: Page, options: { replace?: boolean } = {}) =>
+      updateLocation({ page }, options),
+    [],
+  );
   const [recent, rememberClosed] = useRecentlyClosed();
   const closed = useCallback(
     (summary: SessionSummary) =>
@@ -130,13 +157,25 @@ function TakoApp() {
   const [terminal, setTerminal] = useState(false);
   // 再開のたびに増やし、同じセッションを選んだままでも読み直させる
   const [resumed, setResumed] = useState(0);
-  /** 開いている新しいセッションのダイアログと、ディレクトリーの欄に入れておく値。 */
-  const [newSession, setNewSession] = useState<{ cwd: string } | null>(null);
-  // 始めている間に閉じたり開き直したりしたダイアログに、前の開始の結果を効かせない
-  const newSessionRef = useRef(newSession);
-  newSessionRef.current = newSession;
+  /** 新しいセッションのダイアログ。URL の ?new= に、ディレクトリーの欄に入れておく値を持つ。 */
+  const newCwd = place.params.get("new");
+  // 開くたびに増やす。始めている間に閉じたり開き直したりしたダイアログに、前の開始の結果を効かせない
+  const dialogOpening = useRef(0);
+  const dialogOpen = useRef(newCwd !== null);
+  if (newCwd !== null && !dialogOpen.current) dialogOpening.current += 1;
+  dialogOpen.current = newCwd !== null;
+  const openNewSession = useCallback((cwd: string) => {
+    updateLocation({ params: { new: cwd } });
+  }, []);
+  const closeNewSession = () =>
+    updateLocation({ params: { new: null } }, { replace: true });
   const canStart = connected && Boolean(executable);
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
+  const filter = place.params.get("q") ?? "";
+  const title = pageTitle(route, lists, t);
+  useEffect(() => {
+    document.title = title ? `${title} · tako` : "tako";
+  }, [title]);
 
   // ⌘N はブラウザーが新しい窓に使い、ページに渡さないので、Option+N（Alt+N）で開く。
   // Mac の Option+N は ñ などを打つ合成のキーなので、文字を打つ欄の中では受けない
@@ -147,11 +186,12 @@ function TakoApp() {
       if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey)
         return;
       event.preventDefault();
-      setNewSession((current) => current ?? { cwd: "" });
+      if (!new URLSearchParams(window.location.search).has("new"))
+        openNewSession("");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [openNewSession]);
 
   useEffect(() => {
     if (connection === null) return;
@@ -179,40 +219,43 @@ function TakoApp() {
             </div>
           </header>
           <LanguageSelect />
-          <button
-            type="button"
+          <PageLink
             className="nav-item"
-            aria-current={route.view === "schedules" ? "page" : undefined}
-            onClick={() => navigate({ view: "schedules" })}
+            page={{ view: "schedules" }}
+            params={place.params}
+            current={route.view === "schedules"}
+            onNavigate={navigate}
           >
             {t("nav.schedules")}
-          </button>
+          </PageLink>
           {executable === null && <SetupNotice reason="missing-claude" />}
           <button
             type="button"
             className="new-session-button"
             disabled={!canStart}
             aria-keyshortcuts="Alt+N"
-            onClick={() => setNewSession({ cwd: "" })}
+            onClick={() => openNewSession("")}
           >
             {t("newSession.open")}
           </button>
         </div>
-        {newSession && (
+        {newCwd !== null && (
           <NewSessionDialog
-            initialCwd={newSession.cwd}
+            key={dialogOpening.current}
+            initialCwd={newCwd}
             disabled={!canStart}
-            onClose={() => setNewSession(null)}
+            onClose={closeNewSession}
             onStart={async (cwd, prompt, mode) => {
-              const opened = newSession;
+              const opened = dialogOpening.current;
               const { sessionId } = await rpcCall("session.start", {
                 cwd,
                 ...(prompt ? { prompt } : {}),
                 ...(mode ? { permissionMode: mode } : {}),
               });
-              if (newSessionRef.current !== opened) return;
-              setNewSession(null);
-              select(sessionId);
+              if (!dialogOpen.current || dialogOpening.current !== opened)
+                return;
+              // ダイアログの履歴を、始めたセッションの画面に置き換える
+              navigate({ view: "session", sessionId }, { replace: true });
             }}
           />
         )}
@@ -233,7 +276,14 @@ function TakoApp() {
             onRename={async (sessionId, title) => {
               await rpcCall("session.rename", { sessionId, title });
             }}
-            onNew={canStart ? (cwd) => setNewSession({ cwd }) : undefined}
+            onNew={canStart ? openNewSession : undefined}
+            filter={filter}
+            onFilterChange={(next) =>
+              updateLocation({ params: { q: next || null } }, { replace: true })
+            }
+            hrefFor={(sessionId) =>
+              hrefFor({ view: "session", sessionId }, place.params)
+            }
           />
           {resumeError && (
             <p className="error" role="alert">
@@ -251,6 +301,7 @@ function TakoApp() {
             sessions={lists.open}
             terminal={terminal}
             onNavigate={select}
+            onResume={() => resume(selected)}
             onClosed={closed}
           />
         ) : route.view === "schedules" ? (

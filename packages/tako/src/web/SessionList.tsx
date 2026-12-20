@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { PastSession, SessionSummary } from "../shared/rpc-contract.js";
 import { type Activity, activityOf } from "./activity.js";
 import { type MessageKey, useT } from "./i18n.js";
 import { RenameField } from "./RenameField.js";
 import type { ClosedSession } from "./recent.js";
+import { isPlainClick } from "./router.js";
 
 const ACTIVITY_LABEL = {
   working: "session.running",
@@ -141,6 +142,9 @@ export function SessionList({
   onRename,
   onStar,
   onNew,
+  filter: controlledFilter,
+  onFilterChange,
+  hrefFor,
 }: {
   open: SessionSummary[];
   past: PastSession[];
@@ -160,9 +164,20 @@ export function SessionList({
   onStar?: (sessionId: string, starred: boolean) => Promise<void> | void;
   /** そのディレクトリーで新しいセッションを始める。 */
   onNew?: (cwd: string) => void;
+  /** 検索の欄の文字。渡すと、欄の文字を持ち主が持つ。 */
+  filter?: string;
+  /** 検索の欄の文字が変わるたびに呼ぶ。 */
+  onFilterChange?: (filter: string) => void;
+  /** セッションの画面の URL。渡すと行をリンクにし、新しいタブでも開ける。 */
+  hrefFor?: (sessionId: string) => string;
 }) {
   const t = useT();
-  const [filter, setFilter] = useState("");
+  const [ownFilter, setOwnFilter] = useState("");
+  const filter = controlledFilter ?? ownFilter;
+  const setFilter = (next: string) => {
+    setOwnFilter(next);
+    onFilterChange?.(next);
+  };
   const [renaming, setRenaming] = useState<string | null>(null);
   const [starError, setStarError] = useState<string | null>(null);
   // 押して開け閉めしたまとまり。ほかは、開いている会話のまとまりだけを開く
@@ -254,6 +269,7 @@ export function SessionList({
       current={item.session.id === selected}
       starred={starredSet.has(item.session.id)}
       renaming={place === "group" && renaming === item.session.id}
+      href={hrefFor?.(item.session.id)}
       onOpen={() =>
         item.kind === "open"
           ? onSelect(item.session.id)
@@ -434,12 +450,14 @@ function SessionRow({
   current,
   starred,
   renaming,
+  href,
   onOpen,
   onRename,
   onRenaming,
   onStar,
 }: {
   item: RowSession;
+  href?: string;
   /**
    * ★ の欄の近道。1 行にまとめ、どのディレクトリーかを添える。
    * 選んでいる枠はまとまりの中の行にだけ付け、ここでは名前の色で示す。
@@ -478,14 +496,14 @@ function SessionRow({
   if (compact)
     return (
       <li className="session-entry starred-entry">
-        <button
-          type="button"
+        <RowLink
           className={`starred-item${activity ? "" : " session-idle"}`}
-          data-activity={activity ?? undefined}
-          data-current={current || undefined}
+          href={href}
           disabled={!session.cwd}
+          activity={activity}
+          dataCurrent={current}
           title={session.cwd ?? undefined}
-          onClick={onOpen}
+          onOpen={onOpen}
         >
           <span className="status-dot" aria-hidden="true" />
           <span className="starred-title">{title}</span>
@@ -493,7 +511,7 @@ function SessionRow({
             <span className="starred-cwd">{baseName(session.cwd)}</span>
           )}
           <span className="visually-hidden">{meta}</span>
-        </button>
+        </RowLink>
         {onStar && (
           <span className="session-actions">
             <StarButton title={title} starred={starred} onStar={onStar} />
@@ -503,20 +521,20 @@ function SessionRow({
     );
   return (
     <li className="session-entry" data-starred={starred || undefined}>
-      <button
-        type="button"
+      <RowLink
         className={`session-item${activity ? "" : " session-idle"}`}
-        aria-current={current ? "page" : undefined}
-        data-activity={activity ?? undefined}
+        href={href}
         disabled={!session.cwd}
-        onClick={onOpen}
+        activity={activity}
+        ariaCurrent={current}
+        onOpen={onOpen}
       >
         <span className="session-title">
           {activity && <span className="status-dot" aria-hidden="true" />}
           {title}
         </span>
         <span className="session-meta">{meta}</span>
-      </button>
+      </RowLink>
       <span className="session-actions">
         {onStar && (
           <StarButton title={title} starred={starred} onStar={onStar} />
@@ -557,5 +575,58 @@ function StarButton({
     >
       {starred ? "★" : "☆"}
     </button>
+  );
+}
+
+/**
+ * セッションの行の押せる部分。href があればリンクにし、修飾キー付きの押下はブラウザーに任せて
+ * 新しいタブなどで開かせる。href がなければボタンにする。
+ */
+function RowLink({
+  className,
+  href,
+  disabled,
+  activity,
+  ariaCurrent = false,
+  dataCurrent = false,
+  title,
+  onOpen,
+  children,
+}: {
+  className: string;
+  href: string | undefined;
+  disabled: boolean;
+  activity: string | null;
+  ariaCurrent?: boolean;
+  dataCurrent?: boolean;
+  title?: string;
+  onOpen: () => void;
+  children: ReactNode;
+}) {
+  const shared = {
+    className,
+    title,
+    "aria-current": ariaCurrent ? ("page" as const) : undefined,
+    "data-activity": activity ?? undefined,
+    "data-current": dataCurrent || undefined,
+  };
+  if (href === undefined || disabled)
+    return (
+      <button type="button" {...shared} disabled={disabled} onClick={onOpen}>
+        {children}
+      </button>
+    );
+  return (
+    <a
+      {...shared}
+      href={href}
+      onClick={(event) => {
+        if (!isPlainClick(event)) return;
+        event.preventDefault();
+        onOpen();
+      }}
+    >
+      {children}
+    </a>
   );
 }

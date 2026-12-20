@@ -740,7 +740,10 @@ describe("画面の言語", () => {
     });
     expect(screen.getByText("定期実行")).toBeDefined();
     expect(document.documentElement.lang).toBe("ja");
+    expect(window.location.search).toBe("?lang=ja");
     unmount();
+    // URL に言語がなくても、ブラウザーに保存した言語で開く
+    window.history.replaceState(null, "", "/");
     render(
       <I18nProvider>
         <Label />
@@ -748,6 +751,30 @@ describe("画面の言語", () => {
     );
     expect(screen.getByText("定期実行")).toBeDefined();
     vi.restoreAllMocks();
+  });
+
+  it("URL の ?lang= で開いた言語を、保存した言語より先に使う", () => {
+    window.localStorage.setItem("tako.language", "en");
+    window.history.replaceState(null, "", "/schedules?lang=ja");
+    render(
+      <I18nProvider>
+        <Label />
+      </I18nProvider>,
+    );
+    expect(screen.getByText("定期実行")).toBeDefined();
+    expect(window.location.pathname).toBe("/schedules");
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("言語を渡した見本では、URL を書き換えない", () => {
+    window.history.replaceState(null, "", "/?id=x");
+    render(
+      <I18nProvider language="ja">
+        <Label />
+      </I18nProvider>,
+    );
+    expect(window.location.search).toBe("?id=x");
+    window.history.replaceState(null, "", "/");
   });
 
   it("どの言語の辞書も、英語の辞書と同じ鍵を持つ", () => {

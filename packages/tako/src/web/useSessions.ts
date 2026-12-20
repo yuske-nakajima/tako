@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { rpcCall } from "../shared/rpc-client.js";
-import type {
-  Entry,
-  PastSession,
-  RpcResult,
-  SessionSnapshot,
-  SessionSummary,
+import { RpcClientError, rpcCall } from "../shared/rpc-client.js";
+import {
+  type Entry,
+  type PastSession,
+  RPC_ERROR,
+  type RpcResult,
+  type SessionSnapshot,
+  type SessionSummary,
 } from "../shared/rpc-contract.js";
 import { onServerEvent } from "./server-events.js";
 
@@ -64,6 +65,8 @@ export interface SessionView {
   snapshot: SessionSnapshot | null;
   branches: RpcResult<"session.branches">["points"];
   error: string | null;
+  /** tako で開いていないセッション。URL から開いたときなど。 */
+  missing: boolean;
   reload: () => void;
 }
 
@@ -78,6 +81,7 @@ export function useSession(
   const [snapshot, setSnapshot] = useState<SessionSnapshot | null>(null);
   const [branches, setBranches] = useState<SessionView["branches"]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const reload = useCallback(() => setAttempt((count) => count + 1), []);
 
@@ -85,6 +89,7 @@ export function useSession(
     setSnapshot(null);
     setBranches([]);
     setError(null);
+    setMissing(false);
     if (sessionId === null || connection === null) return;
     let disposed = false;
     let latestBranches = 0;
@@ -113,8 +118,13 @@ export function useSession(
         if (branchRequest === latestBranches) setBranches(branchResult.points);
         setError(null);
       } catch (reason) {
-        if (!disposed && request === latestLoad)
+        if (!disposed && request === latestLoad) {
           setError(reason instanceof Error ? reason.message : String(reason));
+          setMissing(
+            reason instanceof RpcClientError &&
+              reason.code === RPC_ERROR.notFound,
+          );
+        }
       }
     };
 
@@ -168,5 +178,5 @@ export function useSession(
     };
   }, [sessionId, connection, attempt]);
 
-  return { snapshot, branches, error, reload };
+  return { snapshot, branches, error, missing, reload };
 }
