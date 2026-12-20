@@ -112,3 +112,34 @@ describe("readBranch", () => {
     ).toBeNull();
   });
 });
+
+describe("readBranch で別のリポジトリのブランチを出さない", () => {
+  const git = (...args: string[]) =>
+    promisify(execFile)("git", [
+      "-C",
+      directory,
+      "-c",
+      "user.name=tako",
+      "-c",
+      "user.email=tako@example.com",
+      ...args,
+    ]);
+
+  it("消えた worktree と、指す先のない .git は null", async () => {
+    await git("init", "--initial-branch=main");
+    await git("commit", "--allow-empty", "-m", "init");
+    expect(
+      await readBranch(path.join(directory, "gone", "worktree")),
+    ).toBeNull();
+    const broken = path.join(directory, "broken");
+    await mkdir(broken);
+    await writeFile(path.join(broken, ".git"), "gitdir: ../missing\n");
+    expect(await readBranch(broken)).toBeNull();
+  });
+
+  it("reftable のリポジトリは git に聞いてブランチを出す", async () => {
+    await git("init", "--initial-branch=feat/table", "--ref-format=reftable");
+    await git("commit", "--allow-empty", "-m", "init");
+    expect(await readBranch(directory)).toBe("feat/table");
+  });
+});

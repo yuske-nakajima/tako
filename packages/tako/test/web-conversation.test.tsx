@@ -532,7 +532,7 @@ describe("セッションの一覧", () => {
     expect(screen.queryByRole("button", { name: /^Here/ })).toBeNull();
   });
 
-  it("⌘K で検索の欄に移り、当てはまるまとまりを開き、Esc で戻す", () => {
+  it("Ctrl+K で検索の欄に移り、当てはまるまとまりを開き、Esc で戻す", () => {
     render(
       <SessionList
         open={[{ ...summary("a", null, "Here"), cwd: "/srv/a" }]}
@@ -544,14 +544,43 @@ describe("セッションの一覧", () => {
     );
     const search = screen.getByLabelText("Search sessions");
     fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(document.activeElement).not.toBe(search);
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     expect(document.activeElement).toBe(search);
     fireEvent.change(search, { target: { value: "migra" } });
+    // 探している間の見出しの押下は、探し終えたあとの開け閉めに残さない
+    fireEvent.click(screen.getByRole("button", { name: /^b, / }));
     expect(screen.getByRole("button", { name: /^Migration/ })).toBeDefined();
     expect(screen.queryByRole("button", { name: /^Here/ })).toBeNull();
     fireEvent.change(search, { target: { value: "nothing" } });
     expect(screen.getByText("No sessions match.")).toBeDefined();
+    fireEvent.change(search, { target: { value: "srv" } });
+    fireEvent.click(screen.getByRole("button", { name: /^a, / }));
     fireEvent.keyDown(search, { key: "Escape" });
     expect(screen.getByRole("button", { name: /^Here/ })).toBeDefined();
+  });
+
+  it("Mac では ⌘K だけを受け、Ctrl+K は入力欄の操作に残す", () => {
+    const platform = vi
+      .spyOn(navigator, "platform", "get")
+      .mockReturnValue("MacIntel");
+    render(
+      <SessionList
+        open={[]}
+        past={[]}
+        selected={null}
+        onSelect={() => {}}
+        onResume={() => {}}
+      />,
+    );
+    const search = screen.getByLabelText("Search sessions");
+    const ctrl = fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(ctrl).toBe(true);
+    expect(document.activeElement).not.toBe(search);
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(document.activeElement).toBe(search);
+    expect(screen.getByText("⌘K")).toBeDefined();
+    platform.mockRestore();
   });
 
   it("閉じた会話は 5 件まで覚え、読み直しても残る", () => {

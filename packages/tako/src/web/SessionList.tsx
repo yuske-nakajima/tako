@@ -179,10 +179,15 @@ export function SessionList({
   }, [selectedKey]);
 
   useEffect(() => {
+    // macOS の Ctrl+K は入力欄で行末まで消す操作なので、Mac では ⌘K だけを受ける
+    const mac = isMac();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== "k") return;
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey)
+      if (event.isComposing || event.key.toLowerCase() !== "k") return;
+      if (
+        mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey
+      )
         return;
+      if (event.altKey || event.shiftKey) return;
       event.preventDefault();
       search.current?.focus();
       search.current?.select();
@@ -245,11 +250,13 @@ export function SessionList({
                   data-activity={group.activity ?? undefined}
                   data-current={group.key === selectedKey || undefined}
                   title={group.cwd ?? undefined}
-                  onClick={() =>
+                  onClick={() => {
+                    // 探している間はすべて開いて見せるので、開け閉めを覚えない
+                    if (searching) return;
                     setToggled((current) =>
                       new Map(current).set(group.key, !expanded),
-                    )
-                  }
+                    );
+                  }}
                 >
                   <span className="group-line">
                     <span className="status-dot" aria-hidden="true" />
@@ -306,10 +313,14 @@ export function SessionList({
   );
 }
 
-function shortcutLabel(): string {
+function isMac(): boolean {
   const platform =
     typeof navigator === "undefined" ? "" : navigator.platform || "";
-  return /Mac|iPhone|iPad/.test(platform) ? "⌘K" : "Ctrl+K";
+  return /Mac|iPhone|iPad/.test(platform);
+}
+
+function shortcutLabel(): string {
+  return isMac() ? "⌘K" : "Ctrl+K";
 }
 
 function OpenItem({

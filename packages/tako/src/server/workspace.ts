@@ -24,14 +24,28 @@ function gitBranch(cwd: string): Promise<string | null> {
 /**
  * 一覧に出すブランチ。一覧は何度も読み直すので git を起動せず、`.git` の HEAD を読む。
  * worktree の `.git` はファイルで、`gitdir:` の先に HEAD がある。
+ * reftable の HEAD のファイルは `refs/heads/.invalid` を指す置き物なので、そのときだけ git に聞く。
  */
 export async function readBranch(cwd: string): Promise<string | null> {
   let directory = path.resolve(cwd);
+  // 消えた worktree の上にある別のリポジトリのブランチを出さない
+  if (!(await exists(directory))) return null;
   for (;;) {
     const dotGit = path.join(directory, ".git");
+    let isFile: boolean;
+    try {
+      isFile = (await stat(dotGit)).isFile();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return null;
+      const parent = path.dirname(directory);
+      if (parent === directory) return null;
+      directory = parent;
+      continue;
+    }
+    // 見つけた `.git` が読めなければ、上には探しに行かない
     try {
       let gitDir = dotGit;
-      if ((await stat(dotGit)).isFile()) {
+      if (isFile) {
         const match = /^gitdir:\s*(.+?)\s*$/m.exec(
           await readFile(dotGit, "utf8"),
         );
@@ -39,12 +53,22 @@ export async function readBranch(cwd: string): Promise<string | null> {
         gitDir = path.resolve(directory, match[1]);
       }
       const head = await readFile(path.join(gitDir, "HEAD"), "utf8");
-      return /^ref: refs\/heads\/(.+?)\s*$/.exec(head)?.[1] ?? null;
+      const branch = /^ref: refs\/heads\/(.+?)\s*$/.exec(head)?.[1] ?? null;
+      if (branch !== ".invalid") return branch;
+      const reported = await gitBranch(cwd);
+      return reported === "HEAD" ? null : reported;
     } catch {
-      const parent = path.dirname(directory);
-      if (parent === directory) return null;
-      directory = parent;
+      return null;
     }
+  }
+}
+
+async function exists(target: string): Promise<boolean> {
+  try {
+    await stat(target);
+    return true;
+  } catch {
+    return false;
   }
 }
 
