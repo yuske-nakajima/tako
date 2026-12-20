@@ -10,10 +10,20 @@ import { useT } from "./i18n.js";
 const STORAGE_KEY = "tako.sidebarWidth";
 export const SIDEBAR_WIDTH = { initial: 288, min: 224, max: 560 } as const;
 const KEY_STEP = 16;
+/** 会話の画面に残す幅。CSS の grid-template-columns と同じ値。 */
+const MAIN_MIN = 480;
 
 function clamp(width: number): number {
   return Math.round(
     Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, width)),
+  );
+}
+
+/** 今の窓で見える幅。窓が狭いと、保存した幅より狭く描く。 */
+function shownWidth(width: number): number {
+  return Math.max(
+    SIDEBAR_WIDTH.min,
+    Math.min(width, window.innerWidth - MAIN_MIN),
   );
 }
 
@@ -59,18 +69,18 @@ export function SidebarResizer({
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
-    drag.current = { x: event.clientX, width };
+    drag.current = { x: event.clientX, width: shownWidth(width) };
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return;
-    onResize(drag.current.width + event.clientX - drag.current.x);
+    onResize(shownWidth(drag.current.width + event.clientX - drag.current.x));
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = { ArrowLeft: -KEY_STEP, ArrowRight: KEY_STEP }[event.key];
     if (step === undefined) return;
     event.preventDefault();
-    onResize(width + step);
+    onResize(shownWidth(shownWidth(width) + step));
   };
 
   return (
@@ -82,7 +92,7 @@ export function SidebarResizer({
       aria-label={t("sidebar.resize")}
       aria-valuemin={SIDEBAR_WIDTH.min}
       aria-valuemax={SIDEBAR_WIDTH.max}
-      aria-valuenow={width}
+      aria-valuenow={shownWidth(width)}
       tabIndex={0}
       title={t("sidebar.resizeHint")}
       onPointerDown={onPointerDown}

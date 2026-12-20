@@ -21,7 +21,10 @@ const shown = () => Number(screen.getByRole("status").textContent);
 const separator = () =>
   screen.getByRole("separator", { name: "Resize sidebar" });
 
-beforeEach(() => window.localStorage.clear());
+beforeEach(() => {
+  window.localStorage.clear();
+  window.innerWidth = 1600;
+});
 afterEach(cleanup);
 
 describe("左の欄の幅", () => {
@@ -50,6 +53,15 @@ describe("左の欄の幅", () => {
     );
     fireEvent.doubleClick(separator());
     expect(shown()).toBe(SIDEBAR_WIDTH.initial);
+  });
+
+  it("窓が狭いときは、会話の画面に幅を残すところまでしか広げない", () => {
+    window.innerWidth = 900;
+    render(<Harness />);
+    fireEvent.pointerDown(separator(), { button: 0, clientX: 300 });
+    fireEvent.pointerMove(separator(), { clientX: 5000 });
+    expect(shown()).toBe(900 - 480);
+    expect(separator().getAttribute("aria-valuenow")).toBe(String(900 - 480));
   });
 
   it("保存した値が読めないときは、元の幅で開く", () => {

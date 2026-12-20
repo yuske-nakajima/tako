@@ -14,7 +14,10 @@ body {
 
 .app {
   display: grid;
-  grid-template-columns: var(--sidebar-width, 18rem) minmax(0, 1fr);
+  /* 保存した幅でも、会話の画面に 30rem を残す。窓を狭めたときも同じ */
+  grid-template-columns:
+    min(var(--sidebar-width, 18rem), max(14rem, 100vw - 30rem))
+    minmax(0, 1fr);
   height: 100dvh;
 }
 
