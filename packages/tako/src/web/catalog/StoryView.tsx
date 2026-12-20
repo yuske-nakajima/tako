@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { Language } from "../i18n.js";
 import { ArgField } from "./ArgField.js";
 import type { CatalogEntry } from "./catalogs.js";
 import type { Story } from "./defineCatalog.js";
@@ -11,11 +12,13 @@ export function StoryView({
   catalog,
   story,
   theme,
+  language,
   width,
 }: {
   catalog: CatalogEntry;
   story: Story<Args>;
   theme: Theme;
+  language: Language;
   /** iframe の幅。null なら置ける幅いっぱい。 */
   width: number | null;
 }) {
@@ -47,9 +50,9 @@ export function StoryView({
 
   useEffect(() => {
     if (!ready) return;
-    const message: ToFrame = { type: "show", args, theme };
+    const message: ToFrame = { type: "show", args, theme, language };
     frame.current?.contentWindow?.postMessage(message, location.origin);
-  }, [ready, args, theme]);
+  }, [ready, args, theme, language]);
 
   function reset() {
     setArgs(story.args);

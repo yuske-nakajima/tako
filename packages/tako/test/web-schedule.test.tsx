@@ -11,11 +11,14 @@ import { App } from "../src/web/App.js";
 import { installFakeServer } from "../src/web/catalog/fakeServer.js";
 import type { CallRecord } from "../src/web/catalog/messages.js";
 import { appHandlers } from "../src/web/catalog/samples.js";
+import { translator } from "../src/web/i18n.js";
 import {
   describeFrequency,
   ScheduleForm,
   type ScheduleInput,
 } from "../src/web/SchedulePanel.js";
+
+const translate = translator("en");
 
 let calls: CallRecord[];
 let server: ReturnType<typeof installFakeServer>;
@@ -28,7 +31,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   server.uninstall();
-  window.location.hash = "";
+  window.history.replaceState(null, "", "/");
 });
 
 describe("定期実行の画面", () => {
@@ -36,9 +39,18 @@ describe("定期実行の画面", () => {
     [{ kind: "interval", minutes: 30 }, "Every 30 min"],
     [{ kind: "interval", minutes: 120 }, "Every 2 h"],
     [{ kind: "daily", time: "09:00" }, "Daily at 09:00"],
-    [{ kind: "weekly", day: 5, time: "17:30" }, "Fridays at 17:30"],
+    [{ kind: "weekly", day: 5, time: "17:30" }, "Friday at 17:30"],
   ] as const)("%j を %s と示す", (frequency, text) => {
-    expect(describeFrequency(frequency)).toBe(text);
+    expect(describeFrequency(frequency, translate)).toBe(text);
+  });
+
+  it("日本語の辞書では、頻度を日本語で示す", () => {
+    expect(
+      describeFrequency(
+        { kind: "weekly", day: 5, time: "17:30" },
+        translator("ja"),
+      ),
+    ).toBe("毎週金曜日 17:30");
   });
 
   it("欄の内容から、登録の引数を組み立てる", async () => {
@@ -55,6 +67,7 @@ describe("定期実行の画面", () => {
     fireEvent.change(field("Day"), { target: { value: "5" } });
     fireEvent.change(field("Time"), { target: { value: "17:30" } });
     fireEvent.change(field("Tools"), { target: { value: " Read, Grep ,," } });
+    fireEvent.change(field("Mode"), { target: { value: "auto" } });
     fireEvent.click(screen.getByRole("button", { name: "Add schedule" }));
     await waitFor(() => expect(onCreate).toHaveBeenCalled());
     expect(onCreate.mock.calls[0]?.[0]).toEqual({
@@ -64,6 +77,7 @@ describe("定期実行の画面", () => {
       tools: ["Read", "Grep"],
       frequency: { kind: "weekly", day: 5, time: "17:30" },
       enabled: true,
+      permissionMode: "auto",
     });
   });
 
@@ -87,12 +101,12 @@ describe("定期実行の画面", () => {
     server.use(appHandlers({ executable: "/usr/local/bin/claude", state: {} }));
     render(<App />);
     fireEvent.click(
-      await screen.findByRole("button", { name: "Scheduled runs" }),
+      await screen.findByRole("link", { name: "Scheduled runs" }),
     );
-    expect(window.location.hash).toBe("#/schedules");
+    expect(window.location.pathname).toBe("/schedules");
     expect(await screen.findByText("Morning dependency check")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Answer" }));
-    await waitFor(() => expect(window.location.hash).toBe("#/session/s1"));
+    await waitFor(() => expect(window.location.pathname).toBe("/sessions/s1"));
     expect(
       calls.find((call) => call.method === "session.resume")?.params,
     ).toEqual({ sessionId: "s1" });
@@ -100,7 +114,7 @@ describe("定期実行の画面", () => {
 
   it("止める操作と、すぐ動かす操作を送る", async () => {
     server.use(appHandlers({ executable: "/usr/local/bin/claude", state: {} }));
-    window.location.hash = "#/schedules";
+    window.history.replaceState(null, "", "/schedules");
     render(<App />);
     const toggles = await screen.findAllByRole("checkbox", { name: "On" });
     fireEvent.click(toggles[0] as HTMLElement);

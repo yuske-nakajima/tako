@@ -1,20 +1,48 @@
 import { access, constants } from "node:fs/promises";
 import path from "node:path";
 import {
+  type Image,
   type PermissionMode,
   permissionModeSchema,
   type SettingSource,
+  type SlashCommand,
 } from "../shared/rpc-contract.js";
 
 /** SDK のメッセージ。形はサーバーの組み立てで確かめながら読む。 */
 export type AgentMessage = { type: string } & Record<string, unknown>;
 
+/** 利用者が送る文と画像。Messages API の content の、tako が使う形。 */
+export type AgentUserContent =
+  | string
+  | (
+      | { type: "text"; text: string }
+      | {
+          type: "image";
+          source: {
+            type: "base64";
+            media_type: Image["mediaType"];
+            data: string;
+          };
+        }
+    )[];
+
 /** 利用者が送る 1 通。SDK の SDKUserMessage の、tako が使う部分。 */
 export interface AgentUserMessage {
   type: "user";
-  message: { role: "user"; content: string };
+  message: { role: "user"; content: AgentUserContent };
   parent_tool_use_id: null;
 }
+
+/**
+ * Claude Code の既定の指示に足す文。claude は tako の画面を知らず、ターミナルの操作を案内するため。
+ */
+export const TAKO_SYSTEM_PROMPT_APPEND = [
+  "You are running inside tako, a local web app. The user talks to you from a browser page, not a terminal.",
+  "Terminal key bindings and slash commands (such as Shift+Tab, Esc, Ctrl+C, /model) are not available. Do not suggest them.",
+  "The user changes the permission mode with the Mode selector next to the message box.",
+  "Images you read with the Read tool are shown to the user in the conversation. The user can attach images to a message.",
+  "Messages that start with ! run as shell commands in the session's directory, and their output is attached to the user's next message.",
+].join("\n");
 
 export type PermissionDecision =
   | { behavior: "allow"; updatedInput?: Record<string, unknown> }
@@ -35,7 +63,8 @@ export interface AgentQueryOptions {
   sessionId?: string;
   /** 再開するセッションの識別子。 */
   resume?: string;
-  permissionMode: PermissionMode;
+  /** null は渡さず、claude が設定の permissions.defaultMode で始める。 */
+  permissionMode: PermissionMode | null;
   settingSources: SettingSource[];
   /** 使える組み込みのツール。null は Claude Code の既定のまま。 */
   tools: string[] | null;
@@ -45,8 +74,17 @@ export interface AgentQueryOptions {
   onToolStart: (toolUseId: string, toolName: string, input: unknown) => void;
 }
 
+export interface AgentAccount {
+  email: string | null;
+  organization: string | null;
+  subscriptionType: string | null;
+  apiProvider: string | null;
+}
+
 export interface AgentQuery extends AsyncIterable<AgentMessage> {
   interrupt(): Promise<void>;
+  supportedCommands(): Promise<SlashCommand[]>;
+  accountInfo(): Promise<AgentAccount>;
   /** @returns 実際に効いたモード。わからないときは null */
   setPermissionMode(mode: PermissionMode): Promise<PermissionMode | null>;
   stopTask(taskId: string): Promise<void>;
@@ -80,24 +118,27 @@ export interface AgentSdk {
     sessionId: string,
     cwd: string,
   ): Promise<AgentHistoryMessage[]>;
+  /** title を渡さないと、SDK は元の名前に " (fork)" を付けて記録する。 */
   forkSession(
     sessionId: string,
     cwd: string,
     upToMessageId: string,
+    title: string,
   ): Promise<string>;
+  renameSession(sessionId: string, cwd: string, title: string): Promise<void>;
   /** @returns 利用者が入れた claude の実行ファイル。見つからないときは null */
   findExecutable(): Promise<string | null>;
 }
 
 /**
  * npm で入れた Windows の claude は claude.cmd で、Node の spawn は .cmd を shell なしで起動できない。
- * 同じディレクトリーにある、npm が入れた本体の JavaScript を使う。
+ * npm は shim と同じディレクトリーの node_modules にパッケージを置く。パッケージは本体を bin/claude.exe に置き、
+ * それより前の版は cli.js に置く。SDK は .js の本体を node で動かす。
  */
-const NPM_CLAUDE_ENTRY = path.join(
+const NPM_CLAUDE_PACKAGE = path.join(
   "node_modules",
   "@anthropic-ai",
   "claude-code",
-  "cli.js",
 );
 
 /** PATH から claude を探す。tako は claude を同梱しないので、利用者が入れたものだけを使う。 */
@@ -106,21 +147,22 @@ export async function findClaudeExecutable(
   platform: NodeJS.Platform = process.platform,
 ): Promise<string | null> {
   const delimiter = platform === "win32" ? ";" : ":";
-  const candidates = (directory: string) =>
+  const candidates = (directory: string): [string, number][] =>
     platform === "win32"
       ? [
-          path.join(directory, "claude.exe"),
-          path.join(directory, NPM_CLAUDE_ENTRY),
+          [path.join(directory, "claude.exe"), constants.X_OK],
+          [
+            path.join(directory, NPM_CLAUDE_PACKAGE, "bin", "claude.exe"),
+            constants.X_OK,
+          ],
+          [path.join(directory, NPM_CLAUDE_PACKAGE, "cli.js"), constants.R_OK],
         ]
-      : [path.join(directory, "claude")];
+      : [[path.join(directory, "claude"), constants.X_OK]];
   for (const directory of searchPath.split(delimiter)) {
     if (!directory) continue;
-    for (const candidate of candidates(directory)) {
+    for (const [candidate, mode] of candidates(directory)) {
       try {
-        await access(
-          candidate,
-          candidate.endsWith(".js") ? constants.R_OK : constants.X_OK,
-        );
+        await access(candidate, mode);
         return candidate;
       } catch {}
     }
@@ -141,8 +183,15 @@ export function createAgentSdk(): AgentSdk {
           options: {
             cwd: options.cwd,
             pathToClaudeCodeExecutable: options.executable,
-            permissionMode: options.permissionMode,
+            ...(options.permissionMode
+              ? { permissionMode: options.permissionMode }
+              : {}),
             settingSources: options.settingSources,
+            systemPrompt: {
+              type: "preset",
+              preset: "claude_code",
+              append: TAKO_SYSTEM_PROMPT_APPEND,
+            },
             ...(options.tools ? { tools: options.tools } : {}),
             includePartialMessages: true,
             ...(options.sessionId ? { sessionId: options.sessionId } : {}),
@@ -189,6 +238,23 @@ export function createAgentSdk(): AgentSdk {
         async interrupt() {
           await (await pending).interrupt();
         },
+        async supportedCommands() {
+          const commands = await (await pending).supportedCommands();
+          return commands.map(({ name, description, argumentHint }) => ({
+            name,
+            description,
+            argumentHint,
+          }));
+        },
+        async accountInfo() {
+          const account = await (await pending).accountInfo();
+          return {
+            email: account.email ?? null,
+            organization: account.organization ?? null,
+            subscriptionType: account.subscriptionType ?? null,
+            apiProvider: account.apiProvider ?? null,
+          };
+        },
         async setPermissionMode(mode) {
           const response = await (await pending).setPermissionMode(mode);
           // claude が返すモードは求めたものと違うことがあり、tako が扱わないモードもありうる
@@ -234,12 +300,16 @@ export function createAgentSdk(): AgentSdk {
     async getSessionMessages(sessionId, cwd) {
       return (await load()).getSessionMessages(sessionId, { dir: cwd });
     },
-    async forkSession(sessionId, cwd, upToMessageId) {
+    async forkSession(sessionId, cwd, upToMessageId, title) {
       const result = await (await load()).forkSession(sessionId, {
         dir: cwd,
         upToMessageId,
+        title,
       });
       return result.sessionId;
+    },
+    async renameSession(sessionId, cwd, title) {
+      await (await load()).renameSession(sessionId, title, { dir: cwd });
     },
     findExecutable: () => findClaudeExecutable(),
   };

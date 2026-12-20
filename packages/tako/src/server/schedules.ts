@@ -4,6 +4,7 @@ import type { PluginSchedule } from "@yuske-nakajima/tako-plugin-kit";
 import { z } from "zod";
 import {
   type Frequency,
+  type PermissionMode,
   RPC_ERROR,
   type Schedule,
   type ScheduleRun,
@@ -15,7 +16,11 @@ import {
 import { CommandError } from "./command-error.js";
 import { nextRunAfter } from "./schedule-time.js";
 import { writeJsonFile } from "./session-store.js";
-import { DEFAULT_SETTING_SOURCES, type SessionActivity } from "./sessions.js";
+import {
+  DEFAULT_SETTING_SOURCES,
+  type ScheduledSessions,
+  type SessionActivity,
+} from "./sessions.js";
 
 /** 1 つの予定に残す、新しい順の回の数。 */
 export const SCHEDULE_RUN_LIMIT = 20;
@@ -29,7 +34,8 @@ export interface ScheduleSessions {
   start(params: {
     cwd: string;
     prompt: string;
-    permissionMode: "default";
+    /** null は、設定の permissions.defaultMode に任せる。 */
+    permissionMode: PermissionMode | null;
     settingSources: typeof DEFAULT_SETTING_SOURCES;
     tools: string[] | null;
     title: string;
@@ -40,6 +46,8 @@ export interface ScheduleSessions {
   onClose(
     listener: (sessionId: string, snapshot: SessionSnapshot) => void,
   ): void;
+  onFork(listener: (sourceId: string, forkId: string) => void): void;
+  onStateChange(listener: (sessionId: string) => void): void;
 }
 
 export interface ScheduleManagerOptions {
@@ -52,13 +60,27 @@ export interface ScheduleManagerOptions {
 
 export type ScheduleFields = Pick<
   Schedule,
-  "name" | "prompt" | "cwd" | "tools" | "frequency" | "enabled"
+  | "name"
+  | "prompt"
+  | "cwd"
+  | "tools"
+  | "frequency"
+  | "enabled"
+  | "permissionMode"
 >;
+
+/** 使えるツールを覚えておく、回のセッションの数。古いものから忘れる。 */
+export const SCHEDULE_SESSION_LIMIT = 1_000;
 
 const fileSchema = z.object({
   version: z.literal(1),
   schedules: z.array(scheduleSchema),
+  /** 回のセッションと、始めたときの使えるツール。予定を消しても残す。 */
+  sessionTools: z
+    .array(z.tuple([z.string(), z.array(z.string()).nullable()]))
+    .default([]),
 });
+type StoreFile = z.infer<typeof fileSchema>;
 
 function notFound(): CommandError {
   return new CommandError(RPC_ERROR.notFound, "Schedule not found");
@@ -113,9 +135,13 @@ export class ScheduleManager {
   readonly #schedules = new Map<string, Schedule>();
   #timer: NodeJS.Timeout | null = null;
   #ticking: Promise<void> | null = null;
+  /** 時刻の確かめと、回のセッションの変化に合わせた確かめを、1 つずつ動かす順番待ち。 */
+  #queue: Promise<void> = Promise.resolve();
   #saving: Promise<void> = Promise.resolve();
   /** 回を始めたときの、セッションのプロセスの起動回数。違えば利用者が開き直している。 */
   readonly #launches = new Map<string, number>();
+  /** 回のセッションと、始めたときの使えるツール。古い順。 */
+  readonly #sessionTools = new Map<string, string[] | null>();
 
   private constructor(options: ScheduleManagerOptions) {
     this.#options = options;
@@ -129,8 +155,25 @@ export class ScheduleManager {
     options.sessions.onClose((sessionId, snapshot) =>
       manager.#sessionClosed(sessionId, snapshot),
     );
+    options.sessions.onFork((sourceId, forkId) =>
+      manager.#forked(sourceId, forkId),
+    );
+    options.sessions.onStateChange((sessionId) =>
+      manager.#sessionChanged(sessionId),
+    );
     const now = manager.#now();
-    for (const schedule of await manager.#read()) {
+    const stored = await manager.#read();
+    for (const [sessionId, tools] of stored.sessionTools)
+      manager.#sessionTools.set(sessionId, tools);
+    // 記録に残る回は、ツールの記録がなければ予定のツールで補う
+    for (const schedule of stored.schedules)
+      for (const run of schedule.runs)
+        if (run.sessionId && !manager.#sessionTools.has(run.sessionId))
+          manager.#sessionTools.set(run.sessionId, schedule.tools);
+    for (const schedule of stored.schedules) {
+      // モードの欄がない予定は default で動いていたので、設定のモードに変わらないよう default にする
+      if (schedule.permissionMode === undefined)
+        schedule.permissionMode = "default";
       // tako が止まっていた間に過ぎた回は、後から動かさない
       if (!schedule.enabled) schedule.nextRunAt = null;
       else if (!schedule.nextRunAt || new Date(schedule.nextRunAt) <= now)
@@ -155,12 +198,13 @@ export class ScheduleManager {
     return this.#options.now?.() ?? new Date();
   }
 
-  async #read(): Promise<Schedule[]> {
+  async #read(): Promise<StoreFile> {
+    const empty: StoreFile = { version: 1, schedules: [], sessionTools: [] };
     let text: string;
     try {
       text = await readFile(this.#options.storeFile, "utf8");
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return empty;
       throw error;
     }
     let value: unknown;
@@ -170,13 +214,13 @@ export class ScheduleManager {
       value = undefined;
     }
     const parsed = fileSchema.safeParse(value);
-    if (parsed.success) return parsed.data.schedules;
+    if (parsed.success) return parsed.data;
     const broken = `${this.#options.storeFile}.broken-${Date.now()}`;
     await rename(this.#options.storeFile, broken);
     this.#options.logError(
       new Error(`定期実行の記録を読めないので、${broken} に移しました`),
     );
-    return [];
+    return empty;
   }
 
   /** 書き込みの失敗は記録だけにする。次の変化で書き直す。 */
@@ -185,7 +229,8 @@ export class ScheduleManager {
       writeJsonFile(this.#options.storeFile, {
         version: 1,
         schedules: [...this.#schedules.values()],
-      }).catch((error) => this.#options.logError(error)),
+        sessionTools: [...this.#sessionTools],
+      } satisfies StoreFile).catch((error) => this.#options.logError(error)),
     );
     return this.#saving;
   }
@@ -211,6 +256,7 @@ export class ScheduleManager {
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = null;
     await this.#ticking;
+    await this.#queue;
     await this.#saving;
   }
 
@@ -219,12 +265,55 @@ export class ScheduleManager {
   }
 
   /** 記録に残る回のセッションと、その予定の使えるツール。 */
-  scheduledSessions(): Map<string, string[] | null> {
-    const sessions = new Map<string, string[] | null>();
+  /**
+   * 記録に残る回のセッションと、回とその枝の使えるツール。
+   * ツールは予定を消しても残し、開き直したときに絞り続ける。
+   */
+  scheduledSessions(): ScheduledSessions {
+    const listed = new Set<string>();
     for (const schedule of this.#schedules.values())
       for (const run of schedule.runs)
-        if (run.sessionId) sessions.set(run.sessionId, schedule.tools);
-    return sessions;
+        if (run.sessionId) listed.add(run.sessionId);
+    return { listed, tools: new Map(this.#sessionTools) };
+  }
+
+  /** 回のセッションの枝も、回のツールに絞る。 */
+  #forked(sourceId: string, forkId: string): void {
+    if (!this.#sessionTools.has(sourceId)) return;
+    this.#rememberSession(forkId, this.#sessionTools.get(sourceId) ?? null);
+    void this.#save();
+  }
+
+  /** 新しいものを末尾に置き、上限を超えたら古いものから忘れる。記録に残る回は忘れない。 */
+  #rememberSession(sessionId: string, tools: string[] | null): void {
+    this.#sessionTools.delete(sessionId);
+    this.#sessionTools.set(sessionId, tools);
+    const listed = this.scheduledSessions().listed;
+    for (const oldest of [...this.#sessionTools.keys()]) {
+      if (this.#sessionTools.size <= SCHEDULE_SESSION_LIMIT) break;
+      if (listed.has(oldest)) continue;
+      this.#sessionTools.delete(oldest);
+    }
+  }
+
+  /**
+   * 回のセッションで、確認が出た・答えた・ターンが終わった。30 秒を待たずに回の状態を変える。
+   * 時刻の確かめと重ならないよう、同じ順番待ちに並べる。
+   */
+  #sessionChanged(sessionId: string): void {
+    const run = [...this.#schedules.values()]
+      .flatMap((schedule) => schedule.runs)
+      .find((item) => item.sessionId === sessionId && isActive(item));
+    if (!run) return;
+    void this.#serial(async () => {
+      if (isActive(run) && (await this.#follow(run))) await this.#changed();
+    }).catch((error) => this.#options.logError(error));
+  }
+
+  #serial(task: () => Promise<void>): Promise<void> {
+    const next = this.#queue.then(task);
+    this.#queue = next.catch(() => {});
+    return next;
   }
 
   /** 利用者がセッションを先に閉じた。閉じる直前の様子で、回を締める。 */
@@ -267,6 +356,7 @@ export class ScheduleManager {
     const schedule: Schedule = {
       id: randomUUID(),
       ...fields,
+      permissionMode: fields.permissionMode ?? null,
       plugin,
       nextRunAt: this.#nextRunAt(fields.frequency, fields.enabled),
       runs: [],
@@ -294,7 +384,7 @@ export class ScheduleManager {
 
   /** 動いている回のセッションは閉じない。利用者が一覧から続けられる。 */
   async delete(scheduleId: string): Promise<void> {
-    this.#get(scheduleId);
+    for (const run of this.#get(scheduleId).runs) this.#launches.delete(run.id);
     this.#schedules.delete(scheduleId);
     await this.#changed();
   }
@@ -351,6 +441,7 @@ export class ScheduleManager {
           cwd: defaults.cwd,
           frequency: defaults.frequency,
           enabled: false,
+          permissionMode: null,
           plugin,
           nextRunAt: null,
           runs: [],
@@ -362,7 +453,7 @@ export class ScheduleManager {
 
   /** 予定の時刻が来た予定を動かし、動いている回の様子を記録する。 */
   tick(): Promise<void> {
-    this.#ticking ??= this.#tick().finally(() => {
+    this.#ticking ??= this.#serial(() => this.#tick()).finally(() => {
       this.#ticking = null;
     });
     return this.#ticking;
@@ -425,12 +516,13 @@ export class ScheduleManager {
       const sessionId = await this.#options.sessions.start({
         cwd: schedule.cwd,
         prompt: schedule.prompt,
-        permissionMode: "default",
+        permissionMode: schedule.permissionMode ?? null,
         settingSources: DEFAULT_SETTING_SOURCES,
         tools: schedule.tools,
         title: schedule.name,
       });
       run.sessionId = sessionId;
+      this.#rememberSession(sessionId, schedule.tools);
       this.#launches.set(
         run.id,
         this.#options.sessions.activity(sessionId).launches,

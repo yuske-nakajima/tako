@@ -1,3 +1,5 @@
+import type { Language } from "../i18n.js";
+
 /** 明暗。 */
 export type Theme = "light" | "dark";
 
@@ -6,6 +8,7 @@ export type ToFrame = {
   type: "show";
   args: Record<string, unknown>;
   theme: Theme;
+  language: Language;
 };
 
 /** 部品がサーバーに送った通信 1 回分。 */

@@ -56,7 +56,7 @@ git config --local tako.privateTerms skip
 | `pnpm run typecheck` | Type check |
 | `pnpm run test` | Tests |
 | `pnpm run verify:package` | Build, install the tarballs elsewhere, and start the CLI |
-| `pnpm run dev:catalog` | Open the component catalog at `http://127.0.0.1:6400`. Each component's samples are in the `*.catalog.tsx` file next to it |
+| `pnpm run dev:catalog` | Open the component catalog at `http://127.0.0.1:6400`. Each component's samples are in the `*.catalog.tsx` file next to it. Choose the language with `lang` in the URL |
 | `pnpm run sync:catalog` | Record the dependency versions after changing the `catalog` in `pnpm-workspace.yaml` |
 | `pnpm run check:public <file>` | Check text before posting it to an issue or a pull request |
 

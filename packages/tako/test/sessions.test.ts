@@ -1,7 +1,14 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionManager } from "../src/server/sessions.js";
 import { SHELL_OUTPUT_LIMIT, type ShellHandlers } from "../src/server/shell.js";
 import type { ServerEvent } from "../src/shared/rpc-contract.js";
@@ -27,22 +34,37 @@ interface FakeShell {
   handlers: ShellHandlers;
   stopped: boolean;
   stops: number;
+  /** プロセスグループが空になった。 */
+  gone: boolean;
 }
 let shells: FakeShell[];
 
-async function createManager(): Promise<SessionManager> {
+async function createManager(
+  options: { queryTimeoutMs?: number } = {},
+): Promise<SessionManager> {
   return SessionManager.create({
+    ...options,
     sdk,
     storeFile,
     publish: (event) => events.push(event),
     logError: (error) => errors.push(error),
     runShell: (command, cwd, handlers) => {
-      const shell = { command, cwd, handlers, stopped: false, stops: 0 };
+      const shell: FakeShell = {
+        command,
+        cwd,
+        handlers,
+        stopped: false,
+        stops: 0,
+        gone: false,
+      };
       shells.push(shell);
       return {
         stop: () => {
           shell.stopped = true;
           shell.stops += 1;
+        },
+        get gone() {
+          return shell.gone;
         },
       };
     },
@@ -270,6 +292,31 @@ describe("ツールと許可の確認", () => {
     expect(manager.activity(sessionId).launches).toBe(2);
   });
 
+  it("閉じてすぐ開き直したら、古いプロセスの残りの知らせを送らない", async () => {
+    const { sessionId, query } = await start();
+    sdk.sessions = [
+      { sessionId, summary: "x", lastModified: 1, cwd: directory },
+    ];
+    // 実際の SDK は、閉じたあとも読み終えていない知らせを返しうる
+    query.close = () => {
+      query.closed = true;
+    };
+    await manager.close(sessionId);
+    await manager.resume(sessionId);
+    const seqs = () =>
+      events
+        .filter(
+          (event) => event.type === "session" && event.sessionId === sessionId,
+        )
+        .map((event) => (event.type === "session" ? event.seq : 0));
+    const before = seqs();
+    query.emit(assistantText("u1", "m1", "late"));
+    query.end();
+    await settle();
+    expect(seqs()).toEqual(before);
+    expect((await manager.get(sessionId)).state.status).not.toBe("stopped");
+  });
+
   it("閉じる直前の様子を知らせ、閉じたあとの知らせより大きい番号で再開する", async () => {
     const { sessionId, query } = await start();
     query.emit(assistantText("u1", "m1", "done"));
@@ -298,7 +345,10 @@ describe("ツールと許可の確認", () => {
       { sessionId: "run-1", summary: "run", lastModified: 2, cwd: directory },
       { sessionId: "mine", summary: "mine", lastModified: 1, cwd: directory },
     ];
-    manager.setScheduledSessions(() => new Map([["run-1", ["Read"]]]));
+    manager.setScheduledSessions(() => ({
+      listed: new Set(["run-1"]),
+      tools: new Map([["run-1", ["Read"]]]),
+    }));
     expect((await manager.list()).past.map((item) => item.id)).toEqual([
       "mine",
     ]);
@@ -557,6 +607,14 @@ describe("枝分かれ", () => {
     await manager.close(sessionId);
     expect(manager.branches(fork)).toEqual([]);
   });
+
+  it("枝を作ったことを、元のセッションと枝の id で知らせる", async () => {
+    const { sessionId } = await start();
+    const forks: string[] = [];
+    manager.onFork((source, fork) => forks.push(`${source}>${fork}`));
+    const fork = await manager.fork(sessionId, "h2");
+    expect(forks).toEqual([`${sessionId}>${fork}`]);
+  });
 });
 
 describe("未認証と claude がないとき", () => {
@@ -789,5 +847,508 @@ describe("! コマンド", () => {
     shells[0]?.handlers.onExit(0);
     await manager.close(sessionId);
     expect(shells[0]?.stops).toBe(1);
+  });
+
+  it("空になったプロセスグループには、閉じるときも合図を送らず、記録からも外す", async () => {
+    const { sessionId } = await start();
+    await manager.runShell(sessionId, "ls");
+    shells[0]?.handlers.onExit(0);
+    if (shells[0]) shells[0].gone = true;
+    await manager.runShell(sessionId, "pwd");
+    await manager.close(sessionId);
+    expect(shells.map((shell) => shell.stops)).toEqual([0, 1]);
+  });
+});
+
+describe("始め方と許可のモード", () => {
+  const PNG = { mediaType: "image/png" as const, data: "aW1hZ2U=" };
+
+  it("最初の発言がなければ、何も送らずに始め、cwd の名前を題名にする", async () => {
+    const created = sdk.nextQuery();
+    const sessionId = await manager.start({
+      cwd: directory,
+      permissionMode: null,
+      settingSources: ["user", "project", "local"],
+    });
+    const query = await created;
+    await settle();
+    expect(query.received).toEqual([]);
+    const snapshot = await manager.get(sessionId);
+    expect(snapshot.summary.title).toBe(path.basename(directory));
+    expect(snapshot.state.status).toBe("idle");
+    expect(snapshot.entries).toEqual([]);
+    manager.send(sessionId, "later");
+    expect(await query.nextInput()).toBe("later");
+  });
+
+  it("発言を送る前に止めたセッションは、resume ではなく同じ識別子で始め直す", async () => {
+    const created = sdk.nextQuery();
+    const sessionId = await manager.start({
+      cwd: directory,
+      permissionMode: null,
+      settingSources: ["user", "project", "local"],
+    });
+    await created;
+    await manager.shutdown();
+    manager = await createManager();
+    const restarted = sdk.nextQuery();
+    await manager.resume(sessionId);
+    const query = await restarted;
+    expect(query.options.resume).toBeUndefined();
+    expect(query.options.sessionId).toBe(sessionId);
+
+    manager.send(sessionId, "first");
+    await query.nextInput();
+    await manager.shutdown();
+    manager = await createManager();
+    const resumed = sdk.nextQuery();
+    await manager.resume(sessionId);
+    expect((await resumed).options.resume).toBe(sessionId);
+  });
+
+  it("モードを選ばなければ渡さず、claude が知らせたモードを示す", async () => {
+    const created = sdk.nextQuery();
+    const sessionId = await manager.start({
+      cwd: directory,
+      prompt: "hi",
+      permissionMode: null,
+      settingSources: ["user", "project", "local"],
+    });
+    const query = await created;
+    expect(query.options.permissionMode).toBeNull();
+    expect((await manager.get(sessionId)).state.permissionMode).toBeNull();
+    query.emit({ type: "system", subtype: "init", permissionMode: "auto" });
+    await settle();
+    expect((await manager.get(sessionId)).state.permissionMode).toBe("auto");
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "session",
+        sessionId,
+        state: expect.objectContaining({ permissionMode: "auto" }),
+      }),
+    );
+  });
+
+  it("tako が選べないモードの知らせも隠さずに示し、モードを選び直すと消す", async () => {
+    const { sessionId, query } = await start();
+    query.emit({
+      type: "system",
+      subtype: "init",
+      permissionMode: "bypassPermissions",
+    });
+    await settle();
+    expect((await manager.get(sessionId)).state).toMatchObject({
+      permissionMode: "default",
+      unsupportedMode: "bypassPermissions",
+    });
+    await manager.setPermissionMode(sessionId, "plan");
+    expect((await manager.get(sessionId)).state).toMatchObject({
+      permissionMode: "plan",
+      unsupportedMode: null,
+    });
+  });
+
+  it("画像を添えた発言は、画像と文のブロックにして送り、会話に画像を残す", async () => {
+    const { sessionId, query } = await start("first");
+    await query.nextInput();
+    manager.send(sessionId, "what is this?", [PNG]);
+    expect(await query.nextInput()).toBe("what is this?");
+    expect(query.receivedContent.at(-1)).toEqual([
+      {
+        type: "image",
+        source: { type: "base64", media_type: "image/png", data: PNG.data },
+      },
+      { type: "text", text: "what is this?" },
+    ]);
+    manager.send(sessionId, "", [PNG]);
+    await query.nextInput();
+    expect(query.receivedContent.at(-1)).toEqual([
+      {
+        type: "image",
+        source: { type: "base64", media_type: "image/png", data: PNG.data },
+      },
+    ]);
+    expect((await manager.get(sessionId)).entries).toMatchObject([
+      { kind: "user", text: "first", images: [] },
+      { kind: "user", text: "what is this?", images: [PNG] },
+      { kind: "user", text: "", images: [PNG] },
+    ]);
+  });
+
+  it("確認待ちの間に送った文は、出ている確認をすべて、その文を理由に断る", async () => {
+    const { sessionId, query } = await start("first");
+    await query.nextInput();
+    const answers = [
+      query.ask("Bash", { command: "rm -r a" }, "t1"),
+      query.ask("Bash", { command: "rm -r b" }, "t2"),
+    ];
+    await settle();
+    manager.send(sessionId, "Use git clean instead");
+    expect(await Promise.all(answers)).toEqual([
+      { behavior: "deny", message: "Use git clean instead" },
+      { behavior: "deny", message: "Use git clean instead" },
+    ]);
+    const snapshot = await manager.get(sessionId);
+    expect(snapshot.state.permissions).toEqual([]);
+    expect(snapshot.entries.at(-1)).toMatchObject({
+      kind: "user",
+      text: "Use git clean instead",
+    });
+    expect(query.received).toEqual(["first"]);
+  });
+
+  it("確認待ちの間に画像を添えて送ると、断ったあとに画像を別の発言で送る", async () => {
+    const { sessionId, query } = await start("first");
+    await query.nextInput();
+    const answer = query.ask("Bash", { command: "ls" }, "t1");
+    await settle();
+    manager.send(sessionId, "Look at this first", [PNG]);
+    expect(await answer).toEqual({
+      behavior: "deny",
+      message: "Look at this first",
+    });
+    await query.nextInput();
+    expect(query.receivedContent.at(-1)).toEqual([
+      {
+        type: "image",
+        source: { type: "base64", media_type: "image/png", data: PNG.data },
+      },
+    ]);
+  });
+
+  it("ツールの結果の画像を、ツールの項目と履歴から示す", async () => {
+    const { sessionId, query } = await start();
+    query.emit(toolUse("u1", "m1", "t1", "Read", { file_path: "a.png" }));
+    query.emit({
+      type: "user",
+      parent_tool_use_id: null,
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "t1",
+            content: [
+              {
+                type: "image",
+                source: {
+                  type: "base64",
+                  media_type: "image/png",
+                  data: PNG.data,
+                },
+              },
+              {
+                type: "image",
+                source: { type: "base64", media_type: "image/bmp", data: "x" },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    await settle();
+    const tool = (await manager.get(sessionId)).entries.find(
+      (entry) => entry.kind === "tool",
+    );
+    expect(tool).toMatchObject({ id: "t1", status: "success", images: [PNG] });
+  });
+
+  it("履歴の発言に添えた画像を、再開したあとも示す", async () => {
+    sdk.sessions = [
+      {
+        sessionId: "terminal-2",
+        summary: "with image",
+        lastModified: 1,
+        cwd: directory,
+      },
+    ];
+    sdk.histories.set("terminal-2", [
+      {
+        type: "user",
+        uuid: "h1",
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "image",
+              source: {
+                type: "base64",
+                media_type: "image/png",
+                data: PNG.data,
+              },
+            },
+            { type: "text", text: "see" },
+          ],
+        },
+      },
+    ]);
+    const created = sdk.nextQuery();
+    await manager.resume("terminal-2");
+    const query = await created;
+    expect(query.options.permissionMode).toBeNull();
+    expect((await manager.get("terminal-2")).entries).toMatchObject([
+      { kind: "user", text: "see", images: [PNG] },
+    ]);
+  });
+
+  it("状態が変わるたびに、状態の変化を知らせる", async () => {
+    const changed: string[] = [];
+    manager.onStateChange((sessionId) => changed.push(sessionId));
+    const { sessionId, query } = await start();
+    const answer = query.ask("Bash", { command: "ls" }, "t1");
+    await settle();
+    expect(changed).toContain(sessionId);
+    changed.length = 0;
+    const [request] = (await manager.get(sessionId)).state.permissions;
+    manager.respond(sessionId, request?.id as string, { behavior: "allow" });
+    await answer;
+    expect(changed).toContain(sessionId);
+    changed.length = 0;
+    query.emit(success);
+    await settle();
+    expect(changed).toContain(sessionId);
+  });
+});
+
+describe("名前、状態、コマンド", () => {
+  it("★ を開いていないセッションにも付け、起動し直しても残す。記録のない id には付けない", async () => {
+    const { sessionId } = await start();
+    sdk.sessions = [
+      { sessionId: "past-1", summary: "x", lastModified: 1, cwd: directory },
+    ];
+    await manager.star("past-1", true);
+    await manager.star(sessionId, true);
+    await expect(manager.star("missing", true)).rejects.toMatchObject({
+      code: -32002,
+    });
+    expect((await manager.list()).starred).toEqual(["past-1", sessionId]);
+    await manager.shutdown();
+    manager = await createManager();
+    expect((await manager.list()).starred).toEqual(["past-1", sessionId]);
+    await manager.star("past-1", false);
+    expect((await manager.list()).starred).toEqual([sessionId]);
+    expect(events.at(-1)).toEqual({ type: "sessions" });
+  });
+
+  it("一覧の上限から外れた ★ も一覧に出す。見つからない ★ は消さず、定期実行の回は出さない", async () => {
+    const old = {
+      sessionId: "old-1",
+      summary: "Old",
+      lastModified: 1,
+      cwd: directory,
+    };
+    const newer = Array.from({ length: 60 }, (_, index) => ({
+      sessionId: `new-${index}`,
+      summary: "New",
+      lastModified: 100 + index,
+      cwd: directory,
+    }));
+    sdk.sessions = [
+      ...newer,
+      old,
+      { ...old, sessionId: "gone-1" },
+      { ...old, sessionId: "run-1" },
+    ];
+    await manager.star("old-1", true);
+    await manager.star("gone-1", true);
+    await manager.star("run-1", true);
+    manager.setScheduledSessions(() => ({
+      listed: new Set(["run-1"]),
+      tools: new Map(),
+    }));
+    sdk.sessions = sdk.sessions.filter((item) => item.sessionId !== "gone-1");
+    const listed = await manager.list();
+    const ids = listed.past.map((item) => item.id);
+    expect(ids).toContain("old-1");
+    expect(ids).not.toContain("run-1");
+    expect(ids).not.toContain("gone-1");
+    expect(listed.starred).toEqual(["old-1", "gone-1", "run-1"]);
+    // 見つからなかった ★ は、一覧を読み直すたびには探さない
+    const find = vi.spyOn(sdk, "findSession");
+    await manager.list();
+    expect(find.mock.calls.map(([id]) => id)).toEqual(["old-1"]);
+  });
+
+  it("★ の付け外しは頼んだ順に効く", async () => {
+    sdk.sessions = [
+      { sessionId: "p", summary: "x", lastModified: 1, cwd: directory },
+    ];
+    await Promise.all([manager.star("p", true), manager.star("p", false)]);
+    expect((await manager.list()).starred).toEqual([]);
+  });
+
+  it("一覧に、出てくる cwd ごとのブランチを付ける", async () => {
+    await start();
+    await mkdir(path.join(directory, ".git"));
+    await writeFile(
+      path.join(directory, ".git", "HEAD"),
+      "ref: refs/heads/feat/list\n",
+    );
+    expect((await manager.list()).branches).toEqual({
+      [directory]: "feat/list",
+    });
+  });
+
+  it("名前を変えると一覧に出し、発言を送ったセッションは claude の記録の名前も変える", async () => {
+    const { sessionId } = await start();
+    sdk.recorded.add(sessionId);
+    await manager.rename(sessionId, "Release notes");
+    expect((await manager.list()).open[0]?.title).toBe("Release notes");
+    expect(sdk.renamed.get(sessionId)).toBe("Release notes");
+    await manager.shutdown();
+    manager = await createManager();
+    expect((await manager.get(sessionId)).summary.title).toBe("Release notes");
+  });
+
+  it("発言を送る前に付けた名前は、最初のターンが終わってから claude の記録に書く", async () => {
+    const created = sdk.nextQuery();
+    const sessionId = await manager.start({
+      cwd: directory,
+      permissionMode: null,
+      settingSources: ["user", "project", "local"],
+    });
+    const query = await created;
+    await manager.rename(sessionId, "Later");
+    expect((await manager.get(sessionId)).summary.title).toBe("Later");
+    expect(sdk.renamed.has(sessionId)).toBe(false);
+    manager.send(sessionId, "hello");
+    await query.nextInput();
+    sdk.recorded.add(sessionId);
+    query.emit(success);
+    await settle();
+    expect(sdk.renamed.get(sessionId)).toBe("Later");
+  });
+
+  it("claude の記録に書けなくても名前の変更は失敗させず、ターンの終わりに書き直す", async () => {
+    const { sessionId, query } = await start();
+    await manager.rename(sessionId, "Quick");
+    expect((await manager.get(sessionId)).summary.title).toBe("Quick");
+    expect(sdk.renamed.has(sessionId)).toBe(false);
+    expect(errors).toHaveLength(1);
+    errors.length = 0;
+    sdk.recorded.add(sessionId);
+    query.emit(success);
+    await settle();
+    expect(sdk.renamed.get(sessionId)).toBe("Quick");
+  });
+
+  it("書けていない名前は記録に残し、起動し直したときに書く", async () => {
+    const { sessionId } = await start();
+    await manager.rename(sessionId, "Quick");
+    errors.length = 0;
+    await manager.shutdown();
+    expect(
+      JSON.parse(await readFile(storeFile, "utf8")).sessions[0].titlePending,
+    ).toBe(true);
+    sdk.recorded.add(sessionId);
+    manager = await createManager();
+    await settle();
+    // 起動の競争に勝つまでは、記録も sessions.json も書かない
+    expect(sdk.renamed.has(sessionId)).toBe(false);
+    manager.syncPendingTitles();
+    await settle();
+    expect(sdk.renamed.get(sessionId)).toBe("Quick");
+  });
+
+  it("閉じるときに、書けていない名前を書く", async () => {
+    const { sessionId } = await start();
+    await manager.rename(sessionId, "Quick");
+    errors.length = 0;
+    sdk.recorded.add(sessionId);
+    await manager.close(sessionId);
+    expect(sdk.renamed.get(sessionId)).toBe("Quick");
+  });
+
+  it("枝の記録には、元の tako の名前をそのまま付ける", async () => {
+    const { sessionId, query } = await start();
+    query.emit({
+      type: "assistant",
+      uuid: "m1",
+      message: { id: "m1", content: [{ type: "text", text: "hi" }] },
+    });
+    await settle();
+    await manager.rename(sessionId, "Quick");
+    errors.length = 0;
+    const created = sdk.nextQuery();
+    const forkId = await manager.fork(sessionId, "m1");
+    await created;
+    expect(sdk.renamed.get(forkId)).toBe("Quick");
+    expect((await manager.get(forkId)).summary.title).toBe("Quick");
+  });
+
+  it("続けて名前を変えたら、あとで付けた名前が claude の記録に残る", async () => {
+    const { sessionId } = await start();
+    sdk.recorded.add(sessionId);
+    const original = sdk.renameSession;
+    let release = () => {};
+    sdk.renameSession = async (...args) => {
+      if (args[2] === "First")
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      return original(...args);
+    };
+    const first = manager.rename(sessionId, "First");
+    await settle();
+    const second = manager.rename(sessionId, "Second");
+    release();
+    await Promise.all([first, second]);
+    expect(sdk.renamed.get(sessionId)).toBe("Second");
+    expect((await manager.get(sessionId)).summary.title).toBe("Second");
+  });
+
+  it("アカウントを読めないか答えなくても、モデルと版を返す", async () => {
+    await manager.shutdown();
+    manager = await createManager({ queryTimeoutMs: 20 });
+    const { sessionId, query } = await start();
+    query.emit({
+      type: "system",
+      subtype: "init",
+      model: "claude-opus-5-5",
+      claude_code_version: "3.1.0",
+    });
+    await settle();
+    query.accountInfo = () => new Promise(() => {});
+    query.supportedCommands = async () => {
+      throw new Error("exited");
+    };
+    expect(await manager.status(sessionId)).toEqual({
+      model: "claude-opus-5-5",
+      claudeCodeVersion: "3.1.0",
+      account: null,
+    });
+    expect(await manager.commands(sessionId)).toEqual([]);
+  });
+
+  it("状態は init のモデルと版、動いている claude のアカウントを返し、止まると アカウントは null", async () => {
+    const { sessionId, query } = await start();
+    query.emit({
+      type: "system",
+      subtype: "init",
+      model: "claude-opus-5-5",
+      claude_code_version: "3.1.0",
+    });
+    await settle();
+    expect(await manager.status(sessionId)).toEqual({
+      model: "claude-opus-5-5",
+      claudeCodeVersion: "3.1.0",
+      account: {
+        email: "someone@example.com",
+        organization: null,
+        subscriptionType: "max",
+        apiProvider: "firstParty",
+      },
+    });
+    expect(await manager.commands(sessionId)).toEqual([
+      {
+        name: "compact",
+        description: "Compact the conversation",
+        argumentHint: "",
+      },
+    ]);
+    await manager.shutdown();
+    manager = await createManager();
+    expect((await manager.status(sessionId)).account).toBeNull();
+    expect(await manager.commands(sessionId)).toEqual([]);
   });
 });

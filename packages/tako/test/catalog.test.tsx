@@ -34,7 +34,7 @@ afterEach(() => {
   server.uninstall();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  window.location.hash = "";
+  window.history.replaceState(null, "", "/");
 });
 
 function show(id: string, name: string) {
@@ -73,7 +73,9 @@ describe("カタログの見本", () => {
   it("画面全体の見本で、一覧からセッションを開いて許可を返せる", async () => {
     show("App", "Session waiting for permission");
     fireEvent.click(
-      await screen.findByRole("button", { name: /Why do the date tests fail/ }),
+      await screen.findByRole("link", {
+        name: /^Why do the date tests fail/,
+      }),
     );
     fireEvent.click(await screen.findByRole("button", { name: "Allow" }));
     await waitFor(() =>
@@ -88,12 +90,97 @@ describe("カタログの見本", () => {
     });
   });
 
+  it("Option+N で新しいセッションを開く。文字を打つ欄の中では受けない", async () => {
+    show("App", "Idle session");
+    const composer = await screen.findByLabelText("Message");
+    const typed = fireEvent.keyDown(composer, {
+      key: "˜",
+      code: "KeyN",
+      altKey: true,
+    });
+    expect(typed).toBe(true);
+    expect(screen.queryByRole("dialog", { name: "New session" })).toBeNull();
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "+ New session",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false),
+    );
+    fireEvent.keyDown(document.body, { key: "˜", code: "KeyN", altKey: true });
+    expect(screen.getByRole("dialog", { name: "New session" })).toBeDefined();
+  });
+
+  it("始めている間に閉じて開き直したダイアログは、前の開始の結果で閉じない", async () => {
+    show("App", "Nothing open");
+    const newButton = await screen.findByRole("button", {
+      name: "+ New session",
+    });
+    await waitFor(() =>
+      expect((newButton as HTMLButtonElement).disabled).toBe(false),
+    );
+    let release = () => {};
+    const inner = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (JSON.parse(String(init?.body ?? "{}")).method === "session.start")
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      return inner(input, init);
+    };
+    fireEvent.click(newButton);
+    fireEvent.change(screen.getByLabelText("Directory"), {
+      target: { value: "/srv/a" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    // 履歴に積んだダイアログは、戻る操作で閉じる。jsdom は popstate を非同期に送る
+    await act(async () => {
+      const popped = new Promise((resolve) =>
+        window.addEventListener("popstate", resolve, { once: true }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await popped;
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(newButton);
+    await act(async () => release());
+    await waitFor(() =>
+      expect(calls.map((call) => call.method)).toContain("session.start"),
+    );
+    expect(screen.getByRole("dialog", { name: "New session" })).toBeDefined();
+    expect(window.location.pathname).toBe("/");
+  });
+
+  it("一覧の検索の文字を URL の ?q= から読み、打ち終えてから書く", async () => {
+    window.history.replaceState(null, "", "/?q=hello");
+    show("App", "Idle session");
+    const search = (await screen.findByLabelText(
+      "Search sessions",
+    )) as HTMLInputElement;
+    expect(search.value).toBe("hello");
+    const query = () => new URLSearchParams(window.location.search).get("q");
+    fireEvent.change(search, { target: { value: "ta" } });
+    fireEvent.change(search, { target: { value: "tako" } });
+    expect(search.value).toBe("tako");
+    expect(query()).toBe("hello");
+    await waitFor(() => expect(query()).toBe("tako"));
+    expect(search.value).toBe("tako");
+    fireEvent.change(search, { target: { value: "" } });
+    await waitFor(() => expect(query()).toBeNull());
+    window.history.replaceState(null, "", "/");
+  });
+
   it("claude がないときは、案内を出して開始を止める", async () => {
     show("App", "claude not found");
     expect(await screen.findByText(/was not found in PATH/)).toBeTruthy();
     expect(
-      (screen.getByRole("button", { name: "Start" }) as HTMLButtonElement)
-        .disabled,
+      (
+        screen.getByRole("button", {
+          name: "+ New session",
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(true);
   });
 });

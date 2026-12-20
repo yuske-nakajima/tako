@@ -1,7 +1,9 @@
-import type {
-  BackgroundTask,
-  Entry,
-  SessionProblem,
+import {
+  type BackgroundTask,
+  type Entry,
+  type Image,
+  imageMediaTypeSchema,
+  type SessionProblem,
 } from "../shared/rpc-contract.js";
 import type { AgentHistoryMessage, AgentMessage } from "./agent.js";
 
@@ -31,6 +33,26 @@ function textOf(content: unknown): string {
     .join("\n");
 }
 
+/** Messages API の base64 の画像のブロックを読む。ほかの形は読み飛ばす。 */
+function imageOf(block: unknown): Image | null {
+  if (!isRecord(block) || block.type !== "image" || !isRecord(block.source))
+    return null;
+  const { source } = block;
+  const mediaType = imageMediaTypeSchema.safeParse(source.media_type);
+  if (
+    source.type !== "base64" ||
+    !mediaType.success ||
+    typeof source.data !== "string"
+  )
+    return null;
+  return { mediaType: mediaType.data, data: source.data };
+}
+
+function imagesOf(content: unknown): Image[] {
+  if (!Array.isArray(content)) return [];
+  return content.map(imageOf).filter((image) => image !== null);
+}
+
 function truncate(text: string): string {
   return text.length > TOOL_OUTPUT_LIMIT
     ? `${text.slice(0, TOOL_OUTPUT_LIMIT)}\n…`
@@ -53,6 +75,10 @@ export interface TranscriptUpdate {
   turnEnded: boolean;
   problem: SessionProblem | null;
   tasks: BackgroundTask[] | null;
+  /** claude が知らせた、いまの許可のモード。知らせがなければ null。 */
+  reportedMode: string | null;
+  /** init が知らせた、使うモデルと Claude Code の版。init でなければ null。 */
+  runtime: { model: string | null; version: string | null } | null;
 }
 
 /**
@@ -100,8 +126,8 @@ export class Transcript {
     return entry;
   }
 
-  addUser(id: string, text: string): Entry {
-    const entry: Entry = { kind: "user", id, text };
+  addUser(id: string, text: string, images: Image[] = []): Entry {
+    const entry: Entry = { kind: "user", id, text, images };
     this.#entries.set(id, entry);
     return entry;
   }
@@ -122,6 +148,7 @@ export class Transcript {
       input,
       status: "running",
       output: null,
+      images: [],
     };
     this.#entries.set(toolUseId, entry);
     return [entry];
@@ -175,6 +202,7 @@ export class Transcript {
             input: block.input ?? null,
             status: existing?.kind === "tool" ? existing.status : "running",
             output: existing?.kind === "tool" ? existing.output : null,
+            images: existing?.kind === "tool" ? existing.images : [],
           },
           changed,
         );
@@ -194,7 +222,12 @@ export class Transcript {
           ? "error"
           : "success";
       this.#put(
-        { ...entry, status, output: truncate(textOf(block.content)) },
+        {
+          ...entry,
+          status,
+          output: truncate(textOf(block.content)),
+          images: imagesOf(block.content),
+        },
         changed,
       );
     }
@@ -251,6 +284,8 @@ export class Transcript {
     let turnEnded = false;
     let problem: SessionProblem | null = null;
     let tasks: BackgroundTask[] | null = null;
+    let reportedMode: string | null = null;
+    let runtime: TranscriptUpdate["runtime"] = null;
 
     switch (message.type) {
       case "stream_event":
@@ -304,11 +339,30 @@ export class Transcript {
         if (typeof message.error === "string")
           problem = { kind: "unauthenticated", message: message.error };
         break;
-      case "system":
+      case "system": {
         tasks = this.#systemMessage(message);
+        // init は入力ごとに届き、そのときのモードを知らせる
+        if (message.subtype !== "init") break;
+        if (typeof message.permissionMode === "string")
+          reportedMode = message.permissionMode;
+        runtime = {
+          model: typeof message.model === "string" ? message.model : null,
+          version:
+            typeof message.claude_code_version === "string"
+              ? message.claude_code_version
+              : null,
+        };
         break;
+      }
     }
-    return { entries: changed, turnEnded, problem, tasks };
+    return {
+      entries: changed,
+      turnEnded,
+      problem,
+      tasks,
+      reportedMode,
+      runtime,
+    };
   }
 
   #systemMessage(message: AgentMessage): BackgroundTask[] | null {
@@ -361,6 +415,7 @@ export class Transcript {
           this.#toolResults(blocks, changed);
         else {
           const { runs, text } = splitShellResults(textOf(blocks));
+          const images = blocks.map(imageOf).filter((image) => image !== null);
           for (const [index, run] of runs.entries())
             this.put({
               kind: "shell",
@@ -370,7 +425,8 @@ export class Transcript {
               exitCode: null,
               sent: true,
             });
-          if (text) this.addUser(message.uuid, text);
+          if (text || images.length > 0)
+            this.addUser(message.uuid, text, images);
         }
       }
     }

@@ -1,7 +1,14 @@
-import type { SessionSnapshot } from "../shared/rpc-contract.js";
+import type {
+  SessionSnapshot,
+  SessionSummary,
+} from "../shared/rpc-contract.js";
 import { Conversation, type ConversationActions } from "./Conversation.js";
 import { defineCatalog } from "./catalog/defineCatalog.js";
-import { samplePermission, sampleSnapshot } from "./catalog/samples.js";
+import {
+  samplePermission,
+  sampleSnapshot,
+  sampleSummary,
+} from "./catalog/samples.js";
 
 const noop = () => {};
 const actions: ConversationActions = {
@@ -16,15 +23,35 @@ const actions: ConversationActions = {
   onStopTask: noop,
   onSwitch: noop,
   onClose: noop,
+  onRename: noop,
+  onLoadStatus: async () => ({
+    model: "claude-opus-5-5",
+    claudeCodeVersion: "3.1.0",
+    account: {
+      email: "someone@example.com",
+      organization: null,
+      subscriptionType: "max",
+      apiProvider: "firstParty",
+    },
+  }),
+  onLoadCommands: async () => [
+    {
+      name: "compact",
+      description: "Compact the conversation",
+      argumentHint: "<instructions>",
+    },
+    { name: "context", description: "Show context usage", argumentHint: "" },
+  ],
 };
 
 export default defineCatalog<{
   snapshot: SessionSnapshot;
   branches: { messageId: string; sessionIds: string[] }[];
+  sessions: SessionSummary[];
 }>({
   title: "Conversation",
   description:
-    "One session: entries, permission prompts, tasks, and the composer.",
+    "One session: the directory summary, branches, entries, permission prompts, tasks, and the composer.",
   render: (args) => <Conversation {...args} actions={actions} />,
   stories: [
     {
@@ -43,6 +70,7 @@ export default defineCatalog<{
           ],
         }),
         branches: [],
+        sessions: [],
       },
     },
     {
@@ -50,6 +78,19 @@ export default defineCatalog<{
       args: {
         snapshot: sampleSnapshot(),
         branches: [{ messageId: "a1", sessionIds: ["s1", "s2"] }],
+        sessions: [
+          sampleSummary(),
+          sampleSummary({
+            id: "s2",
+            title: "Try a different parser",
+            forkOf: { sessionId: "s1", messageId: "a1", localMessageId: null },
+          }),
+          sampleSummary({
+            id: "s3",
+            title: "Keep the old parser",
+            forkOf: { sessionId: "s2", messageId: "a2", localMessageId: null },
+          }),
+        ],
       },
     },
     {
@@ -63,6 +104,7 @@ export default defineCatalog<{
           },
         }),
         branches: [],
+        sessions: [],
       },
     },
   ],

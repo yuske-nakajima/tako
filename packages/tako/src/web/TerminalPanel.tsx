@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { RpcClientError } from "../shared/rpc-client.js";
 import { RPC_ERROR, type ServerEvent } from "../shared/rpc-contract.js";
+import { useT } from "./i18n.js";
 import {
   currentConnectionId,
   onConnectionChange,
@@ -80,6 +81,7 @@ export function TerminalPanel({
   onClose: () => void;
   createView?: CreateTerminalView;
 }) {
+  const t = useT();
   const container = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<"opening" | "open" | "exited">(
     "opening",
@@ -204,18 +206,18 @@ export function TerminalPanel({
   }, [sessionId, createView]);
 
   return (
-    <section className="terminal-panel" aria-label="Terminal">
+    <section className="terminal-panel" aria-label={t("terminal.title")}>
       <div className="actions">
         <span className="muted">
           {failure ??
             (status === "opening"
-              ? "Opening…"
+              ? t("terminal.opening")
               : status === "exited"
-                ? "The shell exited."
-                : "Terminal")}
+                ? t("terminal.exited")
+                : t("terminal.title"))}
         </span>
         <button type="button" className="small" onClick={onClose}>
-          Close terminal
+          {t("terminal.close")}
         </button>
       </div>
       <div ref={container} className="terminal-view" />

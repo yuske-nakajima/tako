@@ -1,3 +1,5 @@
+import { useT } from "./i18n.js";
+
 const AUTH_DOCS = "https://code.claude.com/docs/en/authentication";
 
 /**
@@ -9,21 +11,18 @@ export function SetupNotice({
 }: {
   reason: "missing-claude" | "unauthenticated";
 }) {
+  const t = useT();
   return (
     <section className="setup-notice" role="alert">
       <p>
         {reason === "missing-claude"
-          ? "Claude Code (claude) was not found in PATH."
-          : "Claude Code is not signed in."}
+          ? t("setup.missingClaude")
+          : t("setup.unauthenticated")}
       </p>
-      <p>
-        Set it up in a terminal: install Claude Code, run <code>claude</code>,
-        and sign in. tako uses that setup and never reads or stores your
-        credentials.
-      </p>
+      <p>{t("setup.howTo")}</p>
       <p>
         <a href={AUTH_DOCS} target="_blank" rel="noopener noreferrer">
-          Authentication guide
+          {t("setup.guide")}
         </a>
       </p>
     </section>

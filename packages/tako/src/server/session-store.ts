@@ -14,28 +14,44 @@ export const storedSessionSchema = z.object({
   cwd: z.string(),
   title: z.string(),
   forkOf: forkOriginSchema.nullable(),
-  permissionMode: permissionModeSchema,
+  /** 起動のときに渡すモード。null は、設定の permissions.defaultMode に任せる。 */
+  permissionMode: permissionModeSchema.nullable(),
   settingSources: z.array(settingSourceSchema),
   /** 使える組み込みのツール。null は Claude Code の既定のまま。 */
   tools: z.array(z.string()).nullable().default(null),
   permissions: z.array(permissionRequestSchema),
+  /**
+   * claude に発言を送ったことがあるか。送るまで claude は会話を保存しないので、
+   * 送っていないセッションは resume ではなく同じ識別子で始め直す。
+   */
+  sent: z.boolean().default(true),
+  /** tako で変えた名前を、まだ claude の記録に書けていない。 */
+  titlePending: z.boolean().default(false),
 });
 export type StoredSession = z.infer<typeof storedSessionSchema>;
 
 const fileSchema = z.object({
   version: z.literal(1),
   sessions: z.array(storedSessionSchema),
+  /** ★ を付けたセッションの id。開いていないセッションも含む。 */
+  starred: z.array(z.string()).default([]),
 });
+
+export interface StoredFile {
+  sessions: StoredSession[];
+  starred: string[];
+}
 
 /** 記録のファイルはあるが、形が読めない。 */
 export class BrokenSessionsError extends Error {}
 
-export async function readSessions(file: string): Promise<StoredSession[]> {
+export async function readSessions(file: string): Promise<StoredFile> {
   let text: string;
   try {
     text = await readFile(file, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      return { sessions: [], starred: [] };
     throw error;
   }
   let value: unknown;
@@ -47,14 +63,11 @@ export async function readSessions(file: string): Promise<StoredSession[]> {
   const parsed = fileSchema.safeParse(value);
   if (!parsed.success)
     throw new BrokenSessionsError(`セッションの記録を読めません: ${file}`);
-  return parsed.data.sessions;
+  return { sessions: parsed.data.sessions, starred: parsed.data.starred };
 }
 
-export function writeSessions(
-  file: string,
-  sessions: StoredSession[],
-): Promise<void> {
-  return writeJsonFile(file, { version: 1, sessions });
+export function writeSessions(file: string, stored: StoredFile): Promise<void> {
+  return writeJsonFile(file, { version: 1, ...stored });
 }
 
 /** 書きかけのファイルを読ませないよう、別名で書いてから置き換える。本人だけが読める。 */

@@ -48,3 +48,29 @@ jobs:
       # ビルドを含む
       - name: Build and verify packages
         run: pnpm run verify:package
+
+  # npm で入れた Windows の claude を、tako が見つけて shell なしで起動できるかを確かめる
+  windows-claude:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up development tools
+        uses: jdx/mise-action@v5
+
+      # このジョブはテストを 1 つ動かすだけなので、ネイティブのモジュールをビルドしない
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install claude from npm
+        run: node scripts/install-claude.mjs
+
+      - name: Find and start claude
+        env:
+          TAKO_REAL_CLAUDE: "1"
+        # PATH の区切りを ":" とする macOS と Linux 向けのテストは、ドライブ名を含む Windows のパスでは成り立たない
+        run: pnpm exec vitest run packages/tako/test/agent.test.ts -t "Windows では|本物の claude"

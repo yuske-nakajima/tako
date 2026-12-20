@@ -1,22 +1,30 @@
 import type {
+  AgentAccount,
   AgentHistoryMessage,
   AgentMessage,
   AgentQuery,
   AgentQueryOptions,
   AgentSdk,
   AgentSessionInfo,
+  AgentUserContent,
   AgentUserMessage,
   PermissionDecision,
 } from "../src/server/agent.js";
 import { Inbox } from "../src/server/inbox.js";
-import type { PermissionMode } from "../src/shared/rpc-contract.js";
+import type {
+  PermissionMode,
+  SlashCommand,
+} from "../src/shared/rpc-contract.js";
 
 type Step = { message: AgentMessage } | { error: Error } | { end: true };
 
 /** 認証も claude も使わずに、SDK の query の代わりをする。メッセージはテストが流す。 */
 export class FakeQuery implements AgentQuery {
   readonly options: AgentQueryOptions;
+  /** 受け取った文。画像を添えた発言は、文の部分だけ。 */
   readonly received: string[] = [];
+  /** 受け取った content を、そのままの形で。 */
+  readonly receivedContent: AgentUserContent[] = [];
   readonly stoppedTasks: string[] = [];
   interrupts = 0;
   closed = false;
@@ -30,7 +38,15 @@ export class FakeQuery implements AgentQuery {
     this.options = options;
     void (async () => {
       for await (const message of prompt) {
-        this.received.push(message.message.content);
+        const { content } = message.message;
+        this.receivedContent.push(content);
+        this.received.push(
+          typeof content === "string"
+            ? content
+            : content
+                .map((block) => (block.type === "text" ? block.text : ""))
+                .join(""),
+        );
         this.#onReceive?.();
       }
     })();
@@ -97,6 +113,27 @@ export class FakeQuery implements AgentQuery {
     this.interrupts += 1;
   }
 
+  commands: SlashCommand[] = [
+    {
+      name: "compact",
+      description: "Compact the conversation",
+      argumentHint: "",
+    },
+  ];
+
+  async supportedCommands(): Promise<SlashCommand[]> {
+    return this.commands;
+  }
+
+  async accountInfo(): Promise<AgentAccount> {
+    return {
+      email: "someone@example.com",
+      organization: null,
+      subscriptionType: "max",
+      apiProvider: "firstParty",
+    };
+  }
+
   async setPermissionMode(mode: PermissionMode): Promise<PermissionMode> {
     return mode;
   }
@@ -118,6 +155,10 @@ export interface FakeSdk extends AgentSdk {
   queries: FakeQuery[];
   sessions: AgentSessionInfo[];
   histories: Map<string, AgentHistoryMessage[]>;
+  /** renameSession で付けた名前。 */
+  renamed: Map<string, string>;
+  /** claude が記録を作ったセッション。ほかの renameSession は失敗する。 */
+  recorded: Set<string>;
   executable: string | null;
   /** 次に query が作られるまで待つ。 */
   nextQuery(): Promise<FakeQuery>;
@@ -130,6 +171,8 @@ export function createFakeSdk(): FakeSdk {
     queries: [],
     sessions: [],
     histories: new Map(),
+    renamed: new Map(),
+    recorded: new Set(),
     executable: "/usr/local/bin/claude",
     query(prompt, options) {
       const query = new FakeQuery(prompt, options);
@@ -152,7 +195,7 @@ export function createFakeSdk(): FakeSdk {
     async getSessionMessages(sessionId) {
       return sdk.histories.get(sessionId) ?? [];
     },
-    async forkSession(sessionId, _cwd, upToMessageId) {
+    async forkSession(sessionId, _cwd, upToMessageId, title) {
       forks += 1;
       const id = `fork-${forks}`;
       const source = sdk.histories.get(sessionId) ?? [];
@@ -163,7 +206,14 @@ export function createFakeSdk(): FakeSdk {
           .slice(0, end + 1)
           .map((message) => ({ ...message, uuid: `${id}:${message.uuid}` })),
       );
+      sdk.recorded.add(id);
+      sdk.renamed.set(id, title);
       return id;
+    },
+    async renameSession(sessionId, _cwd, title) {
+      if (!sdk.recorded.has(sessionId))
+        throw new Error(`Session ${sessionId} not found`);
+      sdk.renamed.set(sessionId, title);
     },
     async findExecutable() {
       return sdk.executable;

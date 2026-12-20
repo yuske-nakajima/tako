@@ -1,20 +1,35 @@
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import type {
+  Entry,
+  Image,
   PermissionMode,
   SessionSnapshot,
+  SessionStatus,
+  SessionSummary,
+  SlashCommand,
+  Workspace,
 } from "../shared/rpc-contract.js";
+import { BranchList } from "./BranchList.js";
 import { BranchSwitcher } from "./BranchSwitcher.js";
 import { Composer } from "./Composer.js";
 import { EntryView } from "./EntryView.js";
+import { type Translate, useT } from "./i18n.js";
 import { type PermissionAnswer, PermissionPrompt } from "./PermissionPrompt.js";
+import { RenameField } from "./RenameField.js";
+import {
+  CopyButton,
+  resumeCommand,
+  SessionStatusPanel,
+} from "./SessionStatusPanel.js";
 import { SetupNotice } from "./SetupNotice.js";
 import { TaskList } from "./TaskList.js";
+import { groupTurns, toolCounts } from "./turns.js";
 
 /** 末尾からこの距離の内にいるときだけ、増えた文に合わせて下へ送る。 */
 const FOLLOW_THRESHOLD_PX = 48;
 
 export interface ConversationActions {
-  onSend: (text: string) => Promise<void> | void;
+  onSend: (text: string, images: Image[]) => Promise<void> | void;
   onShell: (command: string) => Promise<void> | void;
   onStopShell: (runId: string) => void;
   onInterrupt: () => void;
@@ -25,6 +40,25 @@ export interface ConversationActions {
   onStopTask: (taskId: string) => void;
   onSwitch: (sessionId: string) => void;
   onClose: () => void;
+  onRename: (title: string) => Promise<void> | void;
+  onLoadStatus: () => Promise<SessionStatus>;
+  onLoadCommands: () => Promise<SlashCommand[]>;
+}
+
+/** 入力欄で打つと、claude に送らずに tako の状態の欄を開く。 */
+const STATUS_COMMAND = "/status";
+
+/** cwd の概要を 1 行にする。読めない項目は出さない。 */
+export function workspaceText(workspace: Workspace, t: Translate): string {
+  if (!workspace.readable) return t("workspace.unreadable");
+  const parts: string[] = [];
+  if (workspace.branch)
+    parts.push(t("workspace.branch", { branch: workspace.branch }));
+  if (workspace.readmeTitle)
+    parts.push(t("workspace.readme", { title: workspace.readmeTitle }));
+  if (workspace.entryCount !== null)
+    parts.push(t("workspace.entries", { count: workspace.entryCount }));
+  return parts.join(" · ");
 }
 
 /**
@@ -34,6 +68,7 @@ export interface ConversationActions {
 export function Conversation({
   snapshot,
   branches,
+  sessions = [],
   actions,
   terminal = false,
   onOpenTerminal = () => {},
@@ -41,6 +76,8 @@ export function Conversation({
 }: {
   snapshot: SessionSnapshot;
   branches: { messageId: string; sessionIds: string[] }[];
+  /** 開いているセッション。同じ会話から分かれたものを、先頭に並べる。 */
+  sessions?: SessionSummary[];
   actions: ConversationActions;
   /** ターミナルを開ける。 */
   terminal?: boolean;
@@ -48,9 +85,25 @@ export function Conversation({
   /** 入力欄の上に出す。開いたターミナルなど。 */
   children?: ReactNode;
 }) {
+  const t = useT();
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
-  const { state, summary, entries } = snapshot;
+  const { state, summary, entries, workspace } = snapshot;
+  const pending = state.permissions.filter((request) => !request.stale);
+  const waitingTools = new Set(pending.map((request) => request.toolUseId));
+  const [renaming, setRenaming] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const rows = groupTurns(
+    entries,
+    state.status === "running" || pending.length > 0,
+  );
+  const send = (text: string, images: Image[]) => {
+    if (text.trim() === STATUS_COMMAND && images.length === 0) {
+      setStatusOpen(true);
+      return;
+    }
+    return actions.onSend(text, images);
+  };
 
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -63,18 +116,86 @@ export function Conversation({
   const branchAt = new Map(
     branches.map((point) => [point.messageId, point.sessionIds]),
   );
+  const entryRow = (entry: Entry) => (
+    <div key={entry.id} className="entry-row">
+      <EntryView
+        entry={entry}
+        onFork={actions.onFork}
+        onStopShell={actions.onStopShell}
+        waiting={waitingTools.has(entry.id)}
+      />
+      {entry.kind === "assistant" &&
+        entry.messageId &&
+        branchAt.has(entry.messageId) && (
+          <BranchSwitcher
+            sessionIds={branchAt.get(entry.messageId) ?? []}
+            current={summary.id}
+            onSwitch={actions.onSwitch}
+          />
+        )}
+    </div>
+  );
+  const title = summary.title || t("session.untitled");
 
   return (
     <section className="conversation" aria-label={summary.title}>
       <header className="conversation-head">
-        <div>
-          <h2>{summary.title || "Untitled"}</h2>
+        <div className="conversation-title">
+          {renaming ? (
+            <RenameField
+              title={summary.title}
+              onRename={actions.onRename}
+              onDone={() => setRenaming(false)}
+            />
+          ) : (
+            <h2>
+              {title}
+              <button
+                type="button"
+                className="small rename-button"
+                aria-label={t("session.renameNamed", { title })}
+                title={t("session.rename")}
+                onClick={() => setRenaming(true)}
+              >
+                ✎
+              </button>
+            </h2>
+          )}
           <p className="muted">{summary.cwd}</p>
+          {workspace && (
+            <p className="workspace-summary">{workspaceText(workspace, t)}</p>
+          )}
         </div>
-        <button type="button" className="small" onClick={actions.onClose}>
-          Close session
-        </button>
+        <div className="conversation-actions">
+          <CopyButton
+            text={resumeCommand(summary.cwd, summary.id)}
+            label={t("session.copyResume")}
+          />
+          <button
+            type="button"
+            className="small"
+            aria-expanded={statusOpen}
+            onClick={() => setStatusOpen((open) => !open)}
+          >
+            {t("sessionStatus.open")}
+          </button>
+          <button type="button" className="small" onClick={actions.onClose}>
+            {t("session.close")}
+          </button>
+        </div>
       </header>
+      {statusOpen && (
+        <SessionStatusPanel
+          summary={summary}
+          state={state}
+          load={actions.onLoadStatus}
+        />
+      )}
+      <BranchList
+        sessions={sessions}
+        current={summary.id}
+        onSwitch={actions.onSwitch}
+      />
       {state.problem && state.problem.kind !== "crashed" && (
         <SetupNotice reason={state.problem.kind} />
       )}
@@ -88,24 +209,26 @@ export function Conversation({
             FOLLOW_THRESHOLD_PX;
         }}
       >
-        {entries.map((entry) => (
-          <div key={entry.id} className="entry-row">
-            <EntryView
-              entry={entry}
-              onFork={actions.onFork}
-              onStopShell={actions.onStopShell}
-            />
-            {entry.kind === "assistant" &&
-              entry.messageId &&
-              branchAt.has(entry.messageId) && (
-                <BranchSwitcher
-                  sessionIds={branchAt.get(entry.messageId) ?? []}
-                  current={summary.id}
-                  onSwitch={actions.onSwitch}
-                />
-              )}
-          </div>
-        ))}
+        {rows.map((row) =>
+          row.kind === "entry" ? (
+            entryRow(row.entry)
+          ) : (
+            <details key={row.id} className="work-group">
+              <summary>
+                {t("work.summary", {
+                  count: row.entries.filter((entry) => entry.kind === "tool")
+                    .length,
+                })}
+                <span className="work-tools">
+                  {toolCounts(row.entries)
+                    .map(([name, count]) => `${name} ${count}`)
+                    .join(" · ")}
+                </span>
+              </summary>
+              <div className="work-entries">{row.entries.map(entryRow)}</div>
+            </details>
+          ),
+        )}
         {state.permissions.map((request) => (
           <PermissionPrompt
             key={request.id}
@@ -120,8 +243,11 @@ export function Conversation({
         running={state.status === "running"}
         stopped={state.status === "stopped"}
         permissionMode={state.permissionMode}
+        unsupportedMode={state.unsupportedMode}
+        waiting={pending.length}
         terminal={terminal}
-        onSend={actions.onSend}
+        onSend={send}
+        loadCommands={actions.onLoadCommands}
         onShell={actions.onShell}
         onOpenTerminal={onOpenTerminal}
         onInterrupt={actions.onInterrupt}

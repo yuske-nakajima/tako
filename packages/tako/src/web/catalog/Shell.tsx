@@ -1,4 +1,10 @@
 import { useEffect, useState } from "react";
+import {
+  DEFAULT_LANGUAGE,
+  isLanguage,
+  LANGUAGES,
+  type Language,
+} from "../i18n.js";
 import { catalogs } from "./catalogs.js";
 import type { Theme } from "./messages.js";
 import { StoryView } from "./StoryView.js";
@@ -10,14 +16,17 @@ interface View {
   id: string | null;
   theme: Theme;
   width: Width;
+  language: Language;
 }
 
-/** 選んだ部品・明暗・幅は URL の hash に持ち、再読み込みしても同じ見本を開く。 */
+/** 選んだ部品・明暗・幅・言語は URL の hash に持ち、再読み込みしても同じ見本を開く。 */
 function readView(): View {
   const params = new URLSearchParams(location.hash.slice(1));
   const theme = params.get("theme") === "dark" ? "dark" : "light";
   const width = params.get("width");
+  const language = params.get("lang");
   return {
+    language: isLanguage(language) ? language : DEFAULT_LANGUAGE,
     id: params.get("id"),
     theme,
     width: width && width in WIDTHS ? (width as Width) : "full",
@@ -25,7 +34,11 @@ function readView(): View {
 }
 
 function formatView(view: View): string {
-  const params = new URLSearchParams({ theme: view.theme, width: view.width });
+  const params = new URLSearchParams({
+    theme: view.theme,
+    width: view.width,
+    lang: view.language,
+  });
   if (view.id) params.set("id", view.id);
   return `#${params}`;
 }
@@ -87,6 +100,22 @@ export function Shell() {
               </select>
             </label>
             <label>
+              <span>Language</span>
+              <select
+                value={view.language}
+                onChange={(event) => {
+                  if (isLanguage(event.target.value))
+                    update({ language: event.target.value });
+                }}
+              >
+                {(Object.keys(LANGUAGES) as Language[]).map((key) => (
+                  <option key={key} value={key}>
+                    {LANGUAGES[key].label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
               <span>Width</span>
               <select
                 value={view.width}
@@ -110,6 +139,7 @@ export function Shell() {
             catalog={current}
             story={story}
             theme={view.theme}
+            language={view.language}
             width={WIDTHS[view.width]}
           />
         ))}

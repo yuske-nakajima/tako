@@ -8,10 +8,11 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextRunAfter } from "../src/server/schedule-time.js";
 import {
   SCHEDULE_RUN_LIMIT,
+  SCHEDULE_SESSION_LIMIT,
   ScheduleManager,
   type ScheduleSessions,
 } from "../src/server/schedules.js";
@@ -78,6 +79,8 @@ let errors: unknown[];
 let failStart: Error | null;
 let manager: ScheduleManager;
 let closeListeners: ((sessionId: string, snapshot: SessionSnapshot) => void)[];
+let forkListeners: ((sourceId: string, forkId: string) => void)[];
+let stateListeners: ((sessionId: string) => void)[];
 
 function snapshotOf(run: FakeRun): SessionSnapshot {
   return {
@@ -93,12 +96,14 @@ function snapshotOf(run: FakeRun): SessionSnapshot {
       status: "running",
       problem: null,
       permissionMode: "default",
+      unsupportedMode: null,
       permissions: [],
       tasks: [],
       ...run.state,
     },
+    workspace: null,
     entries: [
-      { kind: "user", id: "u0", text: run.params.prompt },
+      { kind: "user", id: "u0", text: run.params.prompt, images: [] },
       ...(run.reply
         ? [
             {
@@ -160,6 +165,12 @@ const sessions: ScheduleSessions = {
   onClose(listener) {
     closeListeners.push(listener);
   },
+  onFork(listener) {
+    forkListeners.push(listener);
+  },
+  onStateChange(listener) {
+    stateListeners.push(listener);
+  },
 };
 
 function create(): Promise<ScheduleManager> {
@@ -190,6 +201,8 @@ beforeEach(async () => {
   errors = [];
   failStart = null;
   closeListeners = [];
+  forkListeners = [];
+  stateListeners = [];
   manager = await create();
 });
 
@@ -199,6 +212,60 @@ afterEach(async () => {
 });
 
 describe("ScheduleManager", () => {
+  it("予定のモードを回に渡す。モードのない予定は、設定に任せる", async () => {
+    const auto = await manager.create({ ...DAILY, permissionMode: "auto" });
+    const plain = await manager.create({ ...DAILY, name: "Plain" });
+    await manager.runNow(auto);
+    await manager.runNow(plain);
+    expect(started.map((run) => run.params.permissionMode)).toEqual([
+      "auto",
+      null,
+    ]);
+  });
+
+  it("回のセッションの状態が変わったら、30 秒を待たずに回の記録を変える", async () => {
+    const id = await manager.create(DAILY);
+    await manager.runNow(id);
+    const [run] = started;
+    if (!run) throw new Error("no run");
+    run.state = {
+      status: "running",
+      permissions: [
+        {
+          id: "p1",
+          toolName: "Bash",
+          toolUseId: "t1",
+          input: { command: "ls" },
+          title: null,
+          description: null,
+          stale: false,
+        },
+      ],
+    };
+    events.length = 0;
+    for (const listener of stateListeners) listener(run.id);
+    await vi.waitFor(() =>
+      expect(manager.list()[0]?.runs[0]?.status).toBe("waiting"),
+    );
+    expect(events).toContainEqual({ type: "schedules" });
+
+    run.state = { status: "idle" };
+    run.reply = "Build is green.";
+    for (const listener of stateListeners) listener(run.id);
+    await vi.waitFor(() =>
+      expect(manager.list()[0]?.runs[0]?.status).toBe("done"),
+    );
+    expect(manager.list()[0]?.runs[0]?.result).toBe("Build is green.");
+  });
+
+  it("回ではないセッションの変化では、何も書き換えない", async () => {
+    await manager.create(DAILY);
+    events.length = 0;
+    for (const listener of stateListeners) listener("someone-else");
+    await manager.tick();
+    expect(events).toEqual([]);
+  });
+
   it("時刻が来たら、登録した内容とツールでセッションを始める", async () => {
     const id = await manager.create(DAILY);
     expect(manager.list()[0]?.nextRunAt).toBe(
@@ -212,7 +279,7 @@ describe("ScheduleManager", () => {
       {
         cwd: DAILY.cwd,
         prompt: DAILY.prompt,
-        permissionMode: "default",
+        permissionMode: null,
         settingSources: ["user", "project", "local"],
         tools: ["Read", "Bash"],
         title: "Daily check",
@@ -367,9 +434,93 @@ describe("ScheduleManager", () => {
     await manager.create(DAILY);
     now = local(2026, 12, 16, 9, 0);
     await manager.tick();
-    expect(manager.scheduledSessions()).toEqual(
+    expect(manager.scheduledSessions()).toEqual({
+      listed: new Set(["s1"]),
+      tools: new Map([["s1", ["Read", "Bash"]]]),
+    });
+  });
+
+  it("回のセッションの枝も、回のツールに絞り、過去の一覧には並べる", async () => {
+    await manager.create(DAILY);
+    now = local(2026, 12, 16, 9, 0);
+    await manager.tick();
+    for (const listener of forkListeners) listener("s1", "fork-1");
+    for (const listener of forkListeners) listener("mine", "fork-2");
+    expect(manager.scheduledSessions()).toEqual({
+      listed: new Set(["s1"]),
+      tools: new Map([
+        ["s1", ["Read", "Bash"]],
+        ["fork-1", ["Read", "Bash"]],
+      ]),
+    });
+  });
+
+  it("予定のツールを書き換えても消しても、回のセッションは始めたときのツールを保つ", async () => {
+    const id = await manager.create(DAILY);
+    now = local(2026, 12, 16, 9, 0);
+    await manager.tick();
+    await manager.update(id, { tools: null });
+    await manager.delete(id);
+    await manager.stop();
+    manager = await create();
+    expect(manager.scheduledSessions()).toEqual({
+      listed: new Set(),
+      tools: new Map([["s1", ["Read", "Bash"]]]),
+    });
+  });
+
+  it("モードの欄がない保存済みの予定は default で動かし、選ばなかった予定は設定に任せる", async () => {
+    await manager.create({ ...DAILY, name: "old" });
+    await manager.create({ ...DAILY, name: "settings", permissionMode: null });
+    await manager.stop();
+    const stored = JSON.parse(await readFile(storeFile, "utf8"));
+    delete stored.schedules[0].permissionMode;
+    await writeFile(storeFile, JSON.stringify(stored));
+    manager = await create();
+    expect(
+      manager.list().map(({ name, permissionMode }) => [name, permissionMode]),
+    ).toEqual([
+      ["old", "default"],
+      ["settings", null],
+    ]);
+  });
+
+  it("ツールの記録がない回は、読み込むときに予定のツールで補う", async () => {
+    const id = await manager.create(DAILY);
+    await manager.runNow(id);
+    await manager.stop();
+    const stored = JSON.parse(await readFile(storeFile, "utf8"));
+    delete stored.sessionTools;
+    await writeFile(storeFile, JSON.stringify(stored));
+    manager = await create();
+    expect(manager.scheduledSessions().tools).toEqual(
       new Map([["s1", ["Read", "Bash"]]]),
     );
+  });
+
+  it("記録に残る回のセッションは、上限を超えても忘れない", async () => {
+    const id = await manager.create(DAILY);
+    await manager.runNow(id);
+    for (let index = 0; index < SCHEDULE_SESSION_LIMIT; index += 1)
+      for (const listener of forkListeners) listener("s1", `fork-${index}`);
+    const sessions = manager.scheduledSessions().tools;
+    expect(sessions.size).toBe(SCHEDULE_SESSION_LIMIT);
+    expect(sessions.get("s1")).toEqual(["Read", "Bash"]);
+    expect(sessions.has("fork-0")).toBe(false);
+  });
+
+  it("覚えておく回のセッションは、古いものから忘れる", async () => {
+    const id = await manager.create(DAILY);
+    for (let index = 0; index < SCHEDULE_SESSION_LIMIT + 2; index += 1) {
+      await manager.runNow(id);
+      const run = started.at(-1);
+      if (run) run.state = { status: "idle" };
+      await manager.tick();
+    }
+    const sessions = manager.scheduledSessions().tools;
+    expect(sessions.size).toBe(SCHEDULE_SESSION_LIMIT);
+    expect(sessions.has("s1")).toBe(false);
+    expect(sessions.has(`s${SCHEDULE_SESSION_LIMIT + 2}`)).toBe(true);
   });
 
   it("止めた予定は動かさず、すぐ動かす操作は前の回が終わるまで断る", async () => {
@@ -554,7 +705,9 @@ describe("ScheduleManager", () => {
     const [, joined] = started;
     if (!joined) throw new Error("no run");
     joined.state = { status: "idle" };
-    joined.extra = [{ kind: "user", id: "u1", text: "And the tests?" }];
+    joined.extra = [
+      { kind: "user", id: "u1", text: "And the tests?", images: [] },
+    ];
     await manager.tick();
     expect(manager.list()[0]?.runs[0]?.status).toBe("done");
     expect(joined.closed).toBe(false);

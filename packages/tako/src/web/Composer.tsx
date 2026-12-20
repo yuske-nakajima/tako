@@ -1,8 +1,19 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import {
+  type Image,
   type PermissionMode,
   permissionModeSchema,
+  type SlashCommand,
 } from "../shared/rpc-contract.js";
+import { useT } from "./i18n.js";
+import {
+  appendImages,
+  imageSource,
+  isImagePaste,
+  readImages,
+} from "./images.js";
+import { onModEnter } from "./keys.js";
+import { CommandMenu, rankCommands, slashQuery } from "./slash.js";
 
 /** `!` で始まる文は、Claude に送らずにシェルで動かす。 */
 export function shellCommandOf(text: string): string | null {
@@ -12,11 +23,13 @@ export function shellCommandOf(text: string): string | null {
   return command || null;
 }
 
-/** 送る文の入力欄と、中断、許可のモードの切り替え。 */
+/** 送る文の入力欄と、中断、許可のモードの切り替え。画像を貼るか落とすと添えられる。 */
 export function Composer({
   running,
   stopped,
   permissionMode,
+  unsupportedMode = null,
+  waiting = 0,
   terminal,
   onSend,
   onShell,
@@ -24,25 +37,96 @@ export function Composer({
   onModeChange,
   onResume,
   onOpenTerminal,
+  loadCommands,
 }: {
   running: boolean;
   stopped: boolean;
-  permissionMode: PermissionMode;
+  /** null は、claude がまだモードを知らせていない。 */
+  permissionMode: PermissionMode | null;
+  /** claude が知らせた、tako が選べないモード。 */
+  unsupportedMode?: string | null;
+  /** 答えを待っている確認の数。送った文は、その確認を断る理由になる。 */
+  waiting?: number;
   /** ターミナルを開ける。 */
   terminal: boolean;
-  onSend: (text: string) => Promise<void> | void;
+  onSend: (text: string, images: Image[]) => Promise<void> | void;
   onShell: (command: string) => Promise<void> | void;
   onInterrupt: () => void;
   onModeChange: (mode: PermissionMode) => void;
   onResume: () => void;
   onOpenTerminal: () => void;
+  /** 候補に出すスラッシュコマンドを読む。`/` を初めて打ったときに呼ぶ。 */
+  loadCommands?: () => Promise<SlashCommand[]>;
 }) {
+  const t = useT();
   const [text, setText] = useState("");
+  const menuId = useId();
+  const [commands, setCommands] = useState<SlashCommand[] | null>(null);
+  const [active, setActive] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const query = slashQuery(text);
+  const wantsCommands = query !== null && commands === null;
+  // 止まっている間と読めなかったときは /status だけになる。次に / を打ったときに読み直す
+  const complete = useRef(false);
+  const typingCommand = query !== null;
+  useEffect(() => {
+    if (!typingCommand && !complete.current) setCommands(null);
+  }, [typingCommand]);
+  useEffect(() => {
+    if (stopped) return;
+    complete.current = false;
+    setCommands(null);
+  }, [stopped]);
+  useEffect(() => {
+    if (!wantsCommands) return;
+    // tako が受ける /status を先に置き、claude のコマンドを後に続ける
+    const own: SlashCommand[] = [
+      {
+        name: "status",
+        description: t("sessionStatus.command"),
+        argumentHint: "",
+      },
+    ];
+    setCommands(own);
+    loadCommands?.().then(
+      (loaded) => {
+        complete.current = loaded.length > 0;
+        setCommands([...own, ...loaded]);
+      },
+      () => {},
+    );
+  }, [wantsCommands, loadCommands, t]);
+  const matches =
+    query !== null && dismissed !== text
+      ? rankCommands(commands ?? [], query)
+      : [];
+  const menuOpen = matches.length > 0;
+  const pick = (picked: SlashCommand) => {
+    setText(`/${picked.name} `);
+    setActive(0);
+  };
+  const [images, setImages] = useState<Image[]>([]);
+  // ファイルを読む間に貼り足し・外し・送信があっても、いちばん新しい添付に重ねる
+  const imagesRef = useRef<Image[]>([]);
+  const updateImages = (next: Image[]) => {
+    imagesRef.current = next;
+    setImages(next);
+  };
+  const [imageErrors, setImageErrors] = useState<string[]>([]);
   // 応答を待つ間の 2 回目の送信で、同じコマンドを 2 度動かさない
   const [submitting, setSubmitting] = useState(false);
   const command = shellCommandOf(text);
   // 止まっている間も `!` は動かせる。結果は再開したあとの最初のメッセージに付ける
-  const canSubmit = command !== null || (!stopped && text.trim() !== "");
+  const canSubmit =
+    command !== null || (!stopped && (text.trim() !== "" || images.length > 0));
+
+  async function attach(files: File[]) {
+    if (files.length === 0) return;
+    const read = await readImages(files, t);
+    const appended = appendImages(imagesRef.current, read.images, t);
+    updateImages(appended.images);
+    setImageErrors([...read.errors, ...appended.errors]);
+  }
 
   async function submit(event?: FormEvent) {
     event?.preventDefault();
@@ -50,7 +134,14 @@ export function Composer({
     setSubmitting(true);
     try {
       if (command !== null) await onShell(command);
-      else await onSend(text.trim());
+      else {
+        const sent = imagesRef.current;
+        await onSend(text.trim(), sent);
+        updateImages(
+          imagesRef.current.filter((image) => !sent.includes(image)),
+        );
+        setImageErrors([]);
+      }
       setText("");
     } finally {
       setSubmitting(false);
@@ -62,62 +153,171 @@ export function Composer({
       className="composer"
       data-shell={command !== null || undefined}
       onSubmit={submit}
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        if (event.dataTransfer.files.length === 0) return;
+        event.preventDefault();
+        void attach([...event.dataTransfer.files]);
+      }}
     >
       {stopped && (
-        <div className="actions">
-          <p>The session is stopped.</p>
-          <button type="button" onClick={onResume}>
-            Resume
+        <div className="actions composer-notice">
+          <p>{t("composer.stopped")}</p>
+          <button type="button" className="primary" onClick={onResume}>
+            {t("composer.resume")}
           </button>
         </div>
       )}
+      {!stopped && unsupportedMode && (
+        <p className="composer-hint" role="status">
+          {t("mode.unsupported", { mode: unsupportedMode })}
+        </p>
+      )}
+      {!stopped && waiting > 0 && (
+        <p className="composer-hint" role="status">
+          {t("composer.denyHint")}
+        </p>
+      )}
+      {images.length > 0 && (
+        <ul className="composer-images" aria-label={t("composer.images")}>
+          {images.map((image, index) => (
+            <li key={`${index}:${image.data.slice(0, 16)}`}>
+              <img
+                src={imageSource(image)}
+                alt={t("composer.imageAlt", { number: index + 1 })}
+              />
+              <button
+                type="button"
+                className="small image-remove"
+                aria-label={t("composer.removeImage", { number: index + 1 })}
+                onClick={() =>
+                  updateImages(
+                    imagesRef.current.filter((other) => other !== image),
+                  )
+                }
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {imageErrors.map((error) => (
+        <p key={error} className="error" role="alert">
+          {error}
+        </p>
+      ))}
+      {menuOpen && (
+        <CommandMenu
+          id={menuId}
+          label={t("composer.commands")}
+          commands={matches}
+          query={query ?? ""}
+          active={Math.min(active, matches.length - 1)}
+          onPick={pick}
+        />
+      )}
       <label className="composer-input">
-        <span className="visually-hidden">Message</span>
+        <span className="visually-hidden">{t("composer.message")}</span>
         <textarea
           value={text}
           rows={3}
           placeholder={
             stopped
-              ? "Run a shell command with ! (⌘ + Enter to run)"
-              : "Message Claude, or run a shell command with ! (⌘ + Enter to send)"
+              ? t("composer.placeholderStopped")
+              : waiting > 0
+                ? t("composer.placeholderWaiting")
+                : t("composer.placeholder")
           }
-          onChange={(event) => setText(event.target.value)}
+          aria-autocomplete="list"
+          aria-controls={menuOpen ? menuId : undefined}
+          aria-activedescendant={menuOpen ? `${menuId}-${active}` : undefined}
+          onChange={(event) => {
+            setText(event.target.value);
+            setActive(0);
+          }}
           onKeyDown={(event) => {
-            if (
-              event.key === "Enter" &&
-              (event.metaKey || event.ctrlKey) &&
-              !event.repeat
-            )
-              void submit();
+            if (menuOpen && !event.nativeEvent.isComposing) {
+              const picked = matches[active];
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                const step = event.key === "ArrowDown" ? 1 : -1;
+                setActive(
+                  (current) =>
+                    (current + step + matches.length) % matches.length,
+                );
+                return;
+              }
+              if (
+                picked &&
+                (event.key === "Tab" ||
+                  (event.key === "Enter" && !event.metaKey && !event.ctrlKey))
+              ) {
+                event.preventDefault();
+                pick(picked);
+                return;
+              }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setDismissed(text);
+                return;
+              }
+            }
+            onModEnter(() => void submit())(event);
+          }}
+          onPaste={(event) => {
+            if (!isImagePaste(event.clipboardData)) return;
+            const files = [...event.clipboardData.files];
+            event.preventDefault();
+            void attach(files);
           }}
         />
       </label>
-      <div className="actions">
+      <div className="actions composer-actions">
         <label hidden={stopped}>
-          <span>Mode</span>
+          <span>{t("composer.mode")}</span>
           <select
-            value={permissionMode}
+            value={unsupportedMode ?? permissionMode ?? ""}
             onChange={(event) =>
               onModeChange(permissionModeSchema.parse(event.target.value))
             }
           >
+            {unsupportedMode ? (
+              <option value={unsupportedMode} disabled>
+                {unsupportedMode}
+              </option>
+            ) : (
+              permissionMode === null && (
+                <option value="" disabled>
+                  {t("mode.unknown")}
+                </option>
+              )
+            )}
             {permissionModeSchema.options.map((mode) => (
-              <option key={mode}>{mode}</option>
+              <option key={mode} value={mode}>
+                {mode}
+              </option>
             ))}
           </select>
         </label>
         {terminal && (
           <button type="button" onClick={onOpenTerminal}>
-            Terminal
+            {t("composer.terminal")}
           </button>
         )}
         {running && (
           <button type="button" onClick={onInterrupt}>
-            Interrupt
+            {t("composer.interrupt")}
           </button>
         )}
         <button type="submit" disabled={!canSubmit || submitting}>
-          {command !== null ? "Run" : "Send"}
+          {command !== null
+            ? t("composer.run")
+            : waiting > 0 && text.trim()
+              ? t("composer.deny")
+              : t("composer.send")}
         </button>
       </div>
     </form>

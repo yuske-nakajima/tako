@@ -15,6 +15,7 @@ import { CommandError } from "./command-error.js";
 import type { ScheduleManager } from "./schedules.js";
 import { DEFAULT_SETTING_SOURCES, type SessionManager } from "./sessions.js";
 import type { TerminalManager } from "./terminal.js";
+import { readWorkspace } from "./workspace.js";
 
 export { CommandError } from "./command-error.js";
 
@@ -100,16 +101,23 @@ export function createCommands(context: CommandContext): Commands {
       sessionId: await sessions.start({
         cwd: await requireDirectory(params.cwd),
         prompt: params.prompt,
-        permissionMode: params.permissionMode ?? "default",
+        // 選ばなければ渡さず、claude が設定の permissions.defaultMode で始める
+        permissionMode: params.permissionMode ?? null,
         settingSources: params.settingSources ?? DEFAULT_SETTING_SOURCES,
       }),
     }),
     "session.resume": async ({ sessionId }) => ({
       sessionId: await sessions.resume(sessionId),
     }),
-    "session.get": ({ sessionId }) => sessions.get(sessionId),
-    "session.send": ({ sessionId, text }) => {
-      sessions.send(sessionId, text);
+    "session.get": async ({ sessionId }) => {
+      const snapshot = await sessions.get(sessionId);
+      return {
+        ...snapshot,
+        workspace: await readWorkspace(snapshot.summary.cwd),
+      };
+    },
+    "session.send": ({ sessionId, text, images }) => {
+      sessions.send(sessionId, text, images);
       return { ok: true };
     },
     "session.interrupt": async ({ sessionId }) => {
@@ -130,6 +138,18 @@ export function createCommands(context: CommandContext): Commands {
       terminals.closeFor(sessionId);
       return { ok: true };
     },
+    "session.rename": async ({ sessionId, title }) => {
+      await sessions.rename(sessionId, title);
+      return { ok: true };
+    },
+    "session.star": async ({ sessionId, starred }) => {
+      await sessions.star(sessionId, starred);
+      return { ok: true };
+    },
+    "session.status": ({ sessionId }) => sessions.status(sessionId),
+    "session.commands": async ({ sessionId }) => ({
+      commands: await sessions.commands(sessionId),
+    }),
     "shell.run": async ({ sessionId, command, token }) => {
       requireToken(token);
       return { runId: await sessions.runShell(sessionId, command) };

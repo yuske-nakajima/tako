@@ -7,6 +7,7 @@ import {
   renderHook,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionSnapshot } from "../src/shared/rpc-contract.js";
@@ -17,7 +18,9 @@ import {
   sampleSnapshot,
 } from "../src/web/catalog/samples.js";
 import { Markdown } from "../src/web/Markdown.js";
+import { NewSessionDialog, NewSessionForm } from "../src/web/NewSessionForm.js";
 import { PermissionPrompt } from "../src/web/PermissionPrompt.js";
+import { SessionPane } from "../src/web/SessionPane.js";
 import { dispatchServerEvent } from "../src/web/server-events.js";
 import { useSession } from "../src/web/useSessions.js";
 
@@ -50,7 +53,7 @@ describe("useSession", () => {
       type: "session",
       sessionId: "s1",
       seq,
-      entries: [{ kind: "user", id: `u${seq}`, text }],
+      entries: [{ kind: "user", id: `u${seq}`, text, images: [] }],
       state: null,
       reset: false,
     });
@@ -61,7 +64,7 @@ describe("useSession", () => {
     act(() => dispatchServerEvent(event(3, "old")));
     act(() => dispatchServerEvent(event(4, "new")));
     expect(result.current.snapshot?.entries).toEqual([
-      { kind: "user", id: "u4", text: "new" },
+      { kind: "user", id: "u4", text: "new", images: [] },
     ]);
     expect(result.current.snapshot?.seq).toBe(4);
   });
@@ -73,7 +76,7 @@ describe("useSession", () => {
     snapshot = {
       ...snapshot,
       seq: 9,
-      entries: [{ kind: "user", id: "u9", text: "reloaded" }],
+      entries: [{ kind: "user", id: "u9", text: "reloaded", images: [] }],
     };
     act(() => dispatchServerEvent(event(6, "skipped")));
     await waitFor(() => expect(result.current.snapshot?.seq).toBe(9));
@@ -163,5 +166,152 @@ describe("Markdown", () => {
     );
     expect(container.querySelector("table")).not.toBeNull();
     expect(container.querySelector("code.hljs")).not.toBeNull();
+  });
+});
+
+describe("新しいセッションの欄", () => {
+  it("始める途中にもう一度送っても、セッションを 1 つだけ始める", async () => {
+    let finish: () => void = () => {};
+    const onStart = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(<NewSessionForm disabled={false} onStart={onStart} />);
+    fireEvent.change(screen.getByLabelText("Directory"), {
+      target: { value: "/srv/projects/example" },
+    });
+    fireEvent.change(screen.getByLabelText("First message", { exact: false }), {
+      target: { value: "hello" },
+    });
+    const form = screen.getByRole("button", { name: "Start" }).closest("form");
+    if (!form) throw new Error("form がない");
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(onStart).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Start" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    await act(async () => finish());
+    // 最初の発言は省けるので、ディレクトリーが残っていれば次も始められる
+    expect(screen.getByRole("button", { name: "Start" })).toHaveProperty(
+      "disabled",
+      false,
+    );
+    expect(
+      screen.getByLabelText("First message", { exact: false }),
+    ).toHaveProperty("value", "");
+  });
+});
+
+describe("新しいセッションの欄の始め方", () => {
+  it("ディレクトリーだけで始められ、⌘ + Enter でも始める", async () => {
+    const onStart = vi.fn(async () => {});
+    render(<NewSessionForm disabled={false} onStart={onStart} />);
+    expect(screen.getByRole("button", { name: "Start" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    fireEvent.change(screen.getByLabelText("Directory"), {
+      target: { value: "/srv/projects/example" },
+    });
+    const prompt = screen.getByLabelText("First message", { exact: false });
+    fireEvent.keyDown(prompt, { key: "Enter" });
+    expect(onStart).not.toHaveBeenCalled();
+    fireEvent.keyDown(prompt, { key: "Enter", metaKey: true });
+    await waitFor(() =>
+      expect(onStart).toHaveBeenCalledWith("/srv/projects/example", "", null),
+    );
+  });
+
+  it("選んだモードを渡す", async () => {
+    const onStart = vi.fn(async () => {});
+    render(<NewSessionForm disabled={false} onStart={onStart} />);
+    fireEvent.change(screen.getByLabelText("Directory"), {
+      target: { value: "/srv/x" },
+    });
+    fireEvent.change(screen.getByLabelText("Mode"), {
+      target: { value: "acceptEdits" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() =>
+      expect(onStart).toHaveBeenCalledWith("/srv/x", "", "acceptEdits"),
+    );
+  });
+});
+
+describe("新しいセッションのダイアログ", () => {
+  it("ディレクトリーを入れて開くと最初の発言の欄から始め、Esc と外側の押下で閉じる", () => {
+    const onClose = vi.fn();
+    render(
+      <NewSessionDialog
+        initialCwd="/srv/a"
+        disabled={false}
+        onStart={() => {}}
+        onClose={onClose}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "New session" });
+    expect(
+      (within(dialog).getByLabelText("Directory") as HTMLInputElement).value,
+    ).toBe("/srv/a");
+    expect(document.activeElement).toBe(
+      within(dialog).getByLabelText("First message (optional)"),
+    );
+    fireEvent.pointerDown(dialog);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.pointerDown(dialog.parentElement as HTMLElement);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("ディレクトリーなしで開くと、ディレクトリーの欄から始める", () => {
+    render(
+      <NewSessionDialog
+        initialCwd=""
+        disabled={false}
+        onStart={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(document.activeElement).toBe(screen.getByLabelText("Directory"));
+  });
+});
+
+describe("閉じた会話を覚えるか", () => {
+  it.each([
+    ["発言のある会話は覚える", true],
+    ["発言のない会話は、claude が保存せず開き直せないので覚えない", false],
+  ])("%s", async (_name, spoken) => {
+    const snapshot = sampleSnapshot();
+    server.use({
+      "session.get": () => ({
+        ...snapshot,
+        entries: spoken
+          ? [{ kind: "user", id: "u1", text: "hello", images: [] }]
+          : [],
+      }),
+      "session.branches": () => ({ points: [] }),
+      "session.close": () => ({ ok: true }),
+    });
+    const onClosed = vi.fn();
+    const onNavigate = vi.fn();
+    render(
+      <SessionPane
+        sessionId={snapshot.summary.id}
+        connection={1}
+        terminal={false}
+        onNavigate={onNavigate}
+        onClosed={onClosed}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Close session" }),
+    );
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith(null));
+    expect(onClosed).toHaveBeenCalledTimes(spoken ? 1 : 0);
   });
 });

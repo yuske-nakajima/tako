@@ -1,0 +1,256 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { RPC_ERROR } from "../src/shared/rpc-contract.js";
+import { App } from "../src/web/App.js";
+import { installFakeServer } from "../src/web/catalog/fakeServer.js";
+import { appHandlers } from "../src/web/catalog/samples.js";
+import {
+  hrefFor,
+  migrateLegacyHash,
+  parsePage,
+  updateLocation,
+} from "../src/web/router.js";
+
+let server: ReturnType<typeof installFakeServer>;
+
+beforeEach(() => {
+  server = installFakeServer();
+  server.use(appHandlers({ executable: "/usr/local/bin/claude", state: {} }));
+});
+
+afterEach(() => {
+  cleanup();
+  server.uninstall();
+  window.history.replaceState(null, "", "/");
+});
+
+/** 戻る操作。jsdom は popstate を非同期に送る。 */
+async function goBack() {
+  await act(async () => {
+    window.history.back();
+    await new Promise((resolve) =>
+      window.addEventListener("popstate", resolve, { once: true }),
+    );
+  });
+}
+
+describe("画面の場所の URL", () => {
+  it("パスと画面を行き来できる", () => {
+    expect(parsePage("/")).toEqual({ view: "none" });
+    expect(parsePage("/schedules")).toEqual({ view: "schedules" });
+    expect(parsePage("/sessions/a%2Fb")).toEqual({
+      view: "session",
+      sessionId: "a/b",
+    });
+    expect(parsePage("/sessions/%E0%A4%A")).toEqual({ view: "none" });
+    expect(parsePage("/other")).toEqual({ view: "none" });
+  });
+
+  it("リンクは言語と検索の文字を引き継ぎ、ダイアログは引き継がない", () => {
+    expect(
+      hrefFor(
+        { view: "session", sessionId: "s1" },
+        new URLSearchParams("lang=ja&q=tako&new=%2Fsrv"),
+      ),
+    ).toBe("/sessions/s1?lang=ja&q=tako");
+  });
+
+  it("hash に場所を持つ URL を、パスの URL に置き換える", () => {
+    window.history.replaceState(null, "", "/?lang=ja#/session/s%201");
+    migrateLegacyHash();
+    expect(`${window.location.pathname}${window.location.search}`).toBe(
+      "/sessions/s%201?lang=ja",
+    );
+    expect(window.location.hash).toBe("");
+  });
+
+  it("画面の移動は履歴に積み、文字の入力は積まない", () => {
+    const before = window.history.length;
+    updateLocation({ page: { view: "schedules" } });
+    updateLocation({ params: { q: "a" } }, { replace: true });
+    expect(window.history.length).toBe(before + 1);
+    expect(`${window.location.pathname}${window.location.search}`).toBe(
+      "/schedules?q=a",
+    );
+  });
+});
+
+describe("URL で動く画面", () => {
+  it("一覧の行はセッションの URL へのリンクで、戻ると前の画面に戻る", async () => {
+    render(<App />);
+    const row = await screen.findByRole("link", {
+      name: /^Why do the date tests fail/,
+    });
+    expect(row.getAttribute("href")).toMatch(/^\/sessions\/s1\?lang=en$/);
+    fireEvent.click(row);
+    expect(window.location.pathname).toBe("/sessions/s1");
+    await waitFor(() => expect(document.title).toMatch(/· tako$/));
+    await goBack();
+    expect(window.location.pathname).toBe("/");
+    expect(document.title).toBe("tako");
+  });
+
+  it("修飾キーを押したままの押下は、ブラウザーに任せて画面を移らない", async () => {
+    render(<App />);
+    const row = await screen.findByRole("link", {
+      name: /^Why do the date tests fail/,
+    });
+    fireEvent.click(row, { metaKey: true });
+    expect(window.location.pathname).toBe("/");
+  });
+
+  it("新しいセッションのダイアログは ?new= で開き、戻ると閉じる", async () => {
+    window.history.replaceState(null, "", "/?new=%2Fsrv%2Fa");
+    render(<App />);
+    const dialog = await screen.findByRole("dialog", { name: "New session" });
+    expect((dialog.querySelector("input") as HTMLInputElement).value).toBe(
+      "/srv/a",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(window.location.search).not.toContain("new=");
+
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "+ New session",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "+ New session" }));
+    expect(screen.getByRole("dialog", { name: "New session" })).toBeDefined();
+    await goBack();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // 積んだダイアログを閉じるボタンで閉じると、履歴からも外れる
+    const before = window.history.length;
+    fireEvent.click(screen.getByRole("button", { name: "+ New session" }));
+    expect(window.history.length).toBe(before);
+    await act(async () => {
+      const popped = new Promise((resolve) =>
+        window.addEventListener("popstate", resolve, { once: true }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await popped;
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(window.location.search).not.toContain("new=");
+  });
+
+  it("打ち終える前にダイアログを開いても、検索の文字は閉じたあとに残る", async () => {
+    window.history.replaceState(null, "", "/?q=hello");
+    render(<App />);
+    const search = (await screen.findByLabelText(
+      "Search sessions",
+    )) as HTMLInputElement;
+    const newButton = screen.getByRole("button", { name: "+ New session" });
+    await waitFor(() =>
+      expect((newButton as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.change(search, { target: { value: "tako" } });
+    fireEvent.click(newButton);
+    expect(new URLSearchParams(window.location.search).get("q")).toBe("tako");
+    await act(async () => {
+      const popped = new Promise((resolve) =>
+        window.addEventListener("popstate", resolve, { once: true }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await popped;
+    });
+    expect(new URLSearchParams(window.location.search).get("q")).toBe("tako");
+    expect(search.value).toBe("tako");
+  });
+
+  it("閉じ始めたダイアログへの 2 回目の閉じる操作では、履歴を書き換えない", async () => {
+    render(<App />);
+    const newButton = await screen.findByRole("button", {
+      name: "+ New session",
+    });
+    await waitFor(() =>
+      expect((newButton as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(newButton);
+    await act(async () => {
+      const popped = new Promise((resolve) =>
+        window.addEventListener("popstate", resolve, { once: true }),
+      );
+      fireEvent.keyDown(window, { key: "Escape" });
+      fireEvent.keyDown(window, { key: "Escape" });
+      await popped;
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // 戻った先から進むと、ダイアログの項目に戻れる。2 回目で置き換えていれば ?new= が消えている
+    await act(async () => {
+      const popped = new Promise((resolve) =>
+        window.addEventListener("popstate", resolve, { once: true }),
+      );
+      window.history.forward();
+      await popped;
+    });
+    expect(window.location.search).toContain("new=");
+  });
+
+  it("打ち終える前に戻ると、検索の欄を戻った先の URL の文字にそろえる", async () => {
+    render(<App />);
+    const row = await screen.findByRole("link", {
+      name: /^Why do the date tests fail/,
+    });
+    fireEvent.click(row);
+    const search = screen.getByLabelText("Search sessions") as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "tako" } });
+    await goBack();
+    expect(window.location.search).not.toContain("q=");
+    expect(search.value).toBe("");
+  });
+
+  it("ブラウザーが閉じる書き換えを断っても、もう一度閉じられる", async () => {
+    window.history.replaceState(null, "", "/?new=");
+    render(<App />);
+    await screen.findByRole("dialog", { name: "New session" });
+    const replace = window.history.replaceState.bind(window.history);
+    let refuse = true;
+    window.history.replaceState = (...args) => {
+      if (refuse) throw new DOMException("too many", "SecurityError");
+      replace(...args);
+    };
+    try {
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.getByRole("dialog", { name: "New session" })).toBeDefined();
+      refuse = false;
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } finally {
+      window.history.replaceState = replace;
+    }
+  });
+
+  it("開いていないセッションの URL では、tako で続けるボタンを出す", async () => {
+    const calls: string[] = [];
+    server.uninstall();
+    server = installFakeServer((call) => calls.push(call.method));
+    server.use({
+      ...appHandlers({ executable: "/usr/local/bin/claude", state: {} }),
+      "session.get": () => {
+        throw Object.assign(new Error("not found"), {
+          code: RPC_ERROR.notFound,
+        });
+      },
+    });
+    window.history.replaceState(null, "", "/sessions/s9");
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Continue in tako" }),
+    );
+    await waitFor(() => expect(calls).toContain("session.resume"));
+  });
+});

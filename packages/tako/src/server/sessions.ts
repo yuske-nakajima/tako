@@ -1,22 +1,28 @@
 import { randomUUID } from "node:crypto";
 import { rename } from "node:fs/promises";
+import path from "node:path";
 import {
   type Entry,
   type ForkOrigin,
+  type Image,
   type PastSession,
   type PermissionMode,
   type PermissionRequest,
+  permissionModeSchema,
   RPC_ERROR,
   type ServerEvent,
   type SessionProblem,
   type SessionSnapshot,
   type SessionState,
+  type SessionStatus,
   type SessionSummary,
   type SettingSource,
+  type SlashCommand,
 } from "../shared/rpc-contract.js";
 import type {
   AgentQuery,
   AgentSdk,
+  AgentUserContent,
   AgentUserMessage,
   PermissionDecision,
 } from "./agent.js";
@@ -25,6 +31,7 @@ import { Inbox } from "./inbox.js";
 import {
   BrokenSessionsError,
   readSessions,
+  type StoredFile,
   type StoredSession,
   writeSessions,
 } from "./session-store.js";
@@ -36,6 +43,7 @@ import {
   type ShellRunner,
 } from "./shell.js";
 import { Transcript } from "./transcript.js";
+import { readBranch } from "./workspace.js";
 
 /** ターミナルの claude と同じく、利用者の設定をすべて読む。 */
 export const DEFAULT_SETTING_SOURCES: SettingSource[] = [
@@ -56,7 +64,15 @@ class Session {
   readonly cwd: string;
   title: string;
   forkOf: ForkOrigin | null;
-  permissionMode: PermissionMode;
+  /** 起動のときに渡すモードで、claude が知らせたいまのモード。null は設定に任せる。 */
+  permissionMode: PermissionMode | null;
+  /** claude が知らせた、tako が選べないモード。 */
+  unsupportedMode: string | null = null;
+  /** init が知らせた、使うモデルと Claude Code の版。 */
+  runtime: { model: string | null; version: string | null } = {
+    model: null,
+    version: null,
+  };
   readonly settingSources: SettingSource[];
   readonly tools: string[] | null;
   status: SessionState["status"] = "stopped";
@@ -78,8 +94,14 @@ class Session {
    * 動かしたすべての `!`。`cmd &` で裏に残したプロセスは、シェルが終わったあとも
    * 同じプロセスグループに残るので、閉じるときと tako を止めるときにまとめて止める。
    */
-  readonly shellGroups: ShellRun[] = [];
+  shellGroups: ShellRun[] = [];
   historyLoaded = false;
+  /** claude に発言を送ったことがある。送るまで claude は会話を保存しない。 */
+  sent: boolean;
+  /** tako で変えた名前を、まだ claude の記録に書けていない。ターンが終わるたびに書き直す。 */
+  titlePending: boolean;
+  /** claude の記録への名前の書き込みを 1 つずつ流す。後から頼んだ名前が最後に書かれる。 */
+  titleWrites: Promise<void> = Promise.resolve();
   /** このプロセスで許可を求めた回数。 */
   permissionsAsked = 0;
   /** 画面がこのセッションを開いた。 */
@@ -96,6 +118,8 @@ class Session {
     this.permissionMode = stored.permissionMode;
     this.settingSources = stored.settingSources;
     this.tools = stored.tools;
+    this.sent = stored.sent;
+    this.titlePending = stored.titlePending;
     for (const request of stored.permissions)
       this.permissions.set(request.id, {
         request: { ...request, stale: true },
@@ -113,6 +137,8 @@ class Session {
       settingSources: this.settingSources,
       tools: this.tools,
       permissions: [...this.permissions.values()].map(({ request }) => request),
+      sent: this.sent,
+      titlePending: this.titlePending,
     };
   }
 
@@ -121,6 +147,7 @@ class Session {
       status: this.status,
       problem: this.problem,
       permissionMode: this.permissionMode,
+      unsupportedMode: this.unsupportedMode,
       permissions: [...this.permissions.values()].map(({ request }) => request),
       tasks: this.transcript.tasks(),
     };
@@ -148,6 +175,8 @@ export interface SessionManagerOptions {
   logError: (error: unknown) => void;
   /** `!` のコマンドを動かす。テストで差し替える。 */
   runShell?: ShellRunner;
+  /** 状態とコマンドの一覧を claude に問い合わせる時間の上限。答えなければ空で返す。 */
+  queryTimeoutMs?: number;
 }
 
 type ShellEntry = Extract<Entry, { kind: "shell" }>;
@@ -157,10 +186,24 @@ function titleOf(prompt: string): string {
   return line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT)}…` : line;
 }
 
-function userMessage(text: string): AgentUserMessage {
+function userMessage(text: string, images: Image[] = []): AgentUserMessage {
+  const content: AgentUserContent =
+    images.length === 0
+      ? text
+      : [
+          ...images.map((image) => ({
+            type: "image" as const,
+            source: {
+              type: "base64" as const,
+              media_type: image.mediaType,
+              data: image.data,
+            },
+          })),
+          ...(text ? [{ type: "text" as const, text }] : []),
+        ];
   return {
     type: "user",
-    message: { role: "user", content: text },
+    message: { role: "user", content },
     parent_tool_use_id: null,
   };
 }
@@ -169,9 +212,7 @@ function userMessage(text: string): AgentUserMessage {
  * 記録を読む。形が読めない記録は、別名に移して残し、空から始める。
  * 壊れた記録で tako が起動できなくなるのを避け、利用者が中身を確かめられるようにする。
  */
-async function readStored(
-  options: SessionManagerOptions,
-): Promise<StoredSession[]> {
+async function readStored(options: SessionManagerOptions): Promise<StoredFile> {
   try {
     return await readSessions(options.storeFile);
   } catch (error) {
@@ -181,7 +222,7 @@ async function readStored(
       `${options.storeFile}.broken-${Date.now()}`,
     );
     options.logError(error);
-    return [];
+    return { sessions: [], starred: [] };
   }
 }
 
@@ -205,6 +246,14 @@ export interface SessionActivity {
   viewed: boolean;
 }
 
+/** 定期実行の回のセッション。 */
+export interface ScheduledSessions {
+  /** 定期実行の画面から開ける回のセッション。過去の一覧に並べない。 */
+  listed: ReadonlySet<string>;
+  /** 回のセッションとその枝の、使えるツール。開き直したときに絞る。 */
+  tools: ReadonlyMap<string, string[] | null>;
+}
+
 export class SessionManager {
   readonly #options: SessionManagerOptions;
   readonly #sessions = new Map<string, Session>();
@@ -215,13 +264,24 @@ export class SessionManager {
    * 開いたままの画面が新しいイベントを古いものとして捨てないようにする。
    */
   readonly #closedSeq = new Map<string, number>();
+  #starred = new Set<string>();
+  /** claude の記録で見つからなかった ★。一覧を読むたびに探し直さない。付け直すと探し直す。 */
+  readonly #starMisses = new Set<string>();
+  /** ★ の付け外しを 1 つずつ流す。記録を確かめる間に届いた逆の操作を落とさない。 */
+  #starring: Promise<void> = Promise.resolve();
   /** セッションの id ごとの、プロセスを起動した回数。閉じて再開しても数え続ける。 */
   readonly #launches = new Map<string, number>();
   readonly #closeListeners = new Set<
     (sessionId: string, snapshot: SessionSnapshot) => void
   >();
-  /** 定期実行の回のセッションと、その予定の使えるツール。 */
-  #scheduled: () => ReadonlyMap<string, string[] | null> = () => new Map();
+  #scheduled: () => ScheduledSessions = () => ({
+    listed: new Set(),
+    tools: new Map(),
+  });
+  readonly #forkListeners = new Set<
+    (sourceId: string, forkId: string) => void
+  >();
+  readonly #stateListeners = new Set<(sessionId: string) => void>();
   #saving: Promise<void> = Promise.resolve();
   /** tako の停止で止めている。確認待ちを、次の起動のために記録に残す。 */
   #shuttingDown = false;
@@ -233,9 +293,20 @@ export class SessionManager {
   /** 記録を読み込む。記録にあるセッションは、プロセスが動いていない状態で並ぶ。 */
   static async create(options: SessionManagerOptions): Promise<SessionManager> {
     const manager = new SessionManager(options);
-    for (const stored of await readStored(options))
-      manager.#sessions.set(stored.id, new Session(stored));
+    const stored = await readStored(options);
+    for (const session of stored.sessions)
+      manager.#sessions.set(session.id, new Session(session));
+    manager.#starred = new Set(stored.starred);
     return manager;
+  }
+
+  /**
+   * 前に書けなかった名前を claude の記録に書く。書いたあと sessions.json を保存するので、
+   * 起動の競争に勝ったサーバーだけが呼ぶ。
+   */
+  syncPendingTitles(): void {
+    for (const session of this.#sessions.values())
+      if (session.titlePending && session.sent) void this.#syncTitle(session);
   }
 
   #get(sessionId: string): Session {
@@ -248,9 +319,10 @@ export class SessionManager {
     const sessions = [...this.#sessions.values()].map((session) =>
       session.stored(),
     );
+    const starred = [...this.#starred];
     this.#saving = this.#saving
       .catch(() => {})
-      .then(() => writeSessions(this.#options.storeFile, sessions))
+      .then(() => writeSessions(this.#options.storeFile, { sessions, starred }))
       .catch(this.#options.logError);
     return this.#saving;
   }
@@ -266,6 +338,8 @@ export class SessionManager {
     { state = false, reset = false } = {},
   ): void {
     if (entries.length === 0 && !state && !reset) return;
+    // 閉じてすぐ開き直すと、古いプロセスの残りの知らせが、新しいセッションと番号を取り合う
+    if (session.closed && this.#sessions.has(session.id)) return;
     session.seq += 1;
     // 閉じたあとに届いた終わりの知らせも数え、再開したときの番号を下げない
     if (session.closed) this.#closedSeq.set(session.id, session.seq);
@@ -277,7 +351,15 @@ export class SessionManager {
       state: state ? session.state() : null,
       reset,
     });
-    if (state) this.#options.publish({ type: "sessions" });
+    if (!state) return;
+    this.#options.publish({ type: "sessions" });
+    for (const listener of this.#stateListeners) {
+      try {
+        listener(session.id);
+      } catch (error) {
+        this.#options.logError(error);
+      }
+    }
   }
 
   async #executable(): Promise<string> {
@@ -323,12 +405,39 @@ export class SessionManager {
     void this.#consume(session, query);
   }
 
+  /**
+   * claude が知らせたモードを、示すモードにする。tako が選べないモードも隠さずに示す。
+   * @returns 示すモードが変わったか
+   */
+  #report(session: Session, reported: string): boolean {
+    const parsed = permissionModeSchema.safeParse(reported);
+    const mode = parsed.success ? parsed.data : session.permissionMode;
+    const unsupported = parsed.success ? null : reported;
+    if (
+      mode === session.permissionMode &&
+      unsupported === session.unsupportedMode
+    )
+      return false;
+    session.permissionMode = mode;
+    session.unsupportedMode = unsupported;
+    return true;
+  }
+
   async #consume(session: Session, query: AgentQuery): Promise<void> {
     let failure: unknown = null;
     try {
       for await (const message of query) {
         const update = session.transcript.apply(message);
         let state = update.tasks !== null;
+        if (
+          update.reportedMode !== null &&
+          this.#report(session, update.reportedMode)
+        )
+          state = true;
+        if (update.runtime) session.runtime = update.runtime;
+        // ターンが終われば claude の記録があるので、書けていない名前を書く
+        if (update.turnEnded && session.titlePending)
+          void this.#syncTitle(session);
         if (update.turnEnded && session.status === "running") {
           session.status = "idle";
           state = true;
@@ -405,8 +514,10 @@ export class SessionManager {
 
   async start(params: {
     cwd: string;
-    prompt: string;
-    permissionMode: PermissionMode;
+    /** 省くと、何も送らずに始めて、利用者の発言を待つ。 */
+    prompt?: string;
+    /** null は、設定の permissions.defaultMode に任せる。 */
+    permissionMode: PermissionMode | null;
     settingSources: SettingSource[];
     tools?: string[] | null;
     /** 一覧に出す名前。省くと最初の文から作る。 */
@@ -416,17 +527,22 @@ export class SessionManager {
     const session = new Session({
       id: randomUUID(),
       cwd: params.cwd,
-      title: params.title ?? titleOf(params.prompt),
+      title:
+        params.title ??
+        (params.prompt ? titleOf(params.prompt) : path.basename(params.cwd)),
       forkOf: null,
       permissionMode: params.permissionMode,
       settingSources: params.settingSources,
       tools: params.tools ?? null,
       permissions: [],
+      sent: false,
+      titlePending: false,
     });
     session.historyLoaded = true;
     this.#sessions.set(session.id, session);
     this.#launch(session, executable, { sessionId: session.id });
-    this.#sendTo(session, params.prompt);
+    if (params.prompt) this.#sendTo(session, params.prompt);
+    else this.#emit(session, [], { state: true });
     await this.#save();
     return session.id;
   }
@@ -468,11 +584,13 @@ export class SessionManager {
         cwd: info.cwd,
         title: info.summary,
         forkOf: null,
-        permissionMode: "default",
+        permissionMode: null,
         settingSources: DEFAULT_SETTING_SOURCES,
-        // 定期実行の回は、開き直しても予定のツールに絞ったまま続ける
-        tools: this.#scheduled().get(sessionId) ?? null,
+        // 定期実行の回とその枝は、開き直しても回のツールに絞ったまま続ける
+        tools: this.#scheduled().tools.get(sessionId) ?? null,
         permissions: [],
+        sent: true,
+        titlePending: false,
       }),
     );
   }
@@ -485,7 +603,11 @@ export class SessionManager {
     session.seq = Math.max(session.seq, this.#closedSeq.get(session.id) ?? 0);
     this.#closedSeq.delete(session.id);
     this.#sessions.set(session.id, session);
-    this.#launch(session, executable, { resume: session.id });
+    this.#launch(
+      session,
+      executable,
+      session.sent ? { resume: session.id } : { sessionId: session.id },
+    );
     this.#emit(session, session.transcript.entries(), {
       state: true,
       reset: true,
@@ -505,10 +627,18 @@ export class SessionManager {
   }
 
   /** 定期実行の回のセッションを、過去の一覧から外し、開き直したときのツールを決める。 */
-  setScheduledSessions(
-    scheduled: () => ReadonlyMap<string, string[] | null>,
-  ): void {
+  setScheduledSessions(scheduled: () => ScheduledSessions): void {
     this.#scheduled = scheduled;
+  }
+
+  /** 枝を作ったことを知らせる。 */
+  onFork(listener: (sourceId: string, forkId: string) => void) {
+    this.#forkListeners.add(listener);
+  }
+
+  /** 状態が変わったことを知らせる。 */
+  onStateChange(listener: (sessionId: string) => void) {
+    this.#stateListeners.add(listener);
   }
 
   /** 閉じる直前の様子を知らせる。 */
@@ -520,6 +650,7 @@ export class SessionManager {
     return {
       summary: session.summary(),
       state: session.state(),
+      workspace: null,
       entries: session.transcript.entries(),
       seq: session.seq,
     };
@@ -536,7 +667,7 @@ export class SessionManager {
     return this.#snapshot(session);
   }
 
-  #sendTo(session: Session, text: string): void {
+  #sendTo(session: Session, text: string, images: Image[] = []): void {
     if (!session.inbox)
       throw new CommandError(RPC_ERROR.conflict, "The session is stopped");
     // 終わった `!` の結果を、このメッセージの先頭に付けて送る。動いているものは次に回す
@@ -549,15 +680,41 @@ export class SessionManager {
     const sent = finished.map((entry) =>
       session.transcript.put({ ...entry, sent: true }),
     );
-    const entry = session.transcript.addUser(randomUUID(), text);
-    session.inbox.push(userMessage(formatShellResults(finished) + text));
+    const entry = session.transcript.addUser(randomUUID(), text, images);
+    session.inbox.push(
+      userMessage(formatShellResults(finished) + text, images),
+    );
+    if (!session.sent) {
+      session.sent = true;
+      void this.#save();
+    }
     this.#emit(session, sent);
     session.status = "running";
     this.#emit(session, [entry], { state: true });
   }
 
-  send(sessionId: string, text: string): void {
-    this.#sendTo(this.#get(sessionId), text);
+  /**
+   * 確認待ちの間に送った文は、出ている確認をすべて断る理由として渡す。
+   * claude は確認の答えを待って止まっていて、ふつうの発言は答えるまで届かないため。
+   */
+  send(sessionId: string, text: string, images: Image[] = []): void {
+    const session = this.#get(sessionId);
+    const waiting = [...session.permissions.values()].filter(
+      ({ request }) => !request.stale,
+    );
+    if (waiting.length === 0 || !text.trim()) {
+      this.#sendTo(session, text, images);
+      return;
+    }
+    if (!session.inbox)
+      throw new CommandError(RPC_ERROR.conflict, "The session is stopped");
+    this.#emit(session, [session.transcript.addUser(randomUUID(), text, [])]);
+    for (const { request } of waiting)
+      this.respond(session.id, request.id, {
+        behavior: "deny",
+        message: text,
+      });
+    if (images.length > 0) this.#sendTo(session, "", images);
   }
 
   #live(sessionId: string): { session: Session; query: AgentQuery } {
@@ -573,12 +730,73 @@ export class SessionManager {
     this.#emit(session, [session.transcript.notice("info", "Interrupted.")]);
   }
 
+  /**
+   * tako の名前はすぐ変える。claude は最初の発言を書き終えるまで記録を作らないので、
+   * 書けなかった名前はターンが終わったときに書き直す。
+   */
+  async rename(sessionId: string, title: string): Promise<void> {
+    const session = this.#get(sessionId);
+    session.title = title;
+    session.titlePending = true;
+    this.#emit(session, [], { state: true });
+    if (session.sent) await this.#syncTitle(session);
+    await this.#save();
+  }
+
+  /** 失敗しても投げない。書けなかった名前は titlePending に残り、次の機会に書き直す。 */
+  #syncTitle(session: Session): Promise<void> {
+    const write = session.titleWrites.then(async () => {
+      if (!session.titlePending) return;
+      const title = session.title;
+      try {
+        await this.#options.sdk.renameSession(session.id, session.cwd, title);
+      } catch (error) {
+        this.#options.logError(error);
+        return;
+      }
+      // 書いている間に名前が変わったら、後ろに並んだ書き込みが書く
+      if (session.title === title) session.titlePending = false;
+      if (!session.closed) await this.#save();
+    });
+    session.titleWrites = write;
+    return write;
+  }
+
+  async status(sessionId: string): Promise<SessionStatus> {
+    const session = this.#get(sessionId);
+    // 止まりかけの claude は答えないか失敗する。そのときもモデルと版は返す
+    const account = session.query
+      ? await settleWithin(
+          session.query.accountInfo(),
+          null,
+          this.#options.queryTimeoutMs,
+        )
+      : null;
+    return {
+      model: session.runtime.model,
+      claudeCodeVersion: session.runtime.version,
+      account,
+    };
+  }
+
+  async commands(sessionId: string): Promise<SlashCommand[]> {
+    const session = this.#get(sessionId);
+    return session.query
+      ? settleWithin(
+          session.query.supportedCommands(),
+          [],
+          this.#options.queryTimeoutMs,
+        )
+      : [];
+  }
+
   async setPermissionMode(
     sessionId: string,
     mode: PermissionMode,
   ): Promise<PermissionMode> {
     const { session, query } = this.#live(sessionId);
     session.permissionMode = (await query.setPermissionMode(mode)) ?? mode;
+    session.unsupportedMode = null;
     this.#emit(session, [], { state: true });
     await this.#save();
     return session.permissionMode;
@@ -611,6 +829,7 @@ export class SessionManager {
       source.id,
       source.cwd,
       messageId,
+      source.title,
     );
     const history = await this.#options.sdk.getSessionMessages(
       forkId,
@@ -634,7 +853,16 @@ export class SessionManager {
       settingSources: source.settingSources,
       tools: source.tools,
       permissions: [],
+      sent: true,
+      titlePending: false,
     });
+    for (const listener of this.#forkListeners) {
+      try {
+        listener(source.id, forkId);
+      } catch (error) {
+        this.#options.logError(error);
+      }
+    }
     return this.#relaunch(session);
   }
 
@@ -670,6 +898,8 @@ export class SessionManager {
 
   async close(sessionId: string): Promise<void> {
     const session = this.#get(sessionId);
+    // 閉じると書き直す機会がないので、書けていない名前をここで書く
+    if (session.titlePending && session.sent) await this.#syncTitle(session);
     const snapshot = this.#snapshot(session);
     for (const listener of this.#closeListeners) {
       try {
@@ -681,7 +911,7 @@ export class SessionManager {
     session.closing = true;
     session.closed = true;
     this.#closedSeq.set(session.id, session.seq);
-    for (const run of session.shellGroups) run.stop();
+    for (const run of session.shellGroups) if (!run.gone) run.stop();
     session.shells.clear();
     session.inbox?.end();
     session.query?.close();
@@ -733,7 +963,10 @@ export class SessionManager {
           update({ status: stopped ? "stopped" : "exited", exitCode });
       },
     });
-    session.shellGroups.push(run);
+    session.shellGroups = [
+      ...session.shellGroups.filter((group) => !group.gone),
+      run,
+    ];
     if (current().status === "running") session.shells.set(id, run);
     return id;
   }
@@ -762,18 +995,23 @@ export class SessionManager {
     await this.#live(sessionId).query.stopTask(taskId);
   }
 
-  async list(): Promise<{ open: SessionSummary[]; past: PastSession[] }> {
+  async list(): Promise<{
+    open: SessionSummary[];
+    past: PastSession[];
+    branches: Record<string, string | null>;
+    starred: string[];
+  }> {
     const open = [...this.#sessions.values()].map((session) =>
       session.summary(),
     );
     let past: PastSession[] = [];
+    // 定期実行の回は、★ を付けても過去のセッションの一覧に並べない
+    const { listed } = this.#scheduled();
     try {
-      const scheduled = this.#scheduled();
-      past = (await this.#options.sdk.listSessions(PAST_LIMIT + scheduled.size))
+      past = (await this.#options.sdk.listSessions(PAST_LIMIT + listed.size))
         .filter(
           (info) =>
-            !this.#sessions.has(info.sessionId) &&
-            !scheduled.has(info.sessionId),
+            !this.#sessions.has(info.sessionId) && !listed.has(info.sessionId),
         )
         .slice(0, PAST_LIMIT)
         .map((info) => ({
@@ -785,7 +1023,71 @@ export class SessionManager {
     } catch (error) {
       this.#options.logError(error);
     }
-    return { open, past };
+    // 古くて一覧の上限から外れた ★ も、外せるように一覧に出す。
+    // 見つからない ★ は、記録を一時的に読めないだけのこともあるので消さずに残し、
+    // 画面は見つからないものとして外せるように出す
+    const shown = new Set([
+      ...open.map((session) => session.id),
+      ...past.map((session) => session.id),
+      ...listed,
+    ]);
+    const missing = [...this.#starred].filter(
+      (id) => !shown.has(id) && !this.#starMisses.has(id),
+    );
+    const found = await Promise.all(
+      missing.map(async (id) => {
+        try {
+          const info = await this.#options.sdk.findSession(id);
+          if (!info) this.#starMisses.add(id);
+          return info;
+        } catch (error) {
+          this.#starMisses.add(id);
+          this.#options.logError(error);
+          return null;
+        }
+      }),
+    );
+    for (const info of found)
+      if (info)
+        past.push({
+          id: info.sessionId,
+          cwd: info.cwd,
+          title: info.summary,
+          lastModified: info.lastModified,
+        });
+    const cwds = new Set([
+      ...open.map((session) => session.cwd),
+      ...past.flatMap((session) => (session.cwd ? [session.cwd] : [])),
+    ]);
+    const branches = Object.fromEntries(
+      await Promise.all(
+        [...cwds].map(async (cwd) => [cwd, await readBranch(cwd)] as const),
+      ),
+    );
+    return { open, past, branches, starred: [...this.#starred] };
+  }
+
+  /**
+   * ★ を付け外しする。開いていないセッションにも付けられるので、付けるときは claude の記録で
+   * あるかを確かめる。外すのは、記録が消えたセッションでもできる。
+   */
+  star(sessionId: string, starred: boolean): Promise<void> {
+    const change = this.#starring.then(async () => {
+      if (starred === this.#starred.has(sessionId)) return;
+      if (
+        starred &&
+        !this.#sessions.has(sessionId) &&
+        !(await this.#options.sdk.findSession(sessionId))
+      )
+        throw notFound();
+      this.#starMisses.delete(sessionId);
+      if (starred) this.#starred.add(sessionId);
+      else this.#starred.delete(sessionId);
+      this.#options.publish({ type: "sessions" });
+      await this.#save();
+    });
+    this.#starring = change.catch(() => {});
+    return change;
   }
 
   /** すべてのプロセスを止める。記録は残すので、次の起動で止まったセッションとして並ぶ。 */
@@ -794,6 +1096,7 @@ export class SessionManager {
     for (const session of this.#sessions.values()) {
       // tako が終わると SIGKILL を待つ時計も止まるので、2 回呼んですぐに止める
       for (const run of session.shellGroups) {
+        if (run.gone) continue;
         run.stop();
         run.stop();
       }
@@ -804,5 +1107,21 @@ export class SessionManager {
     // 開いたセッションがなければ、記録のファイルを作らない
     if (this.#sessions.size > 0) await this.#save();
     else await this.#saving;
+  }
+}
+
+async function settleWithin<T>(
+  promise: Promise<T>,
+  fallback: T,
+  ms = 5000,
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  try {
+    return await Promise.race([promise.catch(() => fallback), timeout]);
+  } finally {
+    clearTimeout(timer);
   }
 }
