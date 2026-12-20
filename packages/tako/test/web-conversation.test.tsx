@@ -560,6 +560,54 @@ describe("セッションの一覧", () => {
     expect(screen.getByRole("button", { name: /^Here/ })).toBeDefined();
   });
 
+  it("セッション ID の一部でも探せる", () => {
+    const ids = (filter: string) =>
+      groupSessions({
+        open: [{ ...summary("0f3a9c1e-open", null, "Here"), cwd: "/srv/a" }],
+        past: [
+          { id: "7b2d-past", title: "Old", cwd: "/srv/b", lastModified: 1 },
+        ],
+        filter,
+      }).flatMap((group) =>
+        [...group.open, ...group.idle].map((item) => item.id),
+      );
+    expect(ids("0F3A")).toEqual(["0f3a9c1e-open"]);
+    expect(ids("7b2d")).toEqual(["7b2d-past"]);
+  });
+
+  it("☆ で ★ を付け外しし、★ のセッションを一覧の上に、たたんだまとまりの外でも出す", () => {
+    const onStar = vi.fn();
+    const onResume = vi.fn();
+    const props = {
+      open: [{ ...summary("a", null, "Here"), cwd: "/srv/a" }],
+      past: [{ id: "p", title: "Migration", cwd: "/srv/b", lastModified: 1 }],
+      selected: "a",
+      onSelect: () => {},
+      onResume,
+      onStar,
+    };
+    const { rerender } = render(<SessionList {...props} starred={[]} />);
+    expect(screen.queryByRole("region", { name: /Starred/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Star Here" }));
+    expect(onStar).toHaveBeenCalledWith("a", true);
+    rerender(<SessionList {...props} starred={["p", "gone"]} />);
+    const starred = screen.getByRole("region", { name: /Starred/ });
+    expect(
+      within(starred)
+        .getAllByRole("button", { pressed: true })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Unstar Migration"]);
+    expect(within(starred).getByText("Not open · b")).toBeDefined();
+    fireEvent.click(
+      within(starred).getByRole("button", { name: /^Migration/ }),
+    );
+    expect(onResume).toHaveBeenCalledWith("p");
+    fireEvent.click(
+      within(starred).getByRole("button", { name: "Unstar Migration" }),
+    );
+    expect(onStar).toHaveBeenLastCalledWith("p", false);
+  });
+
   it("Mac では ⌘K だけを受け、Ctrl+K は入力欄の操作に残す", () => {
     const platform = vi
       .spyOn(navigator, "platform", "get")

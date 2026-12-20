@@ -163,6 +163,10 @@ function TakoApp() {
             past={lists.past}
             recent={recent}
             branches={lists.branches}
+            starred={lists.starred}
+            onStar={async (sessionId, starred) => {
+              await rpcCall("session.star", { sessionId, starred });
+            }}
             unread={unread}
             selected={selected}
             onSelect={select}

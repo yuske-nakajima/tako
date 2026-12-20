@@ -322,7 +322,16 @@ export const rpcMethods = {
       past: z.array(pastSessionSchema),
       /** 一覧に出る cwd ごとの git のブランチ。リポジトリの外とブランチのない HEAD は null。 */
       branches: z.record(z.string(), z.string().nullable()),
+      /** ★ を付けたセッションの id。一覧にないものも含む。 */
+      starred: z.array(z.string()),
     }),
+  },
+  "session.star": {
+    params: z.strictObject({
+      sessionId: z.string().min(1),
+      starred: z.boolean(),
+    }),
+    result: ok,
   },
   "session.start": {
     params: z.strictObject({

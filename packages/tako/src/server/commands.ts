@@ -142,6 +142,10 @@ export function createCommands(context: CommandContext): Commands {
       await sessions.rename(sessionId, title);
       return { ok: true };
     },
+    "session.star": async ({ sessionId, starred }) => {
+      await sessions.star(sessionId, starred);
+      return { ok: true };
+    },
     "session.status": ({ sessionId }) => sessions.status(sessionId),
     "session.commands": async ({ sessionId }) => ({
       commands: await sessions.commands(sessionId),

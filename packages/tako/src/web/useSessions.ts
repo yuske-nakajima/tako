@@ -13,6 +13,7 @@ export interface SessionLists {
   open: SessionSummary[];
   past: PastSession[];
   branches: Record<string, string | null>;
+  starred: string[];
 }
 
 /** セッションの一覧。サーバーが変化を知らせるたび、つなぎ直すたびに読み直す。 */
@@ -21,6 +22,7 @@ export function useSessionLists(connection: number | null): SessionLists {
     open: [],
     past: [],
     branches: {},
+    starred: [],
   });
 
   useEffect(() => {

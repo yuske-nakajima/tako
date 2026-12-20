@@ -498,6 +498,17 @@ describe("セッションの操作とイベント", () => {
     expect(
       (await rpcCall("session.commands", { sessionId }, { endpoint })).commands,
     ).toHaveLength(1);
+    await rpcCall("session.star", { sessionId, starred: true }, { endpoint });
+    expect((await rpcCall("session.list", {}, { endpoint })).starred).toEqual([
+      sessionId,
+    ]);
+    await expect(
+      rpcCall(
+        "session.star",
+        { sessionId: "nope", starred: true },
+        { endpoint },
+      ),
+    ).rejects.toMatchObject({ code: -32002 });
   });
 
   it("ないセッションへの操作を notFound で返す", async () => {

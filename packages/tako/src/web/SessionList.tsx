@@ -42,7 +42,7 @@ function baseName(cwd: string): string {
 /**
  * セッションを cwd ごとにまとめる。開いているセッションのあるまとまりを、一覧の順のまま先に並べ、
  * ほかは最近閉じた会話、過去のセッションの新しい順に並べる。
- * filter は題名、パス、ブランチに含まれる文字で絞り、当てはまるもののないまとまりは出さない。
+ * filter は ID、題名、パス、ブランチに含まれる文字で絞り、当てはまるもののないまとまりは出さない。
  */
 export function groupSessions({
   open,
@@ -60,10 +60,14 @@ export function groupSessions({
   filter?: string;
 }): SessionGroup[] {
   const needle = filter.trim().toLowerCase();
-  const matches = (session: { title: string; cwd: string | null }) => {
+  const matches = (session: {
+    id: string;
+    title: string;
+    cwd: string | null;
+  }) => {
     if (!needle) return true;
     const branch = session.cwd ? (branches[session.cwd] ?? "") : "";
-    return [session.title, session.cwd ?? "", branch].some((text) =>
+    return [session.id, session.title, session.cwd ?? "", branch].some((text) =>
       text.toLowerCase().includes(needle),
     );
   };
@@ -129,11 +133,13 @@ export function SessionList({
   past,
   recent = [],
   branches = {},
+  starred = [],
   unread = new Set(),
   selected,
   onSelect,
   onResume,
   onRename,
+  onStar,
 }: {
   open: SessionSummary[];
   past: PastSession[];
@@ -141,6 +147,8 @@ export function SessionList({
   recent?: ClosedSession[];
   /** cwd ごとの git のブランチ。 */
   branches?: Record<string, string | null>;
+  /** ★ を付けたセッションの id。付けた順。 */
+  starred?: string[];
   /** 開いていない間に動き終えたセッション。 */
   unread?: Set<string>;
   selected: string | null;
@@ -148,6 +156,7 @@ export function SessionList({
   /** 開いていないセッションを、tako で続ける。 */
   onResume: (sessionId: string) => void;
   onRename?: (sessionId: string, title: string) => Promise<void> | void;
+  onStar?: (sessionId: string, starred: boolean) => Promise<void> | void;
 }) {
   const t = useT();
   const [filter, setFilter] = useState("");
@@ -158,6 +167,7 @@ export function SessionList({
   const selectedKey =
     open.find((session) => session.id === selected)?.cwd ?? null;
   const searching = filter.trim() !== "";
+  const starredSet = new Set(starred);
   const groups = groupSessions({
     open,
     past,
@@ -165,6 +175,18 @@ export function SessionList({
     branches,
     unread,
     filter,
+  });
+  const rows = new Map<string, RowSession>();
+  for (const group of groups) {
+    for (const session of group.open)
+      rows.set(session.id, { kind: "open", session });
+    for (const session of group.idle)
+      rows.set(session.id, { kind: "idle", session });
+  }
+  // 一覧にない ★ は、記録が消えたか絞り込みに当たらないので出さない
+  const starredRows = starred.flatMap((id) => {
+    const row = rows.get(id);
+    return row ? [row] : [];
   });
 
   // 別の会話を開いたら、そのまとまりは閉じていても開く
@@ -204,6 +226,31 @@ export function SessionList({
         ? group.open.length > 0
         : group.key === selectedKey));
 
+  const row = (item: RowSession, place: "starred" | "group") => (
+    <SessionRow
+      key={`${place}:${item.session.id}`}
+      item={item}
+      showCwd={place === "starred"}
+      unread={unread.has(item.session.id)}
+      current={item.session.id === selected}
+      starred={starredSet.has(item.session.id)}
+      renaming={place === "group" && renaming === item.session.id}
+      onOpen={() =>
+        item.kind === "open"
+          ? onSelect(item.session.id)
+          : onResume(item.session.id)
+      }
+      onRename={
+        onRename &&
+        item.kind === "open" &&
+        place === "group" &&
+        ((next) => onRename(item.session.id, next))
+      }
+      onRenaming={(value) => setRenaming(value ? item.session.id : null)}
+      onStar={onStar && ((value) => onStar(item.session.id, value))}
+    />
+  );
+
   return (
     <div className="session-list">
       <h2>{t("sessions.title")}</h2>
@@ -223,6 +270,12 @@ export function SessionList({
           {shortcutLabel()}
         </span>
       </div>
+      {starredRows.length > 0 && (
+        <section className="starred" aria-labelledby="sessions-starred">
+          <h3 id="sessions-starred">★ {t("sessions.starred")}</h3>
+          <ul>{starredRows.map((item) => row(item, "starred"))}</ul>
+        </section>
+      )}
       {groups.length === 0 ? (
         <p className="muted">
           {searching ? t("sessions.noMatch") : t("sessions.none")}
@@ -269,39 +322,12 @@ export function SessionList({
                 </button>
                 {expanded && (
                   <ul id={listId} aria-label={name}>
-                    {group.open.map((session) => (
-                      <OpenItem
-                        key={session.id}
-                        session={session}
-                        activity={activityOf(session, unread.has(session.id))}
-                        current={session.id === selected}
-                        renaming={renaming === session.id}
-                        onSelect={() => onSelect(session.id)}
-                        onRename={
-                          onRename && ((next) => onRename(session.id, next))
-                        }
-                        onRenaming={(value) =>
-                          setRenaming(value ? session.id : null)
-                        }
-                      />
-                    ))}
-                    {group.idle.map((session) => (
-                      <li key={session.id}>
-                        <button
-                          type="button"
-                          className="session-item session-idle"
-                          disabled={!session.cwd}
-                          onClick={() => onResume(session.id)}
-                        >
-                          <span className="session-title">
-                            {session.title || t("session.untitled")}
-                          </span>
-                          <span className="session-meta">
-                            {t("sessions.notOpen")}
-                          </span>
-                        </button>
-                      </li>
-                    ))}
+                    {group.open.map((session) =>
+                      row({ kind: "open", session }, "group"),
+                    )}
+                    {group.idle.map((session) =>
+                      row({ kind: "idle", session }, "group"),
+                    )}
                   </ul>
                 )}
               </li>
@@ -323,64 +349,98 @@ function shortcutLabel(): string {
   return isMac() ? "⌘K" : "Ctrl+K";
 }
 
-function OpenItem({
-  session,
-  activity,
+type RowSession =
+  | { kind: "open"; session: SessionSummary }
+  | { kind: "idle"; session: IdleSession };
+
+function SessionRow({
+  item,
+  showCwd,
+  unread,
   current,
+  starred,
   renaming,
-  onSelect,
+  onOpen,
   onRename,
   onRenaming,
+  onStar,
 }: {
-  session: SessionSummary;
-  activity: Activity;
+  item: RowSession;
+  /** まとまりの外に出すときは、どのディレクトリーかを添える。 */
+  showCwd: boolean;
+  unread: boolean;
   current: boolean;
+  starred: boolean;
   renaming: boolean;
-  onSelect: () => void;
-  onRename?: (title: string) => Promise<void> | void;
+  onOpen: () => void;
+  onRename?: false | ((title: string) => Promise<void> | void);
   onRenaming: (renaming: boolean) => void;
+  onStar?: (starred: boolean) => Promise<void> | void;
 }) {
   const t = useT();
+  const { session } = item;
   const title = session.title || t("session.untitled");
-  return (
-    <li className="session-entry">
-      {renaming && onRename ? (
+  if (renaming && onRename)
+    return (
+      <li className="session-entry">
         <RenameField
           title={session.title}
           onRename={onRename}
           onDone={() => onRenaming(false)}
         />
-      ) : (
-        <>
+      </li>
+    );
+  const activity =
+    item.kind === "open" ? activityOf(item.session, unread) : null;
+  const meta = [
+    activity ? t(ACTIVITY_LABEL[activity]) : t("sessions.notOpen"),
+    item.kind === "open" && item.session.forkOf ? t("session.branch") : null,
+    showCwd && session.cwd ? baseName(session.cwd) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <li className="session-entry" data-starred={starred || undefined}>
+      <button
+        type="button"
+        className={`session-item${activity ? "" : " session-idle"}`}
+        aria-current={current ? "page" : undefined}
+        data-activity={activity ?? undefined}
+        disabled={!session.cwd}
+        onClick={onOpen}
+      >
+        <span className="session-title">
+          {activity && <span className="status-dot" aria-hidden="true" />}
+          {title}
+        </span>
+        <span className="session-meta">{meta}</span>
+      </button>
+      <span className="session-actions">
+        {onStar && (
           <button
             type="button"
-            className="session-item"
-            aria-current={current ? "page" : undefined}
-            data-activity={activity}
-            onClick={onSelect}
+            className="small session-action star-button"
+            aria-pressed={starred}
+            aria-label={t(starred ? "sessions.unstar" : "sessions.star", {
+              title,
+            })}
+            onClick={() => void onStar(!starred)}
           >
-            <span className="session-title">
-              <span className="status-dot" aria-hidden="true" />
-              {title}
-            </span>
-            <span className="session-meta">
-              {t(ACTIVITY_LABEL[activity])}
-              {session.forkOf && ` · ${t("session.branch")}`}
-            </span>
+            {starred ? "★" : "☆"}
           </button>
-          {onRename && (
-            <button
-              type="button"
-              className="small rename-button"
-              aria-label={t("session.renameNamed", { title })}
-              title={t("session.rename")}
-              onClick={() => onRenaming(true)}
-            >
-              ✎
-            </button>
-          )}
-        </>
-      )}
+        )}
+        {onRename && (
+          <button
+            type="button"
+            className="small session-action rename-button"
+            aria-label={t("session.renameNamed", { title })}
+            title={t("session.rename")}
+            onClick={() => onRenaming(true)}
+          >
+            ✎
+          </button>
+        )}
+      </span>
     </li>
   );
 }

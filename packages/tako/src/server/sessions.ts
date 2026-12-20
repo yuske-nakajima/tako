@@ -31,6 +31,7 @@ import { Inbox } from "./inbox.js";
 import {
   BrokenSessionsError,
   readSessions,
+  type StoredFile,
   type StoredSession,
   writeSessions,
 } from "./session-store.js";
@@ -211,9 +212,7 @@ function userMessage(text: string, images: Image[] = []): AgentUserMessage {
  * 記録を読む。形が読めない記録は、別名に移して残し、空から始める。
  * 壊れた記録で tako が起動できなくなるのを避け、利用者が中身を確かめられるようにする。
  */
-async function readStored(
-  options: SessionManagerOptions,
-): Promise<StoredSession[]> {
+async function readStored(options: SessionManagerOptions): Promise<StoredFile> {
   try {
     return await readSessions(options.storeFile);
   } catch (error) {
@@ -223,7 +222,7 @@ async function readStored(
       `${options.storeFile}.broken-${Date.now()}`,
     );
     options.logError(error);
-    return [];
+    return { sessions: [], starred: [] };
   }
 }
 
@@ -265,6 +264,7 @@ export class SessionManager {
    * 開いたままの画面が新しいイベントを古いものとして捨てないようにする。
    */
   readonly #closedSeq = new Map<string, number>();
+  #starred = new Set<string>();
   /** セッションの id ごとの、プロセスを起動した回数。閉じて再開しても数え続ける。 */
   readonly #launches = new Map<string, number>();
   readonly #closeListeners = new Set<
@@ -289,8 +289,10 @@ export class SessionManager {
   /** 記録を読み込む。記録にあるセッションは、プロセスが動いていない状態で並ぶ。 */
   static async create(options: SessionManagerOptions): Promise<SessionManager> {
     const manager = new SessionManager(options);
-    for (const stored of await readStored(options))
-      manager.#sessions.set(stored.id, new Session(stored));
+    const stored = await readStored(options);
+    for (const session of stored.sessions)
+      manager.#sessions.set(session.id, new Session(session));
+    manager.#starred = new Set(stored.starred);
     return manager;
   }
 
@@ -313,9 +315,10 @@ export class SessionManager {
     const sessions = [...this.#sessions.values()].map((session) =>
       session.stored(),
     );
+    const starred = [...this.#starred];
     this.#saving = this.#saving
       .catch(() => {})
-      .then(() => writeSessions(this.#options.storeFile, sessions))
+      .then(() => writeSessions(this.#options.storeFile, { sessions, starred }))
       .catch(this.#options.logError);
     return this.#saving;
   }
@@ -992,6 +995,7 @@ export class SessionManager {
     open: SessionSummary[];
     past: PastSession[];
     branches: Record<string, string | null>;
+    starred: string[];
   }> {
     const open = [...this.#sessions.values()].map((session) =>
       session.summary(),
@@ -1023,7 +1027,25 @@ export class SessionManager {
         [...cwds].map(async (cwd) => [cwd, await readBranch(cwd)] as const),
       ),
     );
-    return { open, past, branches };
+    return { open, past, branches, starred: [...this.#starred] };
+  }
+
+  /**
+   * ★ を付け外しする。開いていないセッションにも付けられるので、付けるときは claude の記録で
+   * あるかを確かめる。外すのは、記録が消えたセッションでもできる。
+   */
+  async star(sessionId: string, starred: boolean): Promise<void> {
+    if (starred === this.#starred.has(sessionId)) return;
+    if (
+      starred &&
+      !this.#sessions.has(sessionId) &&
+      !(await this.#options.sdk.findSession(sessionId))
+    )
+      throw notFound();
+    if (starred) this.#starred.add(sessionId);
+    else this.#starred.delete(sessionId);
+    this.#options.publish({ type: "sessions" });
+    await this.#save();
   }
 
   /** すべてのプロセスを止める。記録は残すので、次の起動で止まったセッションとして並ぶ。 */

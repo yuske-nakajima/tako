@@ -1111,6 +1111,25 @@ describe("始め方と許可のモード", () => {
 });
 
 describe("名前、状態、コマンド", () => {
+  it("★ を開いていないセッションにも付け、起動し直しても残す。記録のない id には付けない", async () => {
+    const { sessionId } = await start();
+    sdk.sessions = [
+      { sessionId: "past-1", summary: "x", lastModified: 1, cwd: directory },
+    ];
+    await manager.star("past-1", true);
+    await manager.star(sessionId, true);
+    await expect(manager.star("missing", true)).rejects.toMatchObject({
+      code: -32002,
+    });
+    expect((await manager.list()).starred).toEqual(["past-1", sessionId]);
+    await manager.shutdown();
+    manager = await createManager();
+    expect((await manager.list()).starred).toEqual(["past-1", sessionId]);
+    await manager.star("past-1", false);
+    expect((await manager.list()).starred).toEqual([sessionId]);
+    expect(events.at(-1)).toEqual({ type: "sessions" });
+  });
+
   it("一覧に、出てくる cwd ごとのブランチを付ける", async () => {
     await start();
     await mkdir(path.join(directory, ".git"));

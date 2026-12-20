@@ -294,6 +294,8 @@ pre {
   gap: var(--tako-space-xs);
   width: 100%;
   padding: var(--tako-space-sm) var(--tako-space-md);
+  /* 隅にボタンを重ねる行は、題名が隠れないよう右の余白を広げる */
+  padding-right: var(--item-end-space, var(--tako-space-md));
   text-align: start;
   background: transparent;
   border: 1px solid transparent;
@@ -491,21 +493,38 @@ pre {
   font-weight: var(--tako-font-weight-regular);
 }
 
-/* 名前を変えるボタンは、行に触れている間だけ出す */
+/* ★ と名前を変えるボタンは、行に触れている間だけ出す。付けた ★ はいつも出す */
 .session-entry {
+  --item-end-space: 4.5rem;
   position: relative;
 }
 
-.session-entry .rename-button {
+.session-actions {
   position: absolute;
   top: var(--tako-space-xs);
   right: var(--tako-space-xs);
+  display: flex;
+  gap: var(--tako-space-xs);
+}
+
+.session-entry .session-action {
   opacity: 0;
 }
 
-.session-entry:hover .rename-button,
-.session-entry .rename-button:focus-visible {
+.session-entry:hover .session-action,
+.session-entry .session-action:focus-visible,
+.session-entry .session-action[aria-pressed="true"] {
   opacity: 1;
+}
+
+.session-entry .star-button[aria-pressed="true"] {
+  color: var(--tako-color-warning);
+}
+
+.starred h3 {
+  margin: 0 0 var(--tako-space-xs);
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-text-muted);
 }
 
 .rename-wrap {

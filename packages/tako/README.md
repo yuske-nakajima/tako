@@ -42,7 +42,8 @@ The first message is optional. If you do not choose a permission mode, Claude Co
 Sessions keep running when you close the page.
 The list groups sessions by directory and shows each directory's git branch. Only the group of the open conversation is expanded; select a group's header to expand or collapse it.
 The dot before each session shows whether Claude is working, waiting for your answer, done since you last opened it, idle, or stopped. A collapsed group's header shows the most urgent of these.
-The search box above the list (⌘K or Ctrl+K) finds sessions by title, path, or branch, including recently closed ones and ones started in a terminal.
+The search box above the list (⌘K or Ctrl+K) finds sessions by title, path, branch, or session ID, including recently closed ones and ones started in a terminal.
+Select ☆ on a session to star it. Starred sessions are listed above the groups, and tako keeps the stars in `~/.tako/`.
 Rename a session from the list or the conversation header. Once the session has a message, the new name also shows in `claude --resume`.
 The conversation header copies a command that continues the session in a terminal. Type `/status` or choose Status to see the model, mode, account, and that command.
 

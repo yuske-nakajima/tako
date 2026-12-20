@@ -11,12 +11,21 @@ export default defineCatalog<{
   past: PastSession[];
   recent: ClosedSession[];
   branches: Record<string, string | null>;
+  starred: string[];
   selected: string | null;
 }>({
   title: "Session list",
   description:
-    "Sessions grouped by directory, with the git branch. Only the group of the open conversation is expanded; the search box (⌘K) filters every group by title, path, or branch.",
-  render: (args) => <SessionList {...args} onSelect={noop} onResume={noop} />,
+    "Sessions grouped by directory, with the git branch. Only the group of the open conversation is expanded; starred sessions are listed above the groups. The search box (⌘K) filters every group by title, path, branch, or session ID.",
+  render: (args) => (
+    <SessionList
+      {...args}
+      onSelect={noop}
+      onResume={noop}
+      onRename={noop}
+      onStar={noop}
+    />
+  ),
   stories: [
     {
       name: "Open and past sessions",
@@ -55,6 +64,7 @@ export default defineCatalog<{
           [SAMPLE_CWD]: "feat/date-parsing",
           "/srv/projects/other": "main",
         },
+        starred: ["s4"],
         selected: "s1",
       },
     },
@@ -77,12 +87,20 @@ export default defineCatalog<{
           [SAMPLE_CWD]: "main",
           "/srv/projects/api": "feat/migration",
         },
+        starred: [],
         selected: "s1",
       },
     },
     {
       name: "Empty",
-      args: { open: [], past: [], recent: [], branches: {}, selected: null },
+      args: {
+        open: [],
+        past: [],
+        recent: [],
+        branches: {},
+        starred: [],
+        selected: null,
+      },
     },
   ],
 });

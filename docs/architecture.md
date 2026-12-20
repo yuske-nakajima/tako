@@ -73,6 +73,7 @@ Commands ─ セッションの管理 ─ Agent SDK ─ claude
 - 名前の変更は、claude に発言を送ったセッションでは SDK の `renameSession` で claude の記録の名前も変えます。claude は最初の発言まで記録を作らないので、送る前の名前は tako だけが持ちます
 - Claude Code の `/status` は SDK では使えないので、tako が `system` の `init` のモデルと版、SDK の `accountInfo` から状態を返します。入力欄の候補は SDK の `supportedCommands` から読みます
 - 開いたセッションと確認待ちは `~/.tako/sessions.json` に置き、tako を再起動しても一覧と履歴を出します。再起動の前の確認待ちには答えられず、再開すると Claude が改めて確認します
+- セッションの ★ も `~/.tako/sessions.json` に置きます。ターミナルで始めたセッションにも付けられるので、開いているかによらず id で持ちます
 - 会話の履歴は SDK が `~/.claude/projects/` に保存したものを読み、tako は複製しません。ターミナルで始めたセッションも同じ一覧から続けられます
 - SDK はテストで偽物に差し替えます。認証のいる確認は、実際の `claude` で作者が行います
 
