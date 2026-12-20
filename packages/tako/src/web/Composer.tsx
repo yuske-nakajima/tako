@@ -66,6 +66,17 @@ export function Composer({
   const [dismissed, setDismissed] = useState<string | null>(null);
   const query = slashQuery(text);
   const wantsCommands = query !== null && commands === null;
+  // 止まっている間と読めなかったときは /status だけになる。次に / を打ったときに読み直す
+  const complete = useRef(false);
+  const typingCommand = query !== null;
+  useEffect(() => {
+    if (!typingCommand && !complete.current) setCommands(null);
+  }, [typingCommand]);
+  useEffect(() => {
+    if (stopped) return;
+    complete.current = false;
+    setCommands(null);
+  }, [stopped]);
   useEffect(() => {
     if (!wantsCommands) return;
     // tako が受ける /status を先に置き、claude のコマンドを後に続ける
@@ -78,7 +89,10 @@ export function Composer({
     ];
     setCommands(own);
     loadCommands?.().then(
-      (loaded) => setCommands([...own, ...loaded]),
+      (loaded) => {
+        complete.current = loaded.length > 0;
+        setCommands([...own, ...loaded]);
+      },
       () => {},
     );
   }, [wantsCommands, loadCommands, t]);

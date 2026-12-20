@@ -383,3 +383,71 @@ describe("拡大表示", () => {
     );
   });
 });
+
+describe("レビューで直した画面の動き", () => {
+  it("名前の変更に失敗したら、欄を開いたまま理由を出す", async () => {
+    const onRename = vi.fn(async () => {
+      throw new Error("Server is unreachable");
+    });
+    render(
+      <Conversation
+        snapshot={sampleSnapshot()}
+        branches={[]}
+        actions={actions({ onRename })}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Rename Why do the date tests fail?",
+      }),
+    );
+    const field = screen.getByLabelText("Session name");
+    fireEvent.change(field, { target: { value: "Dates" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Server is unreachable",
+    );
+    expect(screen.getByLabelText("Session name")).toBeDefined();
+  });
+
+  it("止まっている間に読んだ空のコマンドは、再開したあとに読み直す", async () => {
+    const loadCommands = vi.fn(async () => [] as SlashCommand[]);
+    const props = {
+      running: false,
+      permissionMode: "default" as const,
+      terminal: false,
+      onSend: () => {},
+      onShell: () => {},
+      onInterrupt: () => {},
+      onModeChange: () => {},
+      onResume: () => {},
+      onOpenTerminal: () => {},
+      loadCommands,
+    };
+    const { rerender } = render(<Composer {...props} stopped />);
+    const input = screen.getByLabelText("Message");
+    fireEvent.change(input, { target: { value: "/" } });
+    await waitFor(() => expect(loadCommands).toHaveBeenCalledTimes(1));
+    fireEvent.change(input, { target: { value: "" } });
+    loadCommands.mockResolvedValue(COMMANDS);
+    rerender(<Composer {...props} stopped={false} />);
+    fireEvent.change(input, { target: { value: "/comp" } });
+    expect(
+      await screen.findByRole("option", { name: /^\/compact/ }),
+    ).toBeDefined();
+    expect(loadCommands).toHaveBeenCalledTimes(2);
+  });
+
+  it("広げた表示の中の焦点は、親が描き直しても動かない", () => {
+    const image = { mediaType: "image/png" as const, data: "aW1n" };
+    const view = (text: string) => (
+      <EntryView entry={{ kind: "user", id: "u1", text, images: [image] }} />
+    );
+    const { rerender } = render(view("a"));
+    fireEvent.click(screen.getByRole("button", { name: "Enlarge Image 1" }));
+    const zoomIn = screen.getByRole("button", { name: "Zoom in" });
+    zoomIn.focus();
+    rerender(view("b"));
+    expect(document.activeElement).toBe(zoomIn);
+  });
+});

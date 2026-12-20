@@ -481,6 +481,7 @@ describe("セッションの操作とイベント", () => {
       { endpoint },
     );
     await (await created).nextInput();
+    sdk.recorded.add(sessionId);
     await rpcCall(
       "session.rename",
       { sessionId, title: " Notes " },

@@ -408,6 +408,11 @@ pre {
   opacity: 1;
 }
 
+.rename-wrap {
+  display: grid;
+  gap: var(--tako-space-xs);
+}
+
 .rename-field {
   width: 100%;
   font: inherit;

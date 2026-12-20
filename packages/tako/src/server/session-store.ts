@@ -25,6 +25,8 @@ export const storedSessionSchema = z.object({
    * 送っていないセッションは resume ではなく同じ識別子で始め直す。
    */
   sent: z.boolean().default(true),
+  /** tako で変えた名前を、まだ claude の記録に書けていない。 */
+  titlePending: z.boolean().default(false),
 });
 export type StoredSession = z.infer<typeof storedSessionSchema>;
 

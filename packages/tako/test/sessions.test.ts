@@ -1103,6 +1103,7 @@ describe("始め方と許可のモード", () => {
 describe("名前、状態、コマンド", () => {
   it("名前を変えると一覧に出し、発言を送ったセッションは claude の記録の名前も変える", async () => {
     const { sessionId } = await start();
+    sdk.recorded.add(sessionId);
     await manager.rename(sessionId, "Release notes");
     expect((await manager.list()).open[0]?.title).toBe("Release notes");
     expect(sdk.renamed.get(sessionId)).toBe("Release notes");
@@ -1111,17 +1112,66 @@ describe("名前、状態、コマンド", () => {
     expect((await manager.get(sessionId)).summary.title).toBe("Release notes");
   });
 
-  it("発言を送る前のセッションは、claude の記録がないので tako の名前だけを変える", async () => {
+  it("発言を送る前に付けた名前は、最初のターンが終わってから claude の記録に書く", async () => {
     const created = sdk.nextQuery();
     const sessionId = await manager.start({
       cwd: directory,
       permissionMode: null,
       settingSources: ["user", "project", "local"],
     });
-    await created;
+    const query = await created;
     await manager.rename(sessionId, "Later");
     expect((await manager.get(sessionId)).summary.title).toBe("Later");
     expect(sdk.renamed.has(sessionId)).toBe(false);
+    manager.send(sessionId, "hello");
+    await query.nextInput();
+    sdk.recorded.add(sessionId);
+    query.emit(success);
+    await settle();
+    expect(sdk.renamed.get(sessionId)).toBe("Later");
+  });
+
+  it("claude の記録がまだないときも名前の変更は失敗させず、ターンの終わりに書き直す", async () => {
+    const { sessionId, query } = await start();
+    await manager.rename(sessionId, "Quick");
+    expect((await manager.get(sessionId)).summary.title).toBe("Quick");
+    expect(sdk.renamed.has(sessionId)).toBe(false);
+    await manager.shutdown();
+    expect(
+      JSON.parse(await readFile(storeFile, "utf8")).sessions[0].titlePending,
+    ).toBe(true);
+    manager = await createManager();
+    const resumed = sdk.nextQuery();
+    await manager.resume(sessionId);
+    const next = await resumed;
+    sdk.recorded.add(sessionId);
+    next.emit(success);
+    await settle();
+    expect(sdk.renamed.get(sessionId)).toBe("Quick");
+    void query;
+  });
+
+  it("アカウントを読めなくても、モデルと版を返す", async () => {
+    const { sessionId, query } = await start();
+    query.emit({
+      type: "system",
+      subtype: "init",
+      model: "claude-opus-5-5",
+      claude_code_version: "3.1.0",
+    });
+    await settle();
+    query.accountInfo = async () => {
+      throw new Error("exited");
+    };
+    query.supportedCommands = async () => {
+      throw new Error("exited");
+    };
+    expect(await manager.status(sessionId)).toEqual({
+      model: "claude-opus-5-5",
+      claudeCodeVersion: "3.1.0",
+      account: null,
+    });
+    expect(await manager.commands(sessionId)).toEqual([]);
   });
 
   it("状態は init のモデルと版、動いている claude のアカウントを返し、止まると アカウントは null", async () => {

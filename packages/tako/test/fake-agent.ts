@@ -157,6 +157,8 @@ export interface FakeSdk extends AgentSdk {
   histories: Map<string, AgentHistoryMessage[]>;
   /** renameSession で付けた名前。 */
   renamed: Map<string, string>;
+  /** claude が記録を作ったセッション。ほかの renameSession は失敗する。 */
+  recorded: Set<string>;
   executable: string | null;
   /** 次に query が作られるまで待つ。 */
   nextQuery(): Promise<FakeQuery>;
@@ -170,6 +172,7 @@ export function createFakeSdk(): FakeSdk {
     sessions: [],
     histories: new Map(),
     renamed: new Map(),
+    recorded: new Set(),
     executable: "/usr/local/bin/claude",
     query(prompt, options) {
       const query = new FakeQuery(prompt, options);
@@ -206,6 +209,8 @@ export function createFakeSdk(): FakeSdk {
       return id;
     },
     async renameSession(sessionId, _cwd, title) {
+      if (!sdk.recorded.has(sessionId))
+        throw new Error(`Session ${sessionId} not found`);
       sdk.renamed.set(sessionId, title);
     },
     async findExecutable() {

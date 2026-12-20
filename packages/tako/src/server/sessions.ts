@@ -96,6 +96,8 @@ class Session {
   historyLoaded = false;
   /** claude に発言を送ったことがある。送るまで claude は会話を保存しない。 */
   sent: boolean;
+  /** tako で変えた名前を、まだ claude の記録に書けていない。ターンが終わるたびに書き直す。 */
+  titlePending: boolean;
   /** このプロセスで許可を求めた回数。 */
   permissionsAsked = 0;
   /** 画面がこのセッションを開いた。 */
@@ -113,6 +115,7 @@ class Session {
     this.settingSources = stored.settingSources;
     this.tools = stored.tools;
     this.sent = stored.sent;
+    this.titlePending = stored.titlePending;
     for (const request of stored.permissions)
       this.permissions.set(request.id, {
         request: { ...request, stale: true },
@@ -131,6 +134,7 @@ class Session {
       tools: this.tools,
       permissions: [...this.permissions.values()].map(({ request }) => request),
       sent: this.sent,
+      titlePending: this.titlePending,
     };
   }
 
@@ -410,6 +414,9 @@ export class SessionManager {
         )
           state = true;
         if (update.runtime) session.runtime = update.runtime;
+        // ターンが終われば claude の記録があるので、書けていない名前を書く
+        if (update.turnEnded && session.titlePending)
+          void this.#syncTitle(session);
         if (update.turnEnded && session.status === "running") {
           session.status = "idle";
           state = true;
@@ -508,6 +515,7 @@ export class SessionManager {
       tools: params.tools ?? null,
       permissions: [],
       sent: false,
+      titlePending: false,
     });
     session.historyLoaded = true;
     this.#sessions.set(session.id, session);
@@ -561,6 +569,7 @@ export class SessionManager {
         tools: this.#scheduled().tools.get(sessionId) ?? null,
         permissions: [],
         sent: true,
+        titlePending: false,
       }),
     );
   }
@@ -700,28 +709,53 @@ export class SessionManager {
     this.#emit(session, [session.transcript.notice("info", "Interrupted.")]);
   }
 
+  /**
+   * tako の名前はすぐ変える。claude は最初の発言を書き終えるまで記録を作らないので、
+   * 書けなかった名前はターンが終わったときに書き直す。
+   */
   async rename(sessionId: string, title: string): Promise<void> {
     const session = this.#get(sessionId);
-    // claude は最初の発言まで記録を作らないので、送る前の名前は tako だけが持つ
-    if (session.sent)
-      await this.#options.sdk.renameSession(session.id, session.cwd, title);
     session.title = title;
+    session.titlePending = true;
     this.#emit(session, [], { state: true });
+    if (session.sent) await this.#syncTitle(session);
+    await this.#save();
+  }
+
+  async #syncTitle(session: Session): Promise<void> {
+    const title = session.title;
+    try {
+      await this.#options.sdk.renameSession(session.id, session.cwd, title);
+      // 書いている間に名前が変わったら、次の機会に書き直す
+      if (session.title === title) session.titlePending = false;
+    } catch {
+      return;
+    }
     await this.#save();
   }
 
   async status(sessionId: string): Promise<SessionStatus> {
     const session = this.#get(sessionId);
+    let account: SessionStatus["account"] = null;
+    try {
+      account = session.query ? await session.query.accountInfo() : null;
+    } catch {
+      // 止まりかけの claude は答えない。モデルと版は返す
+    }
     return {
       model: session.runtime.model,
       claudeCodeVersion: session.runtime.version,
-      account: session.query ? await session.query.accountInfo() : null,
+      account,
     };
   }
 
   async commands(sessionId: string): Promise<SlashCommand[]> {
     const session = this.#get(sessionId);
-    return session.query ? session.query.supportedCommands() : [];
+    try {
+      return session.query ? await session.query.supportedCommands() : [];
+    } catch {
+      return [];
+    }
   }
 
   async setPermissionMode(
@@ -787,6 +821,7 @@ export class SessionManager {
       tools: source.tools,
       permissions: [],
       sent: true,
+      titlePending: false,
     });
     for (const listener of this.#forkListeners) {
       try {
