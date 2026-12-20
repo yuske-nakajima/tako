@@ -1130,7 +1130,7 @@ describe("名前、状態、コマンド", () => {
     expect(events.at(-1)).toEqual({ type: "sessions" });
   });
 
-  it("一覧の上限から外れた ★ も一覧に出し、記録の消えた ★ は捨てる", async () => {
+  it("一覧の上限から外れた ★ も一覧に出す。見つからない ★ は消さず、定期実行の回は出さない", async () => {
     const old = {
       sessionId: "old-1",
       summary: "Old",
@@ -1143,13 +1143,26 @@ describe("名前、状態、コマンド", () => {
       lastModified: 100 + index,
       cwd: directory,
     }));
-    sdk.sessions = [...newer, old, { ...old, sessionId: "gone-1" }];
+    sdk.sessions = [
+      ...newer,
+      old,
+      { ...old, sessionId: "gone-1" },
+      { ...old, sessionId: "run-1" },
+    ];
     await manager.star("old-1", true);
     await manager.star("gone-1", true);
+    await manager.star("run-1", true);
+    manager.setScheduledSessions(() => ({
+      listed: new Set(["run-1"]),
+      tools: new Map(),
+    }));
     sdk.sessions = sdk.sessions.filter((item) => item.sessionId !== "gone-1");
     const listed = await manager.list();
-    expect(listed.past.map((item) => item.id)).toContain("old-1");
-    expect(listed.starred).toEqual(["old-1"]);
+    const ids = listed.past.map((item) => item.id);
+    expect(ids).toContain("old-1");
+    expect(ids).not.toContain("run-1");
+    expect(ids).not.toContain("gone-1");
+    expect(listed.starred).toEqual(["old-1", "gone-1", "run-1"]);
   });
 
   it("★ の付け外しは頼んだ順に効く", async () => {

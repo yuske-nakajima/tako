@@ -1003,8 +1003,9 @@ export class SessionManager {
       session.summary(),
     );
     let past: PastSession[] = [];
+    // 定期実行の回は、★ を付けても過去のセッションの一覧に並べない
+    const { listed } = this.#scheduled();
     try {
-      const { listed } = this.#scheduled();
       past = (await this.#options.sdk.listSessions(PAST_LIMIT + listed.size))
         .filter(
           (info) =>
@@ -1020,40 +1021,32 @@ export class SessionManager {
     } catch (error) {
       this.#options.logError(error);
     }
-    // 古くて一覧の上限から外れた ★ も、外せるように一覧に出す
-    const listedIds = new Set([
+    // 古くて一覧の上限から外れた ★ も、外せるように一覧に出す。
+    // 見つからない ★ は、記録を一時的に読めないだけのこともあるので消さずに残す
+    const shown = new Set([
       ...open.map((session) => session.id),
       ...past.map((session) => session.id),
+      ...listed,
     ]);
-    const missing = [...this.#starred].filter((id) => !listedIds.has(id));
-    if (missing.length > 0) {
-      const found = await Promise.all(
-        missing.map(async (id) => {
-          try {
-            return { id, info: await this.#options.sdk.findSession(id) };
-          } catch (error) {
-            this.#options.logError(error);
-            return { id, info: undefined };
-          }
-        }),
-      );
-      let removed = false;
-      for (const { id, info } of found) {
-        if (info)
-          past.push({
-            id: info.sessionId,
-            cwd: info.cwd,
-            title: info.summary,
-            lastModified: info.lastModified,
-          });
-        else if (info === null) {
-          // claude の記録が消えたセッションの ★ は、押して外せないので捨てる
-          this.#starred.delete(id);
-          removed = true;
+    const missing = [...this.#starred].filter((id) => !shown.has(id));
+    const found = await Promise.all(
+      missing.map(async (id) => {
+        try {
+          return await this.#options.sdk.findSession(id);
+        } catch (error) {
+          this.#options.logError(error);
+          return null;
         }
-      }
-      if (removed) void this.#save();
-    }
+      }),
+    );
+    for (const info of found)
+      if (info)
+        past.push({
+          id: info.sessionId,
+          cwd: info.cwd,
+          title: info.summary,
+          lastModified: info.lastModified,
+        });
     const cwds = new Set([
       ...open.map((session) => session.cwd),
       ...past.flatMap((session) => (session.cwd ? [session.cwd] : [])),
