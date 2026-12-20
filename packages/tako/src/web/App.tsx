@@ -3,7 +3,7 @@ import { rpcCall } from "../shared/rpc-client.js";
 import type { SessionSummary } from "../shared/rpc-contract.js";
 import { useUnread } from "./activity.js";
 import { I18nProvider, LanguageSelect, type Translate, useT } from "./i18n.js";
-import { NewSessionForm } from "./NewSessionForm.js";
+import { NewSessionDialog } from "./NewSessionForm.js";
 import { useRecentlyClosed } from "./recent.js";
 import { SchedulesPane } from "./SchedulesPane.js";
 import { SessionList } from "./SessionList.js";
@@ -113,6 +113,22 @@ function TakoApp() {
   const [terminal, setTerminal] = useState(false);
   // 再開のたびに増やし、同じセッションを選んだままでも読み直させる
   const [resumed, setResumed] = useState(0);
+  /** 開いている新しいセッションのダイアログと、ディレクトリーの欄に入れておく値。 */
+  const [newSession, setNewSession] = useState<{ cwd: string } | null>(null);
+  const canStart = connected && Boolean(executable);
+
+  // ⌘N はブラウザーが新しい窓に使い、ページに渡さないので、Option+N（Alt+N）で開く
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.code !== "KeyN") return;
+      if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey)
+        return;
+      event.preventDefault();
+      setNewSession((current) => current ?? { cwd: "" });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     if (connection === null) return;
@@ -145,18 +161,32 @@ function TakoApp() {
             {t("nav.schedules")}
           </button>
           {executable === null && <SetupNotice reason="missing-claude" />}
-          <NewSessionForm
-            disabled={!connected || !executable}
+          <button
+            type="button"
+            className="new-session-button"
+            disabled={!canStart}
+            aria-keyshortcuts="Alt+N"
+            onClick={() => setNewSession({ cwd: "" })}
+          >
+            {t("newSession.open")}
+          </button>
+        </div>
+        {newSession && (
+          <NewSessionDialog
+            initialCwd={newSession.cwd}
+            disabled={!canStart}
+            onClose={() => setNewSession(null)}
             onStart={async (cwd, prompt, mode) => {
               const { sessionId } = await rpcCall("session.start", {
                 cwd,
                 ...(prompt ? { prompt } : {}),
                 ...(mode ? { permissionMode: mode } : {}),
               });
+              setNewSession(null);
               select(sessionId);
             }}
           />
-        </div>
+        )}
         <div className="sidebar-lists">
           <SessionList
             open={lists.open}
@@ -174,6 +204,7 @@ function TakoApp() {
             onRename={async (sessionId, title) => {
               await rpcCall("session.rename", { sessionId, title });
             }}
+            onNew={canStart ? (cwd) => setNewSession({ cwd }) : undefined}
           />
           {resumeError && (
             <p className="error" role="alert">

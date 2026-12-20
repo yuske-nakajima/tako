@@ -94,8 +94,11 @@ describe("カタログの見本", () => {
     show("App", "claude not found");
     expect(await screen.findByText(/was not found in PATH/)).toBeTruthy();
     expect(
-      (screen.getByRole("button", { name: "Start" }) as HTMLButtonElement)
-        .disabled,
+      (
+        screen.getByRole("button", {
+          name: "+ New session",
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(true);
   });
 });

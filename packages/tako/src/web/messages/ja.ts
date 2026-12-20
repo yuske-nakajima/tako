@@ -14,6 +14,9 @@ export const ja: Dictionary = {
   "main.loading": "読み込んでいます…",
 
   "newSession.title": "新しいセッション",
+  "newSession.open": "＋ 新しいセッション",
+  "newSession.inDirectory": "{name} で新しいセッションを始める",
+  "dialog.close": "閉じる",
   "newSession.directory": "ディレクトリー",
   "newSession.prompt": "最初の発言（省略可）",
   "newSession.promptPlaceholder": "⌘ + Enter で始める",
@@ -36,6 +39,7 @@ export const ja: Dictionary = {
   "sessions.noMatch": "当てはまるセッションはありません。",
   "sessions.unknownCwd": "ディレクトリーが不明",
   "sessions.groupCount": "{count} 件",
+  "sessions.groupCountOne": "1 件",
   "sessions.notOpen": "開いていない",
 
   "session.untitled": "無題",

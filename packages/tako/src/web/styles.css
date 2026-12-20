@@ -357,26 +357,30 @@ pre {
 }
 
 .session-item[data-activity="working"] .status-dot,
-.group-header[data-activity="working"] .status-dot {
+.group-header[data-activity="working"] .status-dot,
+.starred-item[data-activity="working"] .status-dot {
   background: var(--tako-color-warning);
   border-color: var(--tako-color-warning);
   animation: status-pulse var(--tako-duration-loop) ease-in-out infinite;
 }
 
 .session-item[data-activity="waiting"] .status-dot,
-.group-header[data-activity="waiting"] .status-dot {
+.group-header[data-activity="waiting"] .status-dot,
+.starred-item[data-activity="waiting"] .status-dot {
   background: var(--tako-color-danger);
   border-color: var(--tako-color-danger);
 }
 
 .session-item[data-activity="done"] .status-dot,
-.group-header[data-activity="done"] .status-dot {
+.group-header[data-activity="done"] .status-dot,
+.starred-item[data-activity="done"] .status-dot {
   background: var(--tako-color-success);
   border-color: var(--tako-color-success);
 }
 
 .session-item[data-activity="idle"] .status-dot,
-.group-header[data-activity="idle"] .status-dot {
+.group-header[data-activity="idle"] .status-dot,
+.starred-item[data-activity="idle"] .status-dot {
   border-color: var(--tako-color-success);
 }
 
@@ -483,9 +487,27 @@ pre {
   visibility: hidden;
 }
 
+/* まとまりの中の行は、見出しの名前の位置から縦の線を引いて一段下げる */
 .session-group > ul {
-  margin-top: var(--tako-space-xs);
-  padding-left: var(--tako-space-md);
+  margin: var(--tako-space-xs) 0 0 calc(var(--tako-space-sm) + 0.5em);
+  padding-left: var(--tako-space-sm);
+  border-left: 1px solid var(--tako-color-border);
+}
+
+.group-head {
+  position: relative;
+}
+
+.group-head .group-new {
+  position: absolute;
+  top: var(--tako-space-xs);
+  right: var(--tako-space-xs);
+  opacity: 0;
+}
+
+.group-head:hover .group-new,
+.group-head .group-new:focus-visible {
+  opacity: 1;
 }
 
 .session-idle .session-title {
@@ -525,6 +547,93 @@ pre {
   margin: 0 0 var(--tako-space-xs);
   font-size: var(--tako-font-size-sm);
   color: var(--tako-color-text-muted);
+}
+
+/* ★ の欄は近道なので、丸・名前・ディレクトリーを 1 行に収め、枠を付けない */
+.starred ul {
+  gap: 0;
+}
+
+.starred-item {
+  display: flex;
+  align-items: center;
+  gap: var(--tako-space-sm);
+  width: 100%;
+  min-width: 0;
+  padding: var(--tako-space-xs) 2.5rem var(--tako-space-xs) var(--tako-space-sm);
+  text-align: start;
+  background: transparent;
+  border: 0;
+  font-weight: var(--tako-font-weight-regular);
+}
+
+.starred-item:not([data-activity]) .status-dot {
+  visibility: hidden;
+}
+
+.starred-item:hover:not(:disabled) {
+  background: var(--tako-color-background);
+}
+
+.starred-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.starred-item[data-current] .starred-title {
+  color: var(--tako-color-brand);
+  font-weight: var(--tako-font-weight-medium);
+}
+
+.starred-cwd {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-text-muted);
+}
+
+.starred-entry .session-actions {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.new-session-button {
+  width: 100%;
+}
+
+/* ダイアログは画面の中ほどに重ね、後ろを暗くする */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: start center;
+  padding: 10vh var(--tako-space-md) var(--tako-space-md);
+  background: color-mix(in srgb, var(--tako-color-text) 35%, transparent);
+}
+
+.dialog {
+  position: relative;
+  width: min(32rem, 100%);
+  max-height: 80vh;
+  overflow: auto;
+  padding: var(--tako-space-lg);
+  background: var(--tako-color-background);
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-lg);
+  box-shadow: var(--tako-shadow-overlay);
+}
+
+.dialog-close {
+  position: absolute;
+  top: var(--tako-space-md);
+  right: var(--tako-space-md);
 }
 
 .rename-wrap {

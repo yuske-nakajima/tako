@@ -7,6 +7,7 @@ import {
   renderHook,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionSnapshot } from "../src/shared/rpc-contract.js";
@@ -17,7 +18,7 @@ import {
   sampleSnapshot,
 } from "../src/web/catalog/samples.js";
 import { Markdown } from "../src/web/Markdown.js";
-import { NewSessionForm } from "../src/web/NewSessionForm.js";
+import { NewSessionDialog, NewSessionForm } from "../src/web/NewSessionForm.js";
 import { PermissionPrompt } from "../src/web/PermissionPrompt.js";
 import { SessionPane } from "../src/web/SessionPane.js";
 import { dispatchServerEvent } from "../src/web/server-events.js";
@@ -238,6 +239,45 @@ describe("新しいセッションの欄の始め方", () => {
     await waitFor(() =>
       expect(onStart).toHaveBeenCalledWith("/srv/x", "", "acceptEdits"),
     );
+  });
+});
+
+describe("新しいセッションのダイアログ", () => {
+  it("ディレクトリーを入れて開くと最初の発言の欄から始め、Esc と外側の押下で閉じる", () => {
+    const onClose = vi.fn();
+    render(
+      <NewSessionDialog
+        initialCwd="/srv/a"
+        disabled={false}
+        onStart={() => {}}
+        onClose={onClose}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "New session" });
+    expect(
+      (within(dialog).getByLabelText("Directory") as HTMLInputElement).value,
+    ).toBe("/srv/a");
+    expect(document.activeElement).toBe(
+      within(dialog).getByLabelText("First message (optional)"),
+    );
+    fireEvent.pointerDown(dialog);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.pointerDown(dialog.parentElement as HTMLElement);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("ディレクトリーなしで開くと、ディレクトリーの欄から始める", () => {
+    render(
+      <NewSessionDialog
+        initialCwd=""
+        disabled={false}
+        onStart={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(document.activeElement).toBe(screen.getByLabelText("Directory"));
   });
 });
 

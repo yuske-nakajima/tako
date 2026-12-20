@@ -140,6 +140,7 @@ export function SessionList({
   onResume,
   onRename,
   onStar,
+  onNew,
 }: {
   open: SessionSummary[];
   past: PastSession[];
@@ -157,6 +158,8 @@ export function SessionList({
   onResume: (sessionId: string) => void;
   onRename?: (sessionId: string, title: string) => Promise<void> | void;
   onStar?: (sessionId: string, starred: boolean) => Promise<void> | void;
+  /** そのディレクトリーで新しいセッションを始める。 */
+  onNew?: (cwd: string) => void;
 }) {
   const t = useT();
   const [filter, setFilter] = useState("");
@@ -246,7 +249,7 @@ export function SessionList({
     <SessionRow
       key={`${place}:${item.session.id}`}
       item={item}
-      showCwd={place === "starred"}
+      compact={place === "starred"}
       unread={unread.has(item.session.id)}
       current={item.session.id === selected}
       starred={starredSet.has(item.session.id)}
@@ -309,24 +312,21 @@ export function SessionList({
           <ul>
             {starredRows.map((item) => row(item, "starred"))}
             {lostStars.map((id) => (
-              <li key={`lost:${id}`} className="session-entry">
-                <span className="session-item session-idle">
-                  <span className="session-title">{id}</span>
-                  <span className="session-meta">
+              <li key={`lost:${id}`} className="session-entry starred-entry">
+                <span className="starred-item session-idle">
+                  <span className="status-dot" aria-hidden="true" />
+                  <span className="starred-title">{id}</span>
+                  <span className="starred-cwd">
                     {t("sessions.starMissing")}
                   </span>
                 </span>
                 {onStar && (
                   <span className="session-actions">
-                    <button
-                      type="button"
-                      className="small session-action star-button"
-                      aria-pressed={true}
-                      aria-label={t("sessions.unstar", { title: id })}
-                      onClick={() => void unstarLost(id)}
-                    >
-                      ★
-                    </button>
+                    <StarButton
+                      title={id}
+                      starred={true}
+                      onStar={() => unstarLost(id)}
+                    />
                   </span>
                 )}
               </li>
@@ -346,38 +346,54 @@ export function SessionList({
               : t("sessions.unknownCwd");
             const expanded = isExpanded(group);
             const count = group.open.length + group.idle.length;
-            const countLabel = t("sessions.groupCount", { count });
+            const countLabel =
+              count === 1
+                ? t("sessions.groupCountOne")
+                : t("sessions.groupCount", { count });
             const listId = `session-group-${encodeURIComponent(group.key)}`;
             return (
               <li key={group.key} className="session-group">
-                <button
-                  type="button"
-                  className="group-header"
-                  aria-expanded={expanded}
-                  aria-controls={listId}
-                  aria-label={[name, group.branch, countLabel]
-                    .filter(Boolean)
-                    .join(", ")}
-                  data-activity={group.activity ?? undefined}
-                  data-current={group.key === selectedKey || undefined}
-                  title={group.cwd ?? undefined}
-                  onClick={() => {
-                    // 探している間はすべて開いて見せるので、開け閉めを覚えない
-                    if (searching) return;
-                    setToggled((current) =>
-                      new Map(current).set(group.key, !expanded),
-                    );
-                  }}
-                >
-                  <span className="group-line">
-                    <span className="status-dot" aria-hidden="true" />
-                    <span className="group-name">{name}</span>
-                    <span className="group-count">{countLabel}</span>
-                  </span>
-                  {group.branch && (
-                    <span className="group-branch">{group.branch}</span>
+                <div className="group-head">
+                  <button
+                    type="button"
+                    className="group-header"
+                    aria-expanded={expanded}
+                    aria-controls={listId}
+                    aria-label={[name, group.branch, countLabel]
+                      .filter(Boolean)
+                      .join(", ")}
+                    data-activity={group.activity ?? undefined}
+                    data-current={group.key === selectedKey || undefined}
+                    title={group.cwd ?? undefined}
+                    onClick={() => {
+                      // 探している間はすべて開いて見せるので、開け閉めを覚えない
+                      if (searching) return;
+                      setToggled((current) =>
+                        new Map(current).set(group.key, !expanded),
+                      );
+                    }}
+                  >
+                    <span className="group-line">
+                      <span className="status-dot" aria-hidden="true" />
+                      <span className="group-name">{name}</span>
+                      <span className="group-count">{countLabel}</span>
+                    </span>
+                    {group.branch && (
+                      <span className="group-branch">{group.branch}</span>
+                    )}
+                  </button>
+                  {onNew && group.cwd && (
+                    <button
+                      type="button"
+                      className="small group-new"
+                      aria-label={t("newSession.inDirectory", { name })}
+                      title={t("newSession.inDirectory", { name })}
+                      onClick={() => group.cwd && onNew(group.cwd)}
+                    >
+                      ＋
+                    </button>
                   )}
-                </button>
+                </div>
                 {expanded && (
                   <ul id={listId} aria-label={name}>
                     {group.open.map((session) =>
@@ -413,7 +429,7 @@ type RowSession =
 
 function SessionRow({
   item,
-  showCwd,
+  compact,
   unread,
   current,
   starred,
@@ -424,8 +440,11 @@ function SessionRow({
   onStar,
 }: {
   item: RowSession;
-  /** まとまりの外に出すときは、どのディレクトリーかを添える。 */
-  showCwd: boolean;
+  /**
+   * ★ の欄の近道。1 行にまとめ、どのディレクトリーかを添える。
+   * 選んでいる枠はまとまりの中の行にだけ付け、ここでは名前の色で示す。
+   */
+  compact: boolean;
   unread: boolean;
   current: boolean;
   starred: boolean;
@@ -453,10 +472,35 @@ function SessionRow({
   const meta = [
     activity ? t(ACTIVITY_LABEL[activity]) : t("sessions.notOpen"),
     item.kind === "open" && item.session.forkOf ? t("session.branch") : null,
-    showCwd && session.cwd ? baseName(session.cwd) : null,
   ]
     .filter(Boolean)
     .join(" · ");
+  if (compact)
+    return (
+      <li className="session-entry starred-entry">
+        <button
+          type="button"
+          className={`starred-item${activity ? "" : " session-idle"}`}
+          data-activity={activity ?? undefined}
+          data-current={current || undefined}
+          disabled={!session.cwd}
+          title={session.cwd ?? undefined}
+          onClick={onOpen}
+        >
+          <span className="status-dot" aria-hidden="true" />
+          <span className="starred-title">{title}</span>
+          {session.cwd && (
+            <span className="starred-cwd">{baseName(session.cwd)}</span>
+          )}
+          <span className="visually-hidden">{meta}</span>
+        </button>
+        {onStar && (
+          <span className="session-actions">
+            <StarButton title={title} starred={starred} onStar={onStar} />
+          </span>
+        )}
+      </li>
+    );
   return (
     <li className="session-entry" data-starred={starred || undefined}>
       <button
@@ -475,17 +519,7 @@ function SessionRow({
       </button>
       <span className="session-actions">
         {onStar && (
-          <button
-            type="button"
-            className="small session-action star-button"
-            aria-pressed={starred}
-            aria-label={t(starred ? "sessions.unstar" : "sessions.star", {
-              title,
-            })}
-            onClick={() => void onStar(!starred)}
-          >
-            {starred ? "★" : "☆"}
-          </button>
+          <StarButton title={title} starred={starred} onStar={onStar} />
         )}
         {onRename && (
           <button
@@ -500,5 +534,28 @@ function SessionRow({
         )}
       </span>
     </li>
+  );
+}
+
+function StarButton({
+  title,
+  starred,
+  onStar,
+}: {
+  title: string;
+  starred: boolean;
+  onStar: (starred: boolean) => Promise<void> | void;
+}) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      className="small session-action star-button"
+      aria-pressed={starred}
+      aria-label={t(starred ? "sessions.unstar" : "sessions.star", { title })}
+      onClick={() => void onStar(!starred)}
+    >
+      {starred ? "★" : "☆"}
+    </button>
   );
 }

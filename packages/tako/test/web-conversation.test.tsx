@@ -597,7 +597,11 @@ describe("セッションの一覧", () => {
         .getAllByRole("button", { pressed: true })
         .map((button) => button.getAttribute("aria-label")),
     ).toEqual(["Unstar Migration", "Unstar gone"]);
-    expect(within(starred).getByText("Not open · b")).toBeDefined();
+    // ★ の欄は 1 行の近道で、どのディレクトリーかを添え、選んでいる枠は付けない
+    expect(within(starred).getByText("b")).toBeDefined();
+    expect(
+      within(starred).queryByRole("button", { current: "page" }),
+    ).toBeNull();
     fireEvent.click(
       within(starred).getByRole("button", { name: /^Migration/ }),
     );
@@ -606,6 +610,23 @@ describe("セッションの一覧", () => {
       within(starred).getByRole("button", { name: "Unstar Migration" }),
     );
     expect(onStar).toHaveBeenLastCalledWith("p", false);
+  });
+
+  it("まとまりの見出しの ＋ で、そのディレクトリーの新しいセッションを始める", () => {
+    const onNew = vi.fn();
+    render(
+      <SessionList
+        open={[{ ...summary("a", null, "Here"), cwd: "/srv/a" }]}
+        past={[]}
+        selected="a"
+        onSelect={() => {}}
+        onResume={() => {}}
+        onNew={onNew}
+      />,
+    );
+    expect(screen.getByText("1 session")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "New session in a" }));
+    expect(onNew).toHaveBeenCalledWith("/srv/a");
   });
 
   it("履歴に見つからない ★ も、外せるように出す", () => {

@@ -38,12 +38,13 @@ The server only listens on `127.0.0.1`.
 One server runs per user. If it is already running, `tako` prints its URL.
 
 In the browser, start a session with a directory, or continue a session from the list, including ones started in a terminal.
+To start one, choose **+ New session** or press Option + N (Alt + N). The + button on a group's header starts one in that directory.
 The first message is optional. If you do not choose a permission mode, Claude Code starts in `permissions.defaultMode` from your settings, and the page shows the mode Claude Code reports, including modes tako does not offer, such as `bypassPermissions`.
 Sessions keep running when you close the page.
 The list groups sessions by directory and shows each directory's git branch. Only the group of the open conversation is expanded; select a group's header to expand or collapse it.
 The dot before each session shows whether Claude is working, waiting for your answer, done since you last opened it, idle, or stopped. A collapsed group's header shows the most urgent of these.
 The search box above the list (⌘K or Ctrl+K) finds sessions by title, path, branch, or session ID, including recently closed ones and ones started in a terminal.
-Select ☆ on a session to star it. Starred sessions are listed above the groups, and tako keeps the stars in `~/.tako/`.
+Select ☆ on a session to star it. Starred sessions are listed above the groups as one-line shortcuts, and tako keeps the stars in `~/.tako/`.
 Rename a session from the list or the conversation header. Once the session has a message, the new name also shows in `claude --resume`.
 The conversation header copies a command that continues the session in a terminal. Type `/status` or choose Status to see the model, mode, account, and that command.
 

@@ -11,6 +11,9 @@ export const en = {
   "main.loading": "Loading…",
 
   "newSession.title": "New session",
+  "newSession.open": "+ New session",
+  "newSession.inDirectory": "New session in {name}",
+  "dialog.close": "Close",
   "newSession.directory": "Directory",
   "newSession.prompt": "First message (optional)",
   "newSession.promptPlaceholder": "⌘ + Enter to start",
@@ -33,6 +36,7 @@ export const en = {
   "sessions.noMatch": "No sessions match.",
   "sessions.unknownCwd": "Unknown directory",
   "sessions.groupCount": "{count} sessions",
+  "sessions.groupCountOne": "1 session",
   "sessions.notOpen": "Not open",
 
   "session.untitled": "Untitled",

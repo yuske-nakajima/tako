@@ -140,3 +140,10 @@ html:has(> .catalog-frame-body) {
 .catalog-viewport .app {
   height: 100%;
 }
+
+/* 枠に transform を付けると、固定の位置で重ねる表示が枠の中に収まる */
+.catalog-dialog-frame {
+  position: relative;
+  height: 32rem;
+  transform: translateZ(0);
+}
