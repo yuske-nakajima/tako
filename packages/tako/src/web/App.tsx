@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { rpcCall } from "../shared/rpc-client.js";
 import type { SessionSummary } from "../shared/rpc-contract.js";
 import { useUnread } from "./activity.js";
@@ -125,6 +125,9 @@ function TakoApp() {
   const [resumed, setResumed] = useState(0);
   /** 開いている新しいセッションのダイアログと、ディレクトリーの欄に入れておく値。 */
   const [newSession, setNewSession] = useState<{ cwd: string } | null>(null);
+  // 始めている間に閉じたり開き直したりしたダイアログに、前の開始の結果を効かせない
+  const newSessionRef = useRef(newSession);
+  newSessionRef.current = newSession;
   const canStart = connected && Boolean(executable);
 
   // ⌘N はブラウザーが新しい窓に使い、ページに渡さないので、Option+N（Alt+N）で開く。
@@ -189,11 +192,13 @@ function TakoApp() {
             disabled={!canStart}
             onClose={() => setNewSession(null)}
             onStart={async (cwd, prompt, mode) => {
+              const opened = newSession;
               const { sessionId } = await rpcCall("session.start", {
                 cwd,
                 ...(prompt ? { prompt } : {}),
                 ...(mode ? { permissionMode: mode } : {}),
               });
+              if (newSessionRef.current !== opened) return;
               setNewSession(null);
               select(sessionId);
             }}

@@ -113,6 +113,39 @@ describe("カタログの見本", () => {
     expect(screen.getByRole("dialog", { name: "New session" })).toBeDefined();
   });
 
+  it("始めている間に閉じて開き直したダイアログは、前の開始の結果で閉じない", async () => {
+    show("App", "Nothing open");
+    const newButton = await screen.findByRole("button", {
+      name: "+ New session",
+    });
+    await waitFor(() =>
+      expect((newButton as HTMLButtonElement).disabled).toBe(false),
+    );
+    let release = () => {};
+    const inner = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (JSON.parse(String(init?.body ?? "{}")).method === "session.start")
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      return inner(input, init);
+    };
+    fireEvent.click(newButton);
+    fireEvent.change(screen.getByLabelText("Directory"), {
+      target: { value: "/srv/a" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(newButton);
+    await act(async () => release());
+    await waitFor(() =>
+      expect(calls.map((call) => call.method)).toContain("session.start"),
+    );
+    expect(screen.getByRole("dialog", { name: "New session" })).toBeDefined();
+    expect(window.location.hash).toBe("");
+  });
+
   it("claude がないときは、案内を出して開始を止める", async () => {
     show("App", "claude not found");
     expect(await screen.findByText(/was not found in PATH/)).toBeTruthy();
