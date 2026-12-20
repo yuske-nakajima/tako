@@ -98,6 +98,8 @@ class Session {
   sent: boolean;
   /** tako で変えた名前を、まだ claude の記録に書けていない。ターンが終わるたびに書き直す。 */
   titlePending: boolean;
+  /** claude の記録への名前の書き込みを 1 つずつ流す。後から頼んだ名前が最後に書かれる。 */
+  titleWrites: Promise<void> = Promise.resolve();
   /** このプロセスで許可を求めた回数。 */
   permissionsAsked = 0;
   /** 画面がこのセッションを開いた。 */
@@ -171,6 +173,8 @@ export interface SessionManagerOptions {
   logError: (error: unknown) => void;
   /** `!` のコマンドを動かす。テストで差し替える。 */
   runShell?: ShellRunner;
+  /** 状態とコマンドの一覧を claude に問い合わせる時間の上限。答えなければ空で返す。 */
+  queryTimeoutMs?: number;
 }
 
 type ShellEntry = Extract<Entry, { kind: "shell" }>;
@@ -286,6 +290,9 @@ export class SessionManager {
     const manager = new SessionManager(options);
     for (const stored of await readStored(options))
       manager.#sessions.set(stored.id, new Session(stored));
+    for (const session of manager.#sessions.values())
+      if (session.titlePending && session.sent)
+        void manager.#syncTitle(session);
     return manager;
   }
 
@@ -722,26 +729,35 @@ export class SessionManager {
     await this.#save();
   }
 
-  async #syncTitle(session: Session): Promise<void> {
-    const title = session.title;
-    try {
-      await this.#options.sdk.renameSession(session.id, session.cwd, title);
-      // 書いている間に名前が変わったら、次の機会に書き直す
+  /** 失敗しても投げない。書けなかった名前は titlePending に残り、次の機会に書き直す。 */
+  #syncTitle(session: Session): Promise<void> {
+    const write = session.titleWrites.then(async () => {
+      if (!session.titlePending) return;
+      const title = session.title;
+      try {
+        await this.#options.sdk.renameSession(session.id, session.cwd, title);
+      } catch (error) {
+        this.#options.logError(error);
+        return;
+      }
+      // 書いている間に名前が変わったら、後ろに並んだ書き込みが書く
       if (session.title === title) session.titlePending = false;
-    } catch {
-      return;
-    }
-    await this.#save();
+      if (!session.closed) await this.#save();
+    });
+    session.titleWrites = write;
+    return write;
   }
 
   async status(sessionId: string): Promise<SessionStatus> {
     const session = this.#get(sessionId);
-    let account: SessionStatus["account"] = null;
-    try {
-      account = session.query ? await session.query.accountInfo() : null;
-    } catch {
-      // 止まりかけの claude は答えない。モデルと版は返す
-    }
+    // 止まりかけの claude は答えないか失敗する。そのときもモデルと版は返す
+    const account = session.query
+      ? await settleWithin(
+          session.query.accountInfo(),
+          null,
+          this.#options.queryTimeoutMs,
+        )
+      : null;
     return {
       model: session.runtime.model,
       claudeCodeVersion: session.runtime.version,
@@ -751,11 +767,13 @@ export class SessionManager {
 
   async commands(sessionId: string): Promise<SlashCommand[]> {
     const session = this.#get(sessionId);
-    try {
-      return session.query ? await session.query.supportedCommands() : [];
-    } catch {
-      return [];
-    }
+    return session.query
+      ? settleWithin(
+          session.query.supportedCommands(),
+          [],
+          this.#options.queryTimeoutMs,
+        )
+      : [];
   }
 
   async setPermissionMode(
@@ -821,7 +839,8 @@ export class SessionManager {
       tools: source.tools,
       permissions: [],
       sent: true,
-      titlePending: false,
+      // 元で書けていない名前は、枝の記録にもない
+      titlePending: source.titlePending,
     });
     for (const listener of this.#forkListeners) {
       try {
@@ -865,6 +884,8 @@ export class SessionManager {
 
   async close(sessionId: string): Promise<void> {
     const session = this.#get(sessionId);
+    // 閉じると書き直す機会がないので、書けていない名前をここで書く
+    if (session.titlePending && session.sent) await this.#syncTitle(session);
     const snapshot = this.#snapshot(session);
     for (const listener of this.#closeListeners) {
       try {
@@ -1002,5 +1023,21 @@ export class SessionManager {
     // 開いたセッションがなければ、記録のファイルを作らない
     if (this.#sessions.size > 0) await this.#save();
     else await this.#saving;
+  }
+}
+
+async function settleWithin<T>(
+  promise: Promise<T>,
+  fallback: T,
+  ms = 5000,
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  try {
+    return await Promise.race([promise.catch(() => fallback), timeout]);
+  } finally {
+    clearTimeout(timer);
   }
 }

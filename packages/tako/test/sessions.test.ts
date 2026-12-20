@@ -32,8 +32,11 @@ interface FakeShell {
 }
 let shells: FakeShell[];
 
-async function createManager(): Promise<SessionManager> {
+async function createManager(
+  options: { queryTimeoutMs?: number } = {},
+): Promise<SessionManager> {
   return SessionManager.create({
+    ...options,
     sdk,
     storeFile,
     publish: (event) => events.push(event),
@@ -1131,27 +1134,85 @@ describe("名前、状態、コマンド", () => {
     expect(sdk.renamed.get(sessionId)).toBe("Later");
   });
 
-  it("claude の記録がまだないときも名前の変更は失敗させず、ターンの終わりに書き直す", async () => {
+  it("claude の記録に書けなくても名前の変更は失敗させず、ターンの終わりに書き直す", async () => {
     const { sessionId, query } = await start();
     await manager.rename(sessionId, "Quick");
     expect((await manager.get(sessionId)).summary.title).toBe("Quick");
     expect(sdk.renamed.has(sessionId)).toBe(false);
+    expect(errors).toHaveLength(1);
+    errors.length = 0;
+    sdk.recorded.add(sessionId);
+    query.emit(success);
+    await settle();
+    expect(sdk.renamed.get(sessionId)).toBe("Quick");
+  });
+
+  it("書けていない名前は記録に残し、起動し直したときに書く", async () => {
+    const { sessionId } = await start();
+    await manager.rename(sessionId, "Quick");
+    errors.length = 0;
     await manager.shutdown();
     expect(
       JSON.parse(await readFile(storeFile, "utf8")).sessions[0].titlePending,
     ).toBe(true);
-    manager = await createManager();
-    const resumed = sdk.nextQuery();
-    await manager.resume(sessionId);
-    const next = await resumed;
     sdk.recorded.add(sessionId);
-    next.emit(success);
+    manager = await createManager();
     await settle();
     expect(sdk.renamed.get(sessionId)).toBe("Quick");
-    void query;
   });
 
-  it("アカウントを読めなくても、モデルと版を返す", async () => {
+  it("閉じるときに、書けていない名前を書く", async () => {
+    const { sessionId } = await start();
+    await manager.rename(sessionId, "Quick");
+    errors.length = 0;
+    sdk.recorded.add(sessionId);
+    await manager.close(sessionId);
+    expect(sdk.renamed.get(sessionId)).toBe("Quick");
+  });
+
+  it("元で書けていない名前は、枝でも書く", async () => {
+    const { sessionId, query } = await start();
+    query.emit({
+      type: "assistant",
+      uuid: "m1",
+      message: { id: "m1", content: [{ type: "text", text: "hi" }] },
+    });
+    await settle();
+    await manager.rename(sessionId, "Quick");
+    errors.length = 0;
+    const created = sdk.nextQuery();
+    const forkId = await manager.fork(sessionId, "m1");
+    const fork = await created;
+    sdk.recorded.add(forkId);
+    fork.emit(success);
+    await settle();
+    expect(sdk.renamed.get(forkId)).toBe("Quick");
+  });
+
+  it("続けて名前を変えたら、あとで付けた名前が claude の記録に残る", async () => {
+    const { sessionId } = await start();
+    sdk.recorded.add(sessionId);
+    const original = sdk.renameSession;
+    let release = () => {};
+    sdk.renameSession = async (...args) => {
+      if (args[2] === "First")
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      return original(...args);
+    };
+    const first = manager.rename(sessionId, "First");
+    await settle();
+    const second = manager.rename(sessionId, "Second");
+    release();
+    await Promise.all([first, second]);
+    expect(sdk.renamed.get(sessionId)).toBe("Second");
+    expect((await manager.get(sessionId)).summary.title).toBe("Second");
+  });
+
+  it("アカウントを読めないか答えなくても、モデルと版を返す", async () => {
+    await manager.shutdown();
+    manager = await createManager({ queryTimeoutMs: 20 });
     const { sessionId, query } = await start();
     query.emit({
       type: "system",
@@ -1160,9 +1221,7 @@ describe("名前、状態、コマンド", () => {
       claude_code_version: "3.1.0",
     });
     await settle();
-    query.accountInfo = async () => {
-      throw new Error("exited");
-    };
+    query.accountInfo = () => new Promise(() => {});
     query.supportedCommands = async () => {
       throw new Error("exited");
     };
