@@ -1,0 +1,100 @@
+import {
+  type KeyboardEvent,
+  type PointerEvent,
+  useCallback,
+  useRef,
+  useState,
+} from "react";
+import { useT } from "./i18n.js";
+
+const STORAGE_KEY = "tako.sidebarWidth";
+export const SIDEBAR_WIDTH = { initial: 288, min: 224, max: 560 } as const;
+const KEY_STEP = 16;
+
+function clamp(width: number): number {
+  return Math.round(
+    Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, width)),
+  );
+}
+
+function readWidth(): number {
+  try {
+    const value = Number(window.localStorage.getItem(STORAGE_KEY));
+    return Number.isFinite(value) && value > 0
+      ? clamp(value)
+      : SIDEBAR_WIDTH.initial;
+  } catch {
+    return SIDEBAR_WIDTH.initial;
+  }
+}
+
+function saveWidth(width: number) {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, String(width));
+  } catch {}
+}
+
+/** 左の欄の幅（px）。ブラウザーに保存し、開き直しても同じ幅で開く。 */
+export function useSidebarWidth(): [number, (width: number) => void] {
+  const [width, setWidth] = useState(readWidth);
+  const update = useCallback((next: number) => {
+    const clamped = clamp(next);
+    setWidth(clamped);
+    saveWidth(clamped);
+  }, []);
+  return [width, update];
+}
+
+/** 左の欄の右端の境目。ドラッグか左右の矢印キーで幅を変え、ダブルクリックで元の幅に戻す。 */
+export function SidebarResizer({
+  width,
+  onResize,
+}: {
+  width: number;
+  onResize: (width: number) => void;
+}) {
+  const t = useT();
+  const drag = useRef<{ x: number; width: number } | null>(null);
+
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    drag.current = { x: event.clientX, width };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return;
+    onResize(drag.current.width + event.clientX - drag.current.x);
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowLeft: -KEY_STEP, ArrowRight: KEY_STEP }[event.key];
+    if (step === undefined) return;
+    event.preventDefault();
+    onResize(width + step);
+  };
+
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: 幅を変える境目は、値を持つ separator で表す。hr は焦点を受けられない
+    <div
+      className="sidebar-resizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={t("sidebar.resize")}
+      aria-valuemin={SIDEBAR_WIDTH.min}
+      aria-valuemax={SIDEBAR_WIDTH.max}
+      aria-valuenow={width}
+      tabIndex={0}
+      title={t("sidebar.resizeHint")}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={() => {
+        drag.current = null;
+      }}
+      onPointerCancel={() => {
+        drag.current = null;
+      }}
+      onDoubleClick={() => onResize(SIDEBAR_WIDTH.initial)}
+      onKeyDown={onKeyDown}
+    />
+  );
+}

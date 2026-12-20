@@ -14,12 +14,13 @@ body {
 
 .app {
   display: grid;
-  grid-template-columns: 18rem minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width, 18rem) minmax(0, 1fr);
   height: 100dvh;
 }
 
 /* 上の塊は動かさず、セッションの一覧だけを縦に送る */
 .sidebar {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -1325,8 +1326,36 @@ pre {
   margin-inline: auto;
 }
 
+/* 左の欄の右端に重ね、境目の線の上でつかめるようにする */
+.sidebar-resizer {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  z-index: 5;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.sidebar-resizer:hover,
+.sidebar-resizer:active,
+.sidebar-resizer:focus-visible {
+  background: linear-gradient(
+    to right,
+    transparent 3px,
+    var(--tako-color-brand) 3px 5px,
+    transparent 5px
+  );
+  outline: none;
+}
+
 /* 狭い画面では、一覧を上に、会話を下に並べる */
 @media (max-width: 767px) {
+  .sidebar-resizer {
+    display: none;
+  }
+
   .app {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);

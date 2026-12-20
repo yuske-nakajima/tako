@@ -39,6 +39,7 @@ One server runs per user. If it is already running, `tako` prints its URL.
 
 In the browser, start a session with a directory, or continue a session from the list, including ones started in a terminal.
 To start one, choose **+ New session**, or press Option + N (Alt + N) outside a text box. The + button on a group's header starts one in that directory.
+Drag the edge of the sidebar to change its width, and double-click the edge to reset it. The browser keeps the width.
 The first message is optional. If you do not choose a permission mode, Claude Code starts in `permissions.defaultMode` from your settings, and the page shows the mode Claude Code reports, including modes tako does not offer, such as `bypassPermissions`.
 Sessions keep running when you close the page.
 The list groups sessions by directory and shows each directory's git branch. Only the group of the open conversation is expanded; select a group's header to expand or collapse it.

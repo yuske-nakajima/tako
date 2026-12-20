@@ -17,6 +17,8 @@ export const ja: Dictionary = {
   "newSession.open": "＋ 新しいセッション",
   "newSession.inDirectory": "{name} で新しいセッションを始める",
   "dialog.close": "閉じる",
+  "sidebar.resize": "左の欄の幅",
+  "sidebar.resizeHint": "ドラッグで幅を変え、ダブルクリックで元に戻します",
   "newSession.directory": "ディレクトリー",
   "newSession.prompt": "最初の発言（省略可）",
   "newSession.promptPlaceholder": "⌘ + Enter で始める",

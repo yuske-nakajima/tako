@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { rpcCall } from "../shared/rpc-client.js";
 import type { SessionSummary } from "../shared/rpc-contract.js";
 import { useUnread } from "./activity.js";
@@ -9,6 +15,7 @@ import { SchedulesPane } from "./SchedulesPane.js";
 import { SessionList } from "./SessionList.js";
 import { SessionPane } from "./SessionPane.js";
 import { SetupNotice } from "./SetupNotice.js";
+import { SidebarResizer, useSidebarWidth } from "./SidebarResizer.js";
 import { TakoMark } from "./TakoMark.js";
 import { type ServerStatus, useServerStatus } from "./useServerStatus.js";
 import { useSessionLists } from "./useSessions.js";
@@ -129,6 +136,7 @@ function TakoApp() {
   const newSessionRef = useRef(newSession);
   newSessionRef.current = newSession;
   const canStart = connected && Boolean(executable);
+  const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
 
   // ⌘N はブラウザーが新しい窓に使い、ページに渡さないので、Option+N（Alt+N）で開く。
   // Mac の Option+N は ñ などを打つ合成のキーなので、文字を打つ欄の中では受けない
@@ -156,8 +164,12 @@ function TakoApp() {
   }, [connection]);
 
   return (
-    <div className="app">
+    <div
+      className="app"
+      style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}
+    >
       <aside className="sidebar">
+        <SidebarResizer width={sidebarWidth} onResize={setSidebarWidth} />
         <div className="sidebar-top">
           <header className="brand">
             <TakoMark waiting={!connected} highlight={connected} />

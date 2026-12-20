@@ -14,6 +14,8 @@ export const en = {
   "newSession.open": "+ New session",
   "newSession.inDirectory": "New session in {name}",
   "dialog.close": "Close",
+  "sidebar.resize": "Resize sidebar",
+  "sidebar.resizeHint": "Drag to resize. Double-click to reset.",
   "newSession.directory": "Directory",
   "newSession.prompt": "First message (optional)",
   "newSession.promptPlaceholder": "⌘ + Enter to start",
