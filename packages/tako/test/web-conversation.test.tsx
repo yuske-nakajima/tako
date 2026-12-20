@@ -608,6 +608,25 @@ describe("セッションの一覧", () => {
     expect(onStar).toHaveBeenLastCalledWith("p", false);
   });
 
+  it("★ を付けられなかったら理由を出す", async () => {
+    render(
+      <SessionList
+        open={[{ ...summary("a", null, "Here"), cwd: "/srv/a" }]}
+        past={[]}
+        selected="a"
+        onSelect={() => {}}
+        onResume={() => {}}
+        onStar={async () => {
+          throw new Error("Session not found");
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Star Here" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Session not found",
+    );
+  });
+
   it("Mac では ⌘K だけを受け、Ctrl+K は入力欄の操作に残す", () => {
     const platform = vi
       .spyOn(navigator, "platform", "get")

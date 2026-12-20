@@ -161,6 +161,7 @@ export function SessionList({
   const t = useT();
   const [filter, setFilter] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [starError, setStarError] = useState<string | null>(null);
   // 押して開け閉めしたまとまり。ほかは、開いている会話のまとまりだけを開く
   const [toggled, setToggled] = useState<Map<string, boolean>>(new Map());
   const search = useRef<HTMLInputElement>(null);
@@ -247,7 +248,19 @@ export function SessionList({
         ((next) => onRename(item.session.id, next))
       }
       onRenaming={(value) => setRenaming(value ? item.session.id : null)}
-      onStar={onStar && ((value) => onStar(item.session.id, value))}
+      onStar={
+        onStar &&
+        (async (value) => {
+          setStarError(null);
+          try {
+            await onStar(item.session.id, value);
+          } catch (reason) {
+            setStarError(
+              reason instanceof Error ? reason.message : String(reason),
+            );
+          }
+        })
+      }
     />
   );
 
@@ -270,6 +283,11 @@ export function SessionList({
           {shortcutLabel()}
         </span>
       </div>
+      {starError && (
+        <p className="error" role="alert">
+          {starError}
+        </p>
+      )}
       {starredRows.length > 0 && (
         <section className="starred" aria-labelledby="sessions-starred">
           <h3 id="sessions-starred">★ {t("sessions.starred")}</h3>

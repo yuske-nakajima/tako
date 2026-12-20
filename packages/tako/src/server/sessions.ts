@@ -265,6 +265,8 @@ export class SessionManager {
    */
   readonly #closedSeq = new Map<string, number>();
   #starred = new Set<string>();
+  /** ★ の付け外しを 1 つずつ流す。記録を確かめる間に届いた逆の操作を落とさない。 */
+  #starring: Promise<void> = Promise.resolve();
   /** セッションの id ごとの、プロセスを起動した回数。閉じて再開しても数え続ける。 */
   readonly #launches = new Map<string, number>();
   readonly #closeListeners = new Set<
@@ -1018,6 +1020,40 @@ export class SessionManager {
     } catch (error) {
       this.#options.logError(error);
     }
+    // 古くて一覧の上限から外れた ★ も、外せるように一覧に出す
+    const listedIds = new Set([
+      ...open.map((session) => session.id),
+      ...past.map((session) => session.id),
+    ]);
+    const missing = [...this.#starred].filter((id) => !listedIds.has(id));
+    if (missing.length > 0) {
+      const found = await Promise.all(
+        missing.map(async (id) => {
+          try {
+            return { id, info: await this.#options.sdk.findSession(id) };
+          } catch (error) {
+            this.#options.logError(error);
+            return { id, info: undefined };
+          }
+        }),
+      );
+      let removed = false;
+      for (const { id, info } of found) {
+        if (info)
+          past.push({
+            id: info.sessionId,
+            cwd: info.cwd,
+            title: info.summary,
+            lastModified: info.lastModified,
+          });
+        else if (info === null) {
+          // claude の記録が消えたセッションの ★ は、押して外せないので捨てる
+          this.#starred.delete(id);
+          removed = true;
+        }
+      }
+      if (removed) void this.#save();
+    }
     const cwds = new Set([
       ...open.map((session) => session.cwd),
       ...past.flatMap((session) => (session.cwd ? [session.cwd] : [])),
@@ -1034,18 +1070,22 @@ export class SessionManager {
    * ★ を付け外しする。開いていないセッションにも付けられるので、付けるときは claude の記録で
    * あるかを確かめる。外すのは、記録が消えたセッションでもできる。
    */
-  async star(sessionId: string, starred: boolean): Promise<void> {
-    if (starred === this.#starred.has(sessionId)) return;
-    if (
-      starred &&
-      !this.#sessions.has(sessionId) &&
-      !(await this.#options.sdk.findSession(sessionId))
-    )
-      throw notFound();
-    if (starred) this.#starred.add(sessionId);
-    else this.#starred.delete(sessionId);
-    this.#options.publish({ type: "sessions" });
-    await this.#save();
+  star(sessionId: string, starred: boolean): Promise<void> {
+    const change = this.#starring.then(async () => {
+      if (starred === this.#starred.has(sessionId)) return;
+      if (
+        starred &&
+        !this.#sessions.has(sessionId) &&
+        !(await this.#options.sdk.findSession(sessionId))
+      )
+        throw notFound();
+      if (starred) this.#starred.add(sessionId);
+      else this.#starred.delete(sessionId);
+      this.#options.publish({ type: "sessions" });
+      await this.#save();
+    });
+    this.#starring = change.catch(() => {});
+    return change;
   }
 
   /** すべてのプロセスを止める。記録は残すので、次の起動で止まったセッションとして並ぶ。 */

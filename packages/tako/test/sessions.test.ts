@@ -1130,6 +1130,36 @@ describe("名前、状態、コマンド", () => {
     expect(events.at(-1)).toEqual({ type: "sessions" });
   });
 
+  it("一覧の上限から外れた ★ も一覧に出し、記録の消えた ★ は捨てる", async () => {
+    const old = {
+      sessionId: "old-1",
+      summary: "Old",
+      lastModified: 1,
+      cwd: directory,
+    };
+    const newer = Array.from({ length: 60 }, (_, index) => ({
+      sessionId: `new-${index}`,
+      summary: "New",
+      lastModified: 100 + index,
+      cwd: directory,
+    }));
+    sdk.sessions = [...newer, old, { ...old, sessionId: "gone-1" }];
+    await manager.star("old-1", true);
+    await manager.star("gone-1", true);
+    sdk.sessions = sdk.sessions.filter((item) => item.sessionId !== "gone-1");
+    const listed = await manager.list();
+    expect(listed.past.map((item) => item.id)).toContain("old-1");
+    expect(listed.starred).toEqual(["old-1"]);
+  });
+
+  it("★ の付け外しは頼んだ順に効く", async () => {
+    sdk.sessions = [
+      { sessionId: "p", summary: "x", lastModified: 1, cwd: directory },
+    ];
+    await Promise.all([manager.star("p", true), manager.star("p", false)]);
+    expect((await manager.list()).starred).toEqual([]);
+  });
+
   it("一覧に、出てくる cwd ごとのブランチを付ける", async () => {
     await start();
     await mkdir(path.join(directory, ".git"));
