@@ -164,7 +164,7 @@ export function SessionList({
   onStar?: (sessionId: string, starred: boolean) => Promise<void> | void;
   /** そのディレクトリーで新しいセッションを始める。 */
   onNew?: (cwd: string) => void;
-  /** 検索の欄の文字。渡すと、欄の文字を持ち主が持つ。 */
+  /** 検索の欄の文字。渡すと、開いたときと、この値が外から変わったときに欄へ入れる。 */
   filter?: string;
   /** 検索の欄の文字が変わるたびに呼ぶ。 */
   onFilterChange?: (filter: string) => void;
@@ -172,12 +172,21 @@ export function SessionList({
   hrefFor?: (sessionId: string) => string;
 }) {
   const t = useT();
-  const [ownFilter, setOwnFilter] = useState("");
-  const filter = controlledFilter ?? ownFilter;
+  // 欄の文字はここで持ち、持ち主へは知らせるだけにする。持ち主が URL に書くのを待たずに打てる
+  const [filter, setOwnFilter] = useState(controlledFilter ?? "");
+  const sent = useRef(controlledFilter ?? "");
   const setFilter = (next: string) => {
     setOwnFilter(next);
+    sent.current = next;
     onFilterChange?.(next);
   };
+  // 戻る・進むなど、ここで打った文字でない値が届いたら、欄をそれに合わせる
+  useEffect(() => {
+    if (controlledFilter === undefined || controlledFilter === sent.current)
+      return;
+    sent.current = controlledFilter;
+    setOwnFilter(controlledFilter);
+  }, [controlledFilter]);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [starError, setStarError] = useState<string | null>(null);
   // 押して開け閉めしたまとまり。ほかは、開いている会話のまとまりだけを開く

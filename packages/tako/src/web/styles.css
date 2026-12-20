@@ -216,6 +216,17 @@ button.small {
   border-radius: var(--tako-radius-sm);
 }
 
+/* 画面を移るリンクは、行や入口のボタンと同じ見た目にする */
+a.session-item,
+a.starred-item,
+a.nav-item {
+  box-sizing: border-box;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--tako-radius-md);
+  cursor: pointer;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

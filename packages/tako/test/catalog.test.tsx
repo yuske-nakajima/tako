@@ -135,7 +135,14 @@ describe("カタログの見本", () => {
       target: { value: "/srv/a" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    // 履歴に積んだダイアログは、戻る操作で閉じる。jsdom は popstate を非同期に送る
+    await act(async () => {
+      const popped = new Promise((resolve) =>
+        window.addEventListener("popstate", resolve, { once: true }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await popped;
+    });
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(newButton);
     await act(async () => release());
@@ -146,17 +153,22 @@ describe("カタログの見本", () => {
     expect(window.location.pathname).toBe("/");
   });
 
-  it("一覧の検索の文字を URL の ?q= から読み、打つたびに書く", async () => {
+  it("一覧の検索の文字を URL の ?q= から読み、打ち終えてから書く", async () => {
     window.history.replaceState(null, "", "/?q=hello");
     show("App", "Idle session");
     const search = (await screen.findByLabelText(
       "Search sessions",
     )) as HTMLInputElement;
     expect(search.value).toBe("hello");
+    const query = () => new URLSearchParams(window.location.search).get("q");
+    fireEvent.change(search, { target: { value: "ta" } });
     fireEvent.change(search, { target: { value: "tako" } });
-    expect(new URLSearchParams(window.location.search).get("q")).toBe("tako");
+    expect(search.value).toBe("tako");
+    expect(query()).toBe("hello");
+    await waitFor(() => expect(query()).toBe("tako"));
+    expect(search.value).toBe("tako");
     fireEvent.change(search, { target: { value: "" } });
-    expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
+    await waitFor(() => expect(query()).toBeNull());
     window.history.replaceState(null, "", "/");
   });
 

@@ -40,6 +40,8 @@ function statusText(status: ServerStatus, t: Translate): string {
   }
 }
 
+const FILTER_DELAY_MS = 300;
+
 /** ページの題名。会話の画面では、その会話の題名にする。 */
 function pageTitle(
   page: Page,
@@ -162,16 +164,33 @@ function TakoApp() {
   // 開くたびに増やす。始めている間に閉じたり開き直したりしたダイアログに、前の開始の結果を効かせない
   const dialogOpening = useRef(0);
   const dialogOpen = useRef(newCwd !== null);
+  // このページで履歴に積んだダイアログか。積んだものは、閉じるときに履歴から戻して外す
+  const dialogPushed = useRef(false);
   if (newCwd !== null && !dialogOpen.current) dialogOpening.current += 1;
+  if (newCwd === null) dialogPushed.current = false;
   dialogOpen.current = newCwd !== null;
   const openNewSession = useCallback((cwd: string) => {
-    updateLocation({ params: { new: cwd } });
+    if (updateLocation({ params: { new: cwd } })) dialogPushed.current = true;
   }, []);
-  const closeNewSession = () =>
-    updateLocation({ params: { new: null } }, { replace: true });
+  const closeNewSession = () => {
+    if (dialogPushed.current) {
+      dialogPushed.current = false;
+      window.history.back();
+    } else updateLocation({ params: { new: null } }, { replace: true });
+  };
   const canStart = connected && Boolean(executable);
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
   const filter = place.params.get("q") ?? "";
+  // 打つたびに URL を書き換えると、ブラウザーが履歴の操作の回数を制限するので、打ち終えてから書く
+  const filterTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const writeFilter = useCallback((next: string) => {
+    clearTimeout(filterTimer.current);
+    filterTimer.current = setTimeout(
+      () => updateLocation({ params: { q: next || null } }, { replace: true }),
+      FILTER_DELAY_MS,
+    );
+  }, []);
+  useEffect(() => () => clearTimeout(filterTimer.current), []);
   const title = pageTitle(route, lists, t);
   useEffect(() => {
     document.title = title ? `${title} · tako` : "tako";
@@ -255,6 +274,7 @@ function TakoApp() {
               if (!dialogOpen.current || dialogOpening.current !== opened)
                 return;
               // ダイアログの履歴を、始めたセッションの画面に置き換える
+              dialogPushed.current = false;
               navigate({ view: "session", sessionId }, { replace: true });
             }}
           />
@@ -278,9 +298,7 @@ function TakoApp() {
             }}
             onNew={canStart ? openNewSession : undefined}
             filter={filter}
-            onFilterChange={(next) =>
-              updateLocation({ params: { q: next || null } }, { replace: true })
-            }
+            onFilterChange={writeFilter}
             hrefFor={(sessionId) =>
               hrefFor({ view: "session", sessionId }, place.params)
             }

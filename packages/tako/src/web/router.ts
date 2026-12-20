@@ -75,11 +75,12 @@ export function hrefFor(page: Page, from: URLSearchParams): string {
 /**
  * URL を書き換える。page を渡すと画面を移り、引き継がない検索の部分を落とす。
  * params の値が null の名前は消す。replace なら履歴を増やさない。
+ * @returns 履歴に積んだら true。置き換えたとき、変わらないとき、ブラウザーが断ったときは false
  */
 export function updateLocation(
   change: { page?: Page; params?: Record<string, string | null> },
   options: { replace?: boolean } = {},
-) {
+): boolean {
   const now = currentPlace();
   const params = change.page
     ? new URLSearchParams(hrefFor(change.page, now.params).split("?")[1])
@@ -89,11 +90,17 @@ export function updateLocation(
     else params.set(name, value);
   const next = urlOf(pagePath(change.page ?? now.page), params);
   const before = `${window.location.pathname}${window.location.search}`;
-  if (next === before && !window.location.hash) return;
-  if (options.replace || next === before)
-    window.history.replaceState(null, "", next);
-  else window.history.pushState(null, "", next);
+  if (next === before && !window.location.hash) return false;
+  const push = !options.replace && next !== before;
+  try {
+    if (push) window.history.pushState(null, "", next);
+    else window.history.replaceState(null, "", next);
+  } catch {
+    // Safari は短い間に履歴を操作しすぎると SecurityError を投げる。URL を変えずに今の画面を続ける
+    return false;
+  }
   window.dispatchEvent(new Event(CHANGE_EVENT));
+  return push;
 }
 
 /** hash に場所を持っていた URL（#/session/<ID>、#/schedules）を、パスの URL に置き換える。 */

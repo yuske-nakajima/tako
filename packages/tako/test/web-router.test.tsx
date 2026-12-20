@@ -131,6 +131,20 @@ describe("URL で動く画面", () => {
     expect(screen.getByRole("dialog", { name: "New session" })).toBeDefined();
     await goBack();
     expect(screen.queryByRole("dialog")).toBeNull();
+
+    // 積んだダイアログを閉じるボタンで閉じると、履歴からも外れる
+    const before = window.history.length;
+    fireEvent.click(screen.getByRole("button", { name: "+ New session" }));
+    expect(window.history.length).toBe(before);
+    await act(async () => {
+      const popped = new Promise((resolve) =>
+        window.addEventListener("popstate", resolve, { once: true }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await popped;
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(window.location.search).not.toContain("new=");
   });
 
   it("開いていないセッションの URL では、tako で続けるボタンを出す", async () => {
