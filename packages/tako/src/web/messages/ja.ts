@@ -32,6 +32,7 @@ export const ja: Dictionary = {
   "sessions.starred": "スター付き",
   "sessions.star": "{title} にスターを付ける",
   "sessions.unstar": "{title} のスターを外す",
+  "sessions.starMissing": "Claude Code の履歴に見つかりません",
   "sessions.noMatch": "当てはまるセッションはありません。",
   "sessions.unknownCwd": "ディレクトリーが不明",
   "sessions.groupCount": "{count} 件",

@@ -596,7 +596,7 @@ describe("セッションの一覧", () => {
       within(starred)
         .getAllByRole("button", { pressed: true })
         .map((button) => button.getAttribute("aria-label")),
-    ).toEqual(["Unstar Migration"]);
+    ).toEqual(["Unstar Migration", "Unstar gone"]);
     expect(within(starred).getByText("Not open · b")).toBeDefined();
     fireEvent.click(
       within(starred).getByRole("button", { name: /^Migration/ }),
@@ -606,6 +606,29 @@ describe("セッションの一覧", () => {
       within(starred).getByRole("button", { name: "Unstar Migration" }),
     );
     expect(onStar).toHaveBeenLastCalledWith("p", false);
+  });
+
+  it("履歴に見つからない ★ も、外せるように出す", () => {
+    const onStar = vi.fn();
+    render(
+      <SessionList
+        open={[]}
+        past={[]}
+        starred={["lost-id"]}
+        selected={null}
+        onSelect={() => {}}
+        onResume={() => {}}
+        onStar={onStar}
+      />,
+    );
+    const starred = screen.getByRole("region", { name: /Starred/ });
+    expect(
+      within(starred).getByText("Not found in Claude Code's history"),
+    ).toBeDefined();
+    fireEvent.click(
+      within(starred).getByRole("button", { name: "Unstar lost-id" }),
+    );
+    expect(onStar).toHaveBeenCalledWith("lost-id", false);
   });
 
   it("★ を付けられなかったら理由を出す", async () => {

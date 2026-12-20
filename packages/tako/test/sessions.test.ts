@@ -8,7 +8,7 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionManager } from "../src/server/sessions.js";
 import { SHELL_OUTPUT_LIMIT, type ShellHandlers } from "../src/server/shell.js";
 import type { ServerEvent } from "../src/shared/rpc-contract.js";
@@ -1163,6 +1163,10 @@ describe("名前、状態、コマンド", () => {
     expect(ids).not.toContain("run-1");
     expect(ids).not.toContain("gone-1");
     expect(listed.starred).toEqual(["old-1", "gone-1", "run-1"]);
+    // 見つからなかった ★ は、一覧を読み直すたびには探さない
+    const find = vi.spyOn(sdk, "findSession");
+    await manager.list();
+    expect(find.mock.calls.map(([id]) => id)).toEqual(["old-1"]);
   });
 
   it("★ の付け外しは頼んだ順に効く", async () => {

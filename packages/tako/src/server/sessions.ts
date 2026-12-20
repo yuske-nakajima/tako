@@ -265,6 +265,8 @@ export class SessionManager {
    */
   readonly #closedSeq = new Map<string, number>();
   #starred = new Set<string>();
+  /** claude の記録で見つからなかった ★。一覧を読むたびに探し直さない。付け直すと探し直す。 */
+  readonly #starMisses = new Set<string>();
   /** ★ の付け外しを 1 つずつ流す。記録を確かめる間に届いた逆の操作を落とさない。 */
   #starring: Promise<void> = Promise.resolve();
   /** セッションの id ごとの、プロセスを起動した回数。閉じて再開しても数え続ける。 */
@@ -1022,18 +1024,24 @@ export class SessionManager {
       this.#options.logError(error);
     }
     // 古くて一覧の上限から外れた ★ も、外せるように一覧に出す。
-    // 見つからない ★ は、記録を一時的に読めないだけのこともあるので消さずに残す
+    // 見つからない ★ は、記録を一時的に読めないだけのこともあるので消さずに残し、
+    // 画面は見つからないものとして外せるように出す
     const shown = new Set([
       ...open.map((session) => session.id),
       ...past.map((session) => session.id),
       ...listed,
     ]);
-    const missing = [...this.#starred].filter((id) => !shown.has(id));
+    const missing = [...this.#starred].filter(
+      (id) => !shown.has(id) && !this.#starMisses.has(id),
+    );
     const found = await Promise.all(
       missing.map(async (id) => {
         try {
-          return await this.#options.sdk.findSession(id);
+          const info = await this.#options.sdk.findSession(id);
+          if (!info) this.#starMisses.add(id);
+          return info;
         } catch (error) {
+          this.#starMisses.add(id);
           this.#options.logError(error);
           return null;
         }
@@ -1072,6 +1080,7 @@ export class SessionManager {
         !(await this.#options.sdk.findSession(sessionId))
       )
         throw notFound();
+      this.#starMisses.delete(sessionId);
       if (starred) this.#starred.add(sessionId);
       else this.#starred.delete(sessionId);
       this.#options.publish({ type: "sessions" });

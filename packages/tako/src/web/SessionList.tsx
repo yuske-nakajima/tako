@@ -184,11 +184,17 @@ export function SessionList({
     for (const session of group.idle)
       rows.set(session.id, { kind: "idle", session });
   }
-  // 一覧にない ★ は、記録が消えたか絞り込みに当たらないので出さない
+  // 絞り込みに当たらない ★ は出さない。どの一覧にもない ★ は、外せるよう見つからないものとして出す
+  const known = new Set([
+    ...open.map((session) => session.id),
+    ...past.map((session) => session.id),
+    ...recent.map((session) => session.id),
+  ]);
   const starredRows = starred.flatMap((id) => {
     const row = rows.get(id);
     return row ? [row] : [];
   });
+  const lostStars = searching ? [] : starred.filter((id) => !known.has(id));
 
   // 別の会話を開いたら、そのまとまりは閉じていても開く
   useEffect(() => {
@@ -226,6 +232,15 @@ export function SessionList({
       (selectedKey === null
         ? group.open.length > 0
         : group.key === selectedKey));
+
+  const unstarLost = async (id: string) => {
+    setStarError(null);
+    try {
+      await onStar?.(id, false);
+    } catch (reason) {
+      setStarError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
 
   const row = (item: RowSession, place: "starred" | "group") => (
     <SessionRow
@@ -288,10 +303,35 @@ export function SessionList({
           {starError}
         </p>
       )}
-      {starredRows.length > 0 && (
+      {starredRows.length + lostStars.length > 0 && (
         <section className="starred" aria-labelledby="sessions-starred">
           <h3 id="sessions-starred">★ {t("sessions.starred")}</h3>
-          <ul>{starredRows.map((item) => row(item, "starred"))}</ul>
+          <ul>
+            {starredRows.map((item) => row(item, "starred"))}
+            {lostStars.map((id) => (
+              <li key={`lost:${id}`} className="session-entry">
+                <span className="session-item session-idle">
+                  <span className="session-title">{id}</span>
+                  <span className="session-meta">
+                    {t("sessions.starMissing")}
+                  </span>
+                </span>
+                {onStar && (
+                  <span className="session-actions">
+                    <button
+                      type="button"
+                      className="small session-action star-button"
+                      aria-pressed={true}
+                      aria-label={t("sessions.unstar", { title: id })}
+                      onClick={() => void unstarLost(id)}
+                    >
+                      ★
+                    </button>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
         </section>
       )}
       {groups.length === 0 ? (

@@ -29,6 +29,7 @@ export const en = {
   "sessions.starred": "Starred",
   "sessions.star": "Star {title}",
   "sessions.unstar": "Unstar {title}",
+  "sessions.starMissing": "Not found in Claude Code's history",
   "sessions.noMatch": "No sessions match.",
   "sessions.unknownCwd": "Unknown directory",
   "sessions.groupCount": "{count} sessions",
