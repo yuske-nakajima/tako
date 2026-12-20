@@ -27,7 +27,7 @@ import {
 } from "../src/web/i18n.js";
 import { PermissionPrompt } from "../src/web/PermissionPrompt.js";
 import { useRecentlyClosed } from "../src/web/recent.js";
-import { filterSessions, SessionList } from "../src/web/SessionList.js";
+import { groupSessions, SessionList } from "../src/web/SessionList.js";
 
 afterEach(() => {
   cleanup();
@@ -452,45 +452,106 @@ describe("枝の一覧", () => {
 });
 
 describe("セッションの一覧", () => {
-  it("題名かパスで絞り込み、同じ cwd のものを先に並べる", () => {
+  it("cwd ごとにまとめ、開いているまとまりを先に、ほかを新しい順に並べる", () => {
+    const groups = groupSessions({
+      open: [summary("o1", null, "Open one")],
+      past: [
+        { id: "1", title: "Fix login", cwd: "/srv/b", lastModified: 3 },
+        { id: "2", title: "Docs", cwd: "/srv/c", lastModified: 5 },
+        {
+          id: "o1",
+          title: "Open one",
+          cwd: summary("o1", null).cwd,
+          lastModified: 9,
+        },
+        { id: "3", title: "Terminal", cwd: null, lastModified: 1 },
+      ],
+      recent: [{ id: "r1", title: "Closed", cwd: "/srv/b" }],
+      branches: { "/srv/b": "feat/login" },
+    });
+    expect(
+      groups.map((group) => [
+        group.key,
+        group.branch,
+        [...group.open, ...group.idle].map((item) => item.id),
+      ]),
+    ).toEqual([
+      [summary("o1", null).cwd, null, ["o1"]],
+      ["/srv/b", "feat/login", ["r1", "1"]],
+      ["/srv/c", null, ["2"]],
+      ["", null, ["3"]],
+    ]);
+  });
+
+  it("題名、パス、ブランチで絞り込み、当てはまらないまとまりを出さない", () => {
     const past = [
       { id: "1", title: "Fix login", cwd: "/srv/b", lastModified: 3 },
       { id: "2", title: "Docs", cwd: "/srv/a", lastModified: 2 },
       { id: "3", title: "Login page", cwd: "/srv/a", lastModified: 1 },
     ];
-    expect(filterSessions(past, "", "/srv/a").map((item) => item.id)).toEqual([
-      "2",
-      "3",
-      "1",
-    ]);
-    expect(filterSessions(past, "login", null).map((item) => item.id)).toEqual([
-      "1",
-      "3",
-    ]);
-    expect(filterSessions(past, "SRV/B", null).map((item) => item.id)).toEqual([
-      "1",
-    ]);
+    const ids = (filter: string) =>
+      groupSessions({
+        open: [],
+        past,
+        branches: { "/srv/a": "feat/docs" },
+        filter,
+      }).flatMap((group) => group.idle.map((item) => item.id));
+    expect(ids("LOGIN")).toEqual(["1", "3"]);
+    expect(ids("srv/b")).toEqual(["1"]);
+    expect(ids("feat/docs")).toEqual(["2", "3"]);
   });
 
-  it("最近閉じた会話を出し、押すと開き直す。開いているものは出さない", () => {
+  it("開いている会話のまとまりだけを開き、ほかは見出しの丸で様子を示す", () => {
     const onResume = vi.fn();
     render(
       <SessionList
-        open={[summary("open-1", null, "Open one")]}
-        past={[]}
-        recent={[
-          { id: "closed-1", title: "Closed one", cwd: "/srv/a" },
-          { id: "open-1", title: "Open one", cwd: "/srv/a" },
+        open={[
+          { ...summary("a", null, "Here"), cwd: "/srv/a" },
+          { ...summary("b", null, "Asks"), cwd: "/srv/b", waiting: true },
         ]}
-        selected={null}
+        past={[]}
+        recent={[{ id: "c", title: "Closed one", cwd: "/srv/a" }]}
+        branches={{ "/srv/a": "main", "/srv/b": "feat/x" }}
+        selected="a"
         onSelect={() => {}}
         onResume={onResume}
       />,
     );
-    const recent = screen.getByRole("list", { name: "Recently closed" });
-    expect(within(recent).getAllByRole("button")).toHaveLength(1);
-    fireEvent.click(within(recent).getByRole("button", { name: /Closed one/ }));
-    expect(onResume).toHaveBeenCalledWith("closed-1");
+    const here = screen.getByRole("button", { name: /^a\b/ });
+    const other = screen.getByRole("button", { name: /^b\b/ });
+    expect(here.getAttribute("aria-expanded")).toBe("true");
+    expect(within(here).getByText("main")).toBeDefined();
+    expect(other.getAttribute("aria-expanded")).toBe("false");
+    expect(other.dataset.activity).toBe("waiting");
+    expect(screen.queryByRole("button", { name: /^Asks/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Closed one/ }));
+    expect(onResume).toHaveBeenCalledWith("c");
+    fireEvent.click(other);
+    expect(screen.getByRole("button", { name: /^Asks/ })).toBeDefined();
+    fireEvent.click(here);
+    expect(screen.queryByRole("button", { name: /^Here/ })).toBeNull();
+  });
+
+  it("⌘K で検索の欄に移り、当てはまるまとまりを開き、Esc で戻す", () => {
+    render(
+      <SessionList
+        open={[{ ...summary("a", null, "Here"), cwd: "/srv/a" }]}
+        past={[{ id: "p", title: "Migration", cwd: "/srv/b", lastModified: 1 }]}
+        selected="a"
+        onSelect={() => {}}
+        onResume={() => {}}
+      />,
+    );
+    const search = screen.getByLabelText("Search sessions");
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(document.activeElement).toBe(search);
+    fireEvent.change(search, { target: { value: "migra" } });
+    expect(screen.getByRole("button", { name: /^Migration/ })).toBeDefined();
+    expect(screen.queryByRole("button", { name: /^Here/ })).toBeNull();
+    fireEvent.change(search, { target: { value: "nothing" } });
+    expect(screen.getByText("No sessions match.")).toBeDefined();
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(screen.getByRole("button", { name: /^Here/ })).toBeDefined();
   });
 
   it("閉じた会話は 5 件まで覚え、読み直しても残る", () => {

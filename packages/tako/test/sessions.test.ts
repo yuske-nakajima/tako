@@ -1,4 +1,11 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -1104,6 +1111,18 @@ describe("始め方と許可のモード", () => {
 });
 
 describe("名前、状態、コマンド", () => {
+  it("一覧に、出てくる cwd ごとのブランチを付ける", async () => {
+    await start();
+    await mkdir(path.join(directory, ".git"));
+    await writeFile(
+      path.join(directory, ".git", "HEAD"),
+      "ref: refs/heads/feat/list\n",
+    );
+    expect((await manager.list()).branches).toEqual({
+      [directory]: "feat/list",
+    });
+  });
+
   it("名前を変えると一覧に出し、発言を送ったセッションは claude の記録の名前も変える", async () => {
     const { sessionId } = await start();
     sdk.recorded.add(sessionId);

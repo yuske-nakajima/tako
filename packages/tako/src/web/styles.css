@@ -287,17 +287,6 @@ pre {
   list-style: none;
 }
 
-.session-filter {
-  margin-bottom: var(--tako-space-sm);
-}
-
-.session-list summary {
-  margin-bottom: var(--tako-space-sm);
-  font-size: var(--tako-font-size-sm);
-  color: var(--tako-color-text-muted);
-  cursor: pointer;
-}
-
 /* 一覧の行と、画面を切り替える行は同じ形にする */
 .session-item,
 .nav-item {
@@ -365,23 +354,27 @@ pre {
   border-radius: var(--tako-radius-full);
 }
 
-.session-item[data-activity="working"] .status-dot {
+.session-item[data-activity="working"] .status-dot,
+.group-header[data-activity="working"] .status-dot {
   background: var(--tako-color-warning);
   border-color: var(--tako-color-warning);
   animation: status-pulse var(--tako-duration-loop) ease-in-out infinite;
 }
 
-.session-item[data-activity="waiting"] .status-dot {
+.session-item[data-activity="waiting"] .status-dot,
+.group-header[data-activity="waiting"] .status-dot {
   background: var(--tako-color-danger);
   border-color: var(--tako-color-danger);
 }
 
-.session-item[data-activity="done"] .status-dot {
+.session-item[data-activity="done"] .status-dot,
+.group-header[data-activity="done"] .status-dot {
   background: var(--tako-color-success);
   border-color: var(--tako-color-success);
 }
 
-.session-item[data-activity="idle"] .status-dot {
+.session-item[data-activity="idle"] .status-dot,
+.group-header[data-activity="idle"] .status-dot {
   border-color: var(--tako-color-success);
 }
 
@@ -389,6 +382,113 @@ pre {
   50% {
     opacity: 0.35;
   }
+}
+
+.session-search {
+  position: relative;
+  display: block;
+}
+
+.session-search input {
+  width: 100%;
+  padding-right: 4rem;
+}
+
+.session-search .shortcut {
+  position: absolute;
+  top: 50%;
+  right: var(--tako-space-sm);
+  transform: translateY(-50%);
+  padding: 0 var(--tako-space-xs);
+  font-family: var(--tako-font-mono);
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-text-muted);
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-sm);
+  pointer-events: none;
+}
+
+.session-list .session-groups {
+  gap: var(--tako-space-sm);
+}
+
+/* まとまりの見出しは、ディレクトリーの名前と git のブランチの 2 行にする */
+.group-header {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: var(--tako-space-xs) var(--tako-space-sm);
+  text-align: start;
+  background: transparent;
+  border: 1px solid transparent;
+  font-weight: var(--tako-font-weight-regular);
+}
+
+.group-header:hover {
+  background: var(--tako-color-background);
+}
+
+.group-line {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.group-line::before {
+  content: "▸";
+  flex: none;
+  width: 1em;
+  color: var(--tako-color-text-muted);
+  transition: transform var(--tako-duration-short) ease;
+}
+
+.group-header[aria-expanded="true"] .group-line::before {
+  transform: rotate(90deg);
+}
+
+.group-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--tako-font-weight-medium);
+}
+
+.group-header[data-current] .group-name {
+  color: var(--tako-color-brand);
+}
+
+.group-count {
+  flex: none;
+  margin-left: var(--tako-space-sm);
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-text-muted);
+}
+
+.group-branch {
+  overflow: hidden;
+  padding-left: calc(1em + 0.625rem + var(--tako-space-sm));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--tako-font-mono);
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-text-muted);
+}
+
+/* 開いていないまとまりには丸の場所だけを残し、名前の位置をそろえる */
+.group-header:not([data-activity]) .status-dot {
+  visibility: hidden;
+}
+
+.session-group > ul {
+  margin-top: var(--tako-space-xs);
+  padding-left: var(--tako-space-md);
+}
+
+.session-idle .session-title {
+  color: var(--tako-color-text-muted);
+  font-weight: var(--tako-font-weight-regular);
 }
 
 /* 名前を変えるボタンは、行に触れている間だけ出す */

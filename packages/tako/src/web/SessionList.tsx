@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PastSession, SessionSummary } from "../shared/rpc-contract.js";
 import { type Activity, activityOf } from "./activity.js";
 import { type MessageKey, useT } from "./i18n.js";
@@ -13,32 +13,122 @@ const ACTIVITY_LABEL = {
   stopped: "session.stopped",
 } as const satisfies Record<Activity, MessageKey>;
 
-/** 題名かパスに filter を含むものを残し、cwd が同じものを先に並べる。 */
-export function filterSessions<T extends { title: string; cwd: string | null }>(
-  sessions: T[],
-  filter: string,
-  cwd: string | null,
-): T[] {
-  const needle = filter.trim().toLowerCase();
-  const matched = needle
-    ? sessions.filter(
-        (session) =>
-          session.title.toLowerCase().includes(needle) ||
-          (session.cwd ?? "").toLowerCase().includes(needle),
-      )
-    : sessions;
-  if (!cwd) return matched;
-  return [
-    ...matched.filter((session) => session.cwd === cwd),
-    ...matched.filter((session) => session.cwd !== cwd),
-  ];
+/** まとまりの丸に出す、急ぐ順。 */
+const URGENCY: Activity[] = ["waiting", "working", "done", "idle", "stopped"];
+
+/** tako で開いていないセッション。最近閉じた会話と、ターミナルなどで始めたもの。 */
+export interface IdleSession {
+  id: string;
+  title: string;
+  cwd: string | null;
 }
 
-/** tako で開いたセッション、最近閉じた会話、ターミナルなどで始めたセッションの一覧。 */
+/** 同じ cwd のセッションのまとまり。 */
+export interface SessionGroup {
+  /** cwd。cwd のわからない過去のセッションは空文字にまとめる。 */
+  key: string;
+  cwd: string | null;
+  branch: string | null;
+  open: SessionSummary[];
+  idle: IdleSession[];
+  /** 開いているセッションのうち、いちばん急ぐ様子。開いているものがなければ null。 */
+  activity: Activity | null;
+}
+
+function baseName(cwd: string): string {
+  return cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd;
+}
+
+/**
+ * セッションを cwd ごとにまとめる。開いているセッションのあるまとまりを、一覧の順のまま先に並べ、
+ * ほかは最近閉じた会話、過去のセッションの新しい順に並べる。
+ * filter は題名、パス、ブランチに含まれる文字で絞り、当てはまるもののないまとまりは出さない。
+ */
+export function groupSessions({
+  open,
+  past,
+  recent = [],
+  branches = {},
+  unread = new Set(),
+  filter = "",
+}: {
+  open: SessionSummary[];
+  past: PastSession[];
+  recent?: ClosedSession[];
+  branches?: Record<string, string | null>;
+  unread?: Set<string>;
+  filter?: string;
+}): SessionGroup[] {
+  const needle = filter.trim().toLowerCase();
+  const matches = (session: { title: string; cwd: string | null }) => {
+    if (!needle) return true;
+    const branch = session.cwd ? (branches[session.cwd] ?? "") : "";
+    return [session.title, session.cwd ?? "", branch].some((text) =>
+      text.toLowerCase().includes(needle),
+    );
+  };
+  const groups = new Map<string, SessionGroup & { rank: number }>();
+  const groupOf = (cwd: string | null, rank: number) => {
+    const key = cwd ?? "";
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        key,
+        cwd,
+        branch: cwd ? (branches[cwd] ?? null) : null,
+        open: [],
+        idle: [],
+        activity: null,
+        rank,
+      };
+      groups.set(key, group);
+    }
+    group.rank = Math.max(group.rank, rank);
+    return group;
+  };
+  const seen = new Set<string>();
+  // 開いているまとまりは一覧の順で先に、ほかは新しい順に並べる
+  open.forEach((session, index) => {
+    seen.add(session.id);
+    if (!matches(session)) return;
+    const group = groupOf(session.cwd, Number.MAX_SAFE_INTEGER - index);
+    group.open.push(session);
+    const activity = activityOf(session, unread.has(session.id));
+    if (
+      group.activity === null ||
+      URGENCY.indexOf(activity) < URGENCY.indexOf(group.activity)
+    )
+      group.activity = activity;
+  });
+  // 最近閉じた会話は時刻を持たないので、過去のセッションより新しいものとして並べる
+  const idle = [
+    ...recent.map((session, index) => ({
+      session,
+      rank: Number.MAX_SAFE_INTEGER / 2 - index,
+    })),
+    ...past.map((session) => ({ session, rank: session.lastModified })),
+  ];
+  for (const { session, rank } of idle) {
+    if (seen.has(session.id)) continue;
+    seen.add(session.id);
+    if (!matches(session)) continue;
+    groupOf(session.cwd, rank).idle.push({
+      id: session.id,
+      title: session.title,
+      cwd: session.cwd,
+    });
+  }
+  return [...groups.values()]
+    .sort((a, b) => b.rank - a.rank)
+    .map(({ rank: _rank, ...group }) => group);
+}
+
+/** 開いているセッションと開いていないセッションを、cwd ごとのたためるまとまりで並べる。 */
 export function SessionList({
   open,
   past,
   recent = [],
+  branches = {},
   unread = new Set(),
   selected,
   onSelect,
@@ -49,6 +139,8 @@ export function SessionList({
   past: PastSession[];
   /** ブラウザーに覚えた、最近閉じた会話。新しい順。 */
   recent?: ClosedSession[];
+  /** cwd ごとの git のブランチ。 */
+  branches?: Record<string, string | null>;
   /** 開いていない間に動き終えたセッション。 */
   unread?: Set<string>;
   selected: string | null;
@@ -60,124 +152,224 @@ export function SessionList({
   const t = useT();
   const [filter, setFilter] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
-  const openIds = new Set(open.map((session) => session.id));
-  const closed = recent.filter((session) => !openIds.has(session.id));
-  const currentCwd =
+  // 押して開け閉めしたまとまり。ほかは、開いている会話のまとまりだけを開く
+  const [toggled, setToggled] = useState<Map<string, boolean>>(new Map());
+  const search = useRef<HTMLInputElement>(null);
+  const selectedKey =
     open.find((session) => session.id === selected)?.cwd ?? null;
-  const others = filterSessions(past, filter, currentCwd);
+  const searching = filter.trim() !== "";
+  const groups = groupSessions({
+    open,
+    past,
+    recent,
+    branches,
+    unread,
+    filter,
+  });
+
+  // 別の会話を開いたら、そのまとまりは閉じていても開く
+  useEffect(() => {
+    if (selectedKey === null) return;
+    setToggled((current) => {
+      if (!current.has(selectedKey)) return current;
+      const next = new Map(current);
+      next.delete(selectedKey);
+      return next;
+    });
+  }, [selectedKey]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "k") return;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey)
+        return;
+      event.preventDefault();
+      search.current?.focus();
+      search.current?.select();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // 会話を開いていないときは、開いているセッションのあるまとまりを開く
+  const isExpanded = (group: SessionGroup) =>
+    searching ||
+    (toggled.get(group.key) ??
+      (selectedKey === null
+        ? group.open.length > 0
+        : group.key === selectedKey));
+
   return (
     <div className="session-list">
       <h2>{t("sessions.title")}</h2>
-      {open.length === 0 ? (
-        <p className="muted">{t("sessions.none")}</p>
+      <div className="session-search">
+        <input
+          ref={search}
+          type="search"
+          aria-label={t("sessions.search")}
+          value={filter}
+          placeholder={t("sessions.searchHint")}
+          onChange={(event) => setFilter(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setFilter("");
+          }}
+        />
+        <span className="shortcut" aria-hidden="true">
+          {shortcutLabel()}
+        </span>
+      </div>
+      {groups.length === 0 ? (
+        <p className="muted">
+          {searching ? t("sessions.noMatch") : t("sessions.none")}
+        </p>
       ) : (
-        <ul>
-          {open.map((session) => {
-            const activity = activityOf(session, unread.has(session.id));
-            const title = session.title || t("session.untitled");
+        <ul className="session-groups">
+          {groups.map((group) => {
+            const name = group.cwd
+              ? baseName(group.cwd)
+              : t("sessions.unknownCwd");
+            const expanded = isExpanded(group);
+            const count = group.open.length + group.idle.length;
+            const countLabel = t("sessions.groupCount", { count });
+            const listId = `session-group-${encodeURIComponent(group.key)}`;
             return (
-              <li key={session.id} className="session-entry">
-                {renaming === session.id && onRename ? (
-                  <RenameField
-                    title={session.title}
-                    onRename={(next) => onRename(session.id, next)}
-                    onDone={() => setRenaming(null)}
-                  />
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="session-item"
-                      aria-current={
-                        session.id === selected ? "page" : undefined
-                      }
-                      data-activity={activity}
-                      onClick={() => onSelect(session.id)}
-                    >
-                      <span className="session-title">
-                        <span className="status-dot" aria-hidden="true" />
-                        {title}
-                      </span>
-                      <span className="session-meta">
-                        {t(ACTIVITY_LABEL[activity])}
-                        {session.forkOf && ` · ${t("session.branch")}`}
-                      </span>
-                      <span className="session-cwd">{session.cwd}</span>
-                    </button>
-                    {onRename && (
-                      <button
-                        type="button"
-                        className="small rename-button"
-                        aria-label={t("session.renameNamed", { title })}
-                        title={t("session.rename")}
-                        onClick={() => setRenaming(session.id)}
-                      >
-                        ✎
-                      </button>
-                    )}
-                  </>
+              <li key={group.key} className="session-group">
+                <button
+                  type="button"
+                  className="group-header"
+                  aria-expanded={expanded}
+                  aria-controls={listId}
+                  aria-label={[name, group.branch, countLabel]
+                    .filter(Boolean)
+                    .join(", ")}
+                  data-activity={group.activity ?? undefined}
+                  data-current={group.key === selectedKey || undefined}
+                  title={group.cwd ?? undefined}
+                  onClick={() =>
+                    setToggled((current) =>
+                      new Map(current).set(group.key, !expanded),
+                    )
+                  }
+                >
+                  <span className="group-line">
+                    <span className="status-dot" aria-hidden="true" />
+                    <span className="group-name">{name}</span>
+                    <span className="group-count">{countLabel}</span>
+                  </span>
+                  {group.branch && (
+                    <span className="group-branch">{group.branch}</span>
+                  )}
+                </button>
+                {expanded && (
+                  <ul id={listId} aria-label={name}>
+                    {group.open.map((session) => (
+                      <OpenItem
+                        key={session.id}
+                        session={session}
+                        activity={activityOf(session, unread.has(session.id))}
+                        current={session.id === selected}
+                        renaming={renaming === session.id}
+                        onSelect={() => onSelect(session.id)}
+                        onRename={
+                          onRename && ((next) => onRename(session.id, next))
+                        }
+                        onRenaming={(value) =>
+                          setRenaming(value ? session.id : null)
+                        }
+                      />
+                    ))}
+                    {group.idle.map((session) => (
+                      <li key={session.id}>
+                        <button
+                          type="button"
+                          className="session-item session-idle"
+                          disabled={!session.cwd}
+                          onClick={() => onResume(session.id)}
+                        >
+                          <span className="session-title">
+                            {session.title || t("session.untitled")}
+                          </span>
+                          <span className="session-meta">
+                            {t("sessions.notOpen")}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </li>
             );
           })}
         </ul>
       )}
-      {closed.length > 0 && (
+    </div>
+  );
+}
+
+function shortcutLabel(): string {
+  const platform =
+    typeof navigator === "undefined" ? "" : navigator.platform || "";
+  return /Mac|iPhone|iPad/.test(platform) ? "⌘K" : "Ctrl+K";
+}
+
+function OpenItem({
+  session,
+  activity,
+  current,
+  renaming,
+  onSelect,
+  onRename,
+  onRenaming,
+}: {
+  session: SessionSummary;
+  activity: Activity;
+  current: boolean;
+  renaming: boolean;
+  onSelect: () => void;
+  onRename?: (title: string) => Promise<void> | void;
+  onRenaming: (renaming: boolean) => void;
+}) {
+  const t = useT();
+  const title = session.title || t("session.untitled");
+  return (
+    <li className="session-entry">
+      {renaming && onRename ? (
+        <RenameField
+          title={session.title}
+          onRename={onRename}
+          onDone={() => onRenaming(false)}
+        />
+      ) : (
         <>
-          <h2>{t("sessions.recent")}</h2>
-          <ul aria-label={t("sessions.recent")}>
-            {closed.map((session) => (
-              <li key={session.id}>
-                <button
-                  type="button"
-                  className="session-item"
-                  onClick={() => onResume(session.id)}
-                >
-                  <span className="session-title">
-                    {session.title || t("session.untitled")}
-                  </span>
-                  <span className="session-cwd">{session.cwd}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <button
+            type="button"
+            className="session-item"
+            aria-current={current ? "page" : undefined}
+            data-activity={activity}
+            onClick={onSelect}
+          >
+            <span className="session-title">
+              <span className="status-dot" aria-hidden="true" />
+              {title}
+            </span>
+            <span className="session-meta">
+              {t(ACTIVITY_LABEL[activity])}
+              {session.forkOf && ` · ${t("session.branch")}`}
+            </span>
+          </button>
+          {onRename && (
+            <button
+              type="button"
+              className="small rename-button"
+              aria-label={t("session.renameNamed", { title })}
+              title={t("session.rename")}
+              onClick={() => onRenaming(true)}
+            >
+              ✎
+            </button>
+          )}
         </>
       )}
-      {past.length > 0 && (
-        <details>
-          <summary>{t("sessions.others", { count: past.length })}</summary>
-          <label className="session-filter">
-            <span className="visually-hidden">{t("sessions.filter")}</span>
-            <input
-              type="search"
-              value={filter}
-              placeholder={t("sessions.filter")}
-              onChange={(event) => setFilter(event.target.value)}
-            />
-          </label>
-          {others.length === 0 ? (
-            <p className="muted">{t("sessions.noMatch")}</p>
-          ) : (
-            <ul>
-              {others.map((session) => (
-                <li key={session.id}>
-                  <button
-                    type="button"
-                    className="session-item"
-                    disabled={!session.cwd}
-                    onClick={() => onResume(session.id)}
-                  >
-                    <span className="session-title">
-                      {session.title || t("session.untitled")}
-                    </span>
-                    <span className="session-cwd">{session.cwd ?? ""}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </details>
-      )}
-    </div>
+    </li>
   );
 }

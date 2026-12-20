@@ -162,6 +162,7 @@ function TakoApp() {
             open={lists.open}
             past={lists.past}
             recent={recent}
+            branches={lists.branches}
             unread={unread}
             selected={selected}
             onSelect={select}

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Workspace } from "../shared/rpc-contract.js";
 
@@ -19,6 +19,33 @@ function gitBranch(cwd: string): Promise<string | null> {
       },
     );
   });
+}
+
+/**
+ * 一覧に出すブランチ。一覧は何度も読み直すので git を起動せず、`.git` の HEAD を読む。
+ * worktree の `.git` はファイルで、`gitdir:` の先に HEAD がある。
+ */
+export async function readBranch(cwd: string): Promise<string | null> {
+  let directory = path.resolve(cwd);
+  for (;;) {
+    const dotGit = path.join(directory, ".git");
+    try {
+      let gitDir = dotGit;
+      if ((await stat(dotGit)).isFile()) {
+        const match = /^gitdir:\s*(.+?)\s*$/m.exec(
+          await readFile(dotGit, "utf8"),
+        );
+        if (!match?.[1]) return null;
+        gitDir = path.resolve(directory, match[1]);
+      }
+      const head = await readFile(path.join(gitDir, "HEAD"), "utf8");
+      return /^ref: refs\/heads\/(.+?)\s*$/.exec(head)?.[1] ?? null;
+    } catch {
+      const parent = path.dirname(directory);
+      if (parent === directory) return null;
+      directory = parent;
+    }
+  }
 }
 
 /** Markdown の最初の ATX 見出し。 */

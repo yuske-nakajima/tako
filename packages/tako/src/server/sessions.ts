@@ -42,6 +42,7 @@ import {
   type ShellRunner,
 } from "./shell.js";
 import { Transcript } from "./transcript.js";
+import { readBranch } from "./workspace.js";
 
 /** ターミナルの claude と同じく、利用者の設定をすべて読む。 */
 export const DEFAULT_SETTING_SOURCES: SettingSource[] = [
@@ -987,7 +988,11 @@ export class SessionManager {
     await this.#live(sessionId).query.stopTask(taskId);
   }
 
-  async list(): Promise<{ open: SessionSummary[]; past: PastSession[] }> {
+  async list(): Promise<{
+    open: SessionSummary[];
+    past: PastSession[];
+    branches: Record<string, string | null>;
+  }> {
     const open = [...this.#sessions.values()].map((session) =>
       session.summary(),
     );
@@ -1009,7 +1014,16 @@ export class SessionManager {
     } catch (error) {
       this.#options.logError(error);
     }
-    return { open, past };
+    const cwds = new Set([
+      ...open.map((session) => session.cwd),
+      ...past.flatMap((session) => (session.cwd ? [session.cwd] : [])),
+    ]);
+    const branches = Object.fromEntries(
+      await Promise.all(
+        [...cwds].map(async (cwd) => [cwd, await readBranch(cwd)] as const),
+      ),
+    );
+    return { open, past, branches };
   }
 
   /** すべてのプロセスを止める。記録は残すので、次の起動で止まったセッションとして並ぶ。 */

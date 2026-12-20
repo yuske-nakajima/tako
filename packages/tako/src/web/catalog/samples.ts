@@ -234,6 +234,7 @@ export function appHandlers({
           lastModified: 0,
         },
       ],
+      branches: { [SAMPLE_CWD]: "main" },
     }),
     "session.get": () => snapshot,
     "session.branches": () => ({ points: [] }),

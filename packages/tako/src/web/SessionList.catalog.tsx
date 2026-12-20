@@ -10,11 +10,12 @@ export default defineCatalog<{
   open: SessionSummary[];
   past: PastSession[];
   recent: ClosedSession[];
+  branches: Record<string, string | null>;
   selected: string | null;
 }>({
   title: "Session list",
   description:
-    "Open sessions, recently closed conversations, and sessions started elsewhere. Other sessions can be filtered by title or path; ones in the selected session's directory come first.",
+    "Sessions grouped by directory, with the git branch. Only the group of the open conversation is expanded; the search box (⌘K) filters every group by title, path, or branch.",
   render: (args) => <SessionList {...args} onSelect={noop} onResume={noop} />,
   stories: [
     {
@@ -50,12 +51,38 @@ export default defineCatalog<{
           },
         ],
         recent: [{ id: "s6", title: "Release notes", cwd: SAMPLE_CWD }],
+        branches: {
+          [SAMPLE_CWD]: "feat/date-parsing",
+          "/srv/projects/other": "main",
+        },
+        selected: "s1",
+      },
+    },
+    {
+      name: "Waiting in a collapsed group",
+      args: {
+        open: [
+          sampleSummary(),
+          sampleSummary({
+            id: "s2",
+            cwd: "/srv/projects/api",
+            title: "Migrate the database",
+            status: "running",
+            waiting: true,
+          }),
+        ],
+        past: [],
+        recent: [],
+        branches: {
+          [SAMPLE_CWD]: "main",
+          "/srv/projects/api": "feat/migration",
+        },
         selected: "s1",
       },
     },
     {
       name: "Empty",
-      args: { open: [], past: [], recent: [], selected: null },
+      args: { open: [], past: [], recent: [], branches: {}, selected: null },
     },
   ],
 });

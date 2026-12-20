@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { firstHeading, readWorkspace } from "../src/server/workspace.js";
+import {
+  firstHeading,
+  readBranch,
+  readWorkspace,
+} from "../src/server/workspace.js";
 
 let directory: string;
 
@@ -73,5 +77,38 @@ describe("readWorkspace", () => {
       readmeTitle: null,
       entryCount: null,
     });
+  });
+});
+
+describe("readBranch", () => {
+  const git = (...args: string[]) =>
+    promisify(execFile)("git", [
+      "-C",
+      directory,
+      "-c",
+      "user.name=tako",
+      "-c",
+      "user.email=tako@example.com",
+      ...args,
+    ]);
+
+  it("git を起動せずに、下のディレクトリーと worktree のブランチを読む", async () => {
+    await git("init", "--initial-branch=main");
+    await git("commit", "--allow-empty", "-m", "init");
+    await mkdir(path.join(directory, "src", "deep"), { recursive: true });
+    expect(await readBranch(path.join(directory, "src", "deep"))).toBe("main");
+    const worktree = path.join(directory, "wt");
+    await git("worktree", "add", "-b", "feat/list", worktree);
+    expect(await readBranch(worktree)).toBe("feat/list");
+  });
+
+  it("ブランチのない HEAD とリポジトリの外は null", async () => {
+    await git("init", "--initial-branch=main");
+    await git("commit", "--allow-empty", "-m", "init");
+    await git("checkout", "--detach");
+    expect(await readBranch(directory)).toBeNull();
+    expect(
+      await readBranch(path.join(tmpdir(), "tako-no-such-dir")),
+    ).toBeNull();
   });
 });

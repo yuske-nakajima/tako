@@ -26,11 +26,13 @@ export const ja: Dictionary = {
     "Claude Code は設定の {mode} モードで動いています。tako ではこのモードを選べません。ほかのモードを選ぶと切り替わります。",
 
   "sessions.title": "セッション",
-  "sessions.none": "開いているセッションはありません。",
-  "sessions.recent": "最近閉じた会話",
-  "sessions.others": "ほかのセッション（{count}）",
-  "sessions.filter": "題名かパスで絞り込む",
+  "sessions.none": "セッションはまだありません。",
+  "sessions.search": "セッションを探す",
+  "sessions.searchHint": "題名、パス、ブランチで探す",
   "sessions.noMatch": "当てはまるセッションはありません。",
+  "sessions.unknownCwd": "ディレクトリーが不明",
+  "sessions.groupCount": "{count} 件",
+  "sessions.notOpen": "開いていない",
 
   "session.untitled": "無題",
   "session.idle": "待機中",

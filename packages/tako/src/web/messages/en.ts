@@ -23,11 +23,13 @@ export const en = {
     "Claude Code is running in {mode} mode from your settings. tako does not offer this mode; choose another mode to switch.",
 
   "sessions.title": "Sessions",
-  "sessions.none": "No open sessions.",
-  "sessions.recent": "Recently closed",
-  "sessions.others": "Other sessions ({count})",
-  "sessions.filter": "Filter by title or path",
+  "sessions.none": "No sessions yet.",
+  "sessions.search": "Search sessions",
+  "sessions.searchHint": "Search by title, path, or branch",
   "sessions.noMatch": "No sessions match.",
+  "sessions.unknownCwd": "Unknown directory",
+  "sessions.groupCount": "{count} sessions",
+  "sessions.notOpen": "Not open",
 
   "session.untitled": "Untitled",
   "session.idle": "Idle",

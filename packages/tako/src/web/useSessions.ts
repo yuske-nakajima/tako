@@ -12,11 +12,16 @@ import { onServerEvent } from "./server-events.js";
 export interface SessionLists {
   open: SessionSummary[];
   past: PastSession[];
+  branches: Record<string, string | null>;
 }
 
 /** セッションの一覧。サーバーが変化を知らせるたび、つなぎ直すたびに読み直す。 */
 export function useSessionLists(connection: number | null): SessionLists {
-  const [lists, setLists] = useState<SessionLists>({ open: [], past: [] });
+  const [lists, setLists] = useState<SessionLists>({
+    open: [],
+    past: [],
+    branches: {},
+  });
 
   useEffect(() => {
     if (connection === null) return;

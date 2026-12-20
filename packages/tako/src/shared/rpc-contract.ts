@@ -320,6 +320,8 @@ export const rpcMethods = {
     result: z.object({
       open: z.array(sessionSummarySchema),
       past: z.array(pastSessionSchema),
+      /** 一覧に出る cwd ごとの git のブランチ。リポジトリの外とブランチのない HEAD は null。 */
+      branches: z.record(z.string(), z.string().nullable()),
     }),
   },
   "session.start": {
