@@ -66,6 +66,16 @@ function useRoute(): [Route, (route: Route) => void] {
   return [route, navigate];
 }
 
+function isEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target.isContentEditable ||
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement
+  );
+}
+
 export function App() {
   return (
     <I18nProvider>
@@ -117,10 +127,12 @@ function TakoApp() {
   const [newSession, setNewSession] = useState<{ cwd: string } | null>(null);
   const canStart = connected && Boolean(executable);
 
-  // ⌘N はブラウザーが新しい窓に使い、ページに渡さないので、Option+N（Alt+N）で開く
+  // ⌘N はブラウザーが新しい窓に使い、ページに渡さないので、Option+N（Alt+N）で開く。
+  // Mac の Option+N は ñ などを打つ合成のキーなので、文字を打つ欄の中では受けない
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.code !== "KeyN") return;
+      if (isEditable(event.target)) return;
       if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey)
         return;
       event.preventDefault();

@@ -268,6 +268,30 @@ describe("新しいセッションのダイアログ", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
+  it("始めている間は、Esc でも閉じない", async () => {
+    const onClose = vi.fn();
+    let finish = () => {};
+    render(
+      <NewSessionDialog
+        initialCwd="/srv/a"
+        disabled={false}
+        onStart={() =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          })
+        }
+        onClose={onClose}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => finish());
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("ディレクトリーなしで開くと、ディレクトリーの欄から始める", () => {
     render(
       <NewSessionDialog

@@ -90,6 +90,29 @@ describe("カタログの見本", () => {
     });
   });
 
+  it("Option+N で新しいセッションを開く。文字を打つ欄の中では受けない", async () => {
+    show("App", "Idle session");
+    const composer = await screen.findByLabelText("Message");
+    const typed = fireEvent.keyDown(composer, {
+      key: "˜",
+      code: "KeyN",
+      altKey: true,
+    });
+    expect(typed).toBe(true);
+    expect(screen.queryByRole("dialog", { name: "New session" })).toBeNull();
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "+ New session",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false),
+    );
+    fireEvent.keyDown(document.body, { key: "˜", code: "KeyN", altKey: true });
+    expect(screen.getByRole("dialog", { name: "New session" })).toBeDefined();
+  });
+
   it("claude がないときは、案内を出して開始を止める", async () => {
     show("App", "claude not found");
     expect(await screen.findByText(/was not found in PATH/)).toBeTruthy();

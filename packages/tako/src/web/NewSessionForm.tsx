@@ -146,13 +146,20 @@ export function NewSessionDialog({
 }) {
   const t = useT();
   const titleId = useId();
+  // 始めている間は閉じない。閉じると、失敗の理由を出す欄も、始めた結果の行き先もなくなる
+  const starting = useRef(false);
+  const close = () => {
+    if (!starting.current) onCloseRef.current();
+  };
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const closeRef = useRef(close);
+  closeRef.current = close;
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.isComposing) onCloseRef.current();
+      if (event.key === "Escape" && !event.isComposing) closeRef.current();
     };
     window.addEventListener("keydown", onKey);
     return () => {
@@ -165,7 +172,7 @@ export function NewSessionDialog({
     <div
       className="dialog-backdrop"
       onPointerDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) close();
       }}
     >
       <div
@@ -178,9 +185,16 @@ export function NewSessionDialog({
           disabled={disabled}
           initialCwd={initialCwd}
           titleId={titleId}
-          onStart={onStart}
+          onStart={async (cwd, prompt, mode) => {
+            starting.current = true;
+            try {
+              await onStart(cwd, prompt, mode);
+            } finally {
+              starting.current = false;
+            }
+          }}
         />
-        <button type="button" className="small dialog-close" onClick={onClose}>
+        <button type="button" className="small dialog-close" onClick={close}>
           {t("dialog.close")}
         </button>
       </div>
