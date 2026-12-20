@@ -160,6 +160,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     if (!existing) {
       // 同時に起動して負けたサーバーが、同じ予定を動かさないよう、残ったときだけ始める
       schedules.start();
+      sessions.syncPendingTitles();
       return { record, close };
     }
     await app.close();

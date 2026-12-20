@@ -118,10 +118,12 @@ export interface AgentSdk {
     sessionId: string,
     cwd: string,
   ): Promise<AgentHistoryMessage[]>;
+  /** title を渡さないと、SDK は元の名前に " (fork)" を付けて記録する。 */
   forkSession(
     sessionId: string,
     cwd: string,
     upToMessageId: string,
+    title: string,
   ): Promise<string>;
   renameSession(sessionId: string, cwd: string, title: string): Promise<void>;
   /** @returns 利用者が入れた claude の実行ファイル。見つからないときは null */
@@ -298,10 +300,11 @@ export function createAgentSdk(): AgentSdk {
     async getSessionMessages(sessionId, cwd) {
       return (await load()).getSessionMessages(sessionId, { dir: cwd });
     },
-    async forkSession(sessionId, cwd, upToMessageId) {
+    async forkSession(sessionId, cwd, upToMessageId, title) {
       const result = await (await load()).forkSession(sessionId, {
         dir: cwd,
         upToMessageId,
+        title,
       });
       return result.sessionId;
     },

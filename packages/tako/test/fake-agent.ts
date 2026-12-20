@@ -195,7 +195,7 @@ export function createFakeSdk(): FakeSdk {
     async getSessionMessages(sessionId) {
       return sdk.histories.get(sessionId) ?? [];
     },
-    async forkSession(sessionId, _cwd, upToMessageId) {
+    async forkSession(sessionId, _cwd, upToMessageId, title) {
       forks += 1;
       const id = `fork-${forks}`;
       const source = sdk.histories.get(sessionId) ?? [];
@@ -206,6 +206,8 @@ export function createFakeSdk(): FakeSdk {
           .slice(0, end + 1)
           .map((message) => ({ ...message, uuid: `${id}:${message.uuid}` })),
       );
+      sdk.recorded.add(id);
+      sdk.renamed.set(id, title);
       return id;
     },
     async renameSession(sessionId, _cwd, title) {

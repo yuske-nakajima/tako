@@ -290,10 +290,16 @@ export class SessionManager {
     const manager = new SessionManager(options);
     for (const stored of await readStored(options))
       manager.#sessions.set(stored.id, new Session(stored));
-    for (const session of manager.#sessions.values())
-      if (session.titlePending && session.sent)
-        void manager.#syncTitle(session);
     return manager;
+  }
+
+  /**
+   * 前に書けなかった名前を claude の記録に書く。書いたあと sessions.json を保存するので、
+   * 起動の競争に勝ったサーバーだけが呼ぶ。
+   */
+  syncPendingTitles(): void {
+    for (const session of this.#sessions.values())
+      if (session.titlePending && session.sent) void this.#syncTitle(session);
   }
 
   #get(sessionId: string): Session {
@@ -815,6 +821,7 @@ export class SessionManager {
       source.id,
       source.cwd,
       messageId,
+      source.title,
     );
     const history = await this.#options.sdk.getSessionMessages(
       forkId,
@@ -839,8 +846,7 @@ export class SessionManager {
       tools: source.tools,
       permissions: [],
       sent: true,
-      // 元で書けていない名前は、枝の記録にもない
-      titlePending: source.titlePending,
+      titlePending: false,
     });
     for (const listener of this.#forkListeners) {
       try {

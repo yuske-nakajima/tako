@@ -1158,6 +1158,10 @@ describe("名前、状態、コマンド", () => {
     sdk.recorded.add(sessionId);
     manager = await createManager();
     await settle();
+    // 起動の競争に勝つまでは、記録も sessions.json も書かない
+    expect(sdk.renamed.has(sessionId)).toBe(false);
+    manager.syncPendingTitles();
+    await settle();
     expect(sdk.renamed.get(sessionId)).toBe("Quick");
   });
 
@@ -1170,7 +1174,7 @@ describe("名前、状態、コマンド", () => {
     expect(sdk.renamed.get(sessionId)).toBe("Quick");
   });
 
-  it("元で書けていない名前は、枝でも書く", async () => {
+  it("枝の記録には、元の tako の名前をそのまま付ける", async () => {
     const { sessionId, query } = await start();
     query.emit({
       type: "assistant",
@@ -1182,11 +1186,9 @@ describe("名前、状態、コマンド", () => {
     errors.length = 0;
     const created = sdk.nextQuery();
     const forkId = await manager.fork(sessionId, "m1");
-    const fork = await created;
-    sdk.recorded.add(forkId);
-    fork.emit(success);
-    await settle();
+    await created;
     expect(sdk.renamed.get(forkId)).toBe("Quick");
+    expect((await manager.get(forkId)).summary.title).toBe("Quick");
   });
 
   it("続けて名前を変えたら、あとで付けた名前が claude の記録に残る", async () => {
