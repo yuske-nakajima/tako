@@ -146,14 +146,20 @@ function TakoApp() {
     },
     [flushFilter],
   );
+  // 戻る・進むのたびに増やし、検索の欄を移った先の URL の文字にそろえさせる
+  const [filterResync, setFilterResync] = useState(0);
   useEffect(() => {
     const discard = () => {
       if (pendingFilter.current) clearTimeout(pendingFilter.current.timer);
       pendingFilter.current = null;
     };
-    window.addEventListener("popstate", discard);
+    const onPopState = () => {
+      discard();
+      setFilterResync((count) => count + 1);
+    };
+    window.addEventListener("popstate", onPopState);
     return () => {
-      window.removeEventListener("popstate", discard);
+      window.removeEventListener("popstate", onPopState);
       discard();
     };
   }, []);
@@ -228,7 +234,14 @@ function TakoApp() {
     if (dialogPushed.current) {
       dialogPushed.current = false;
       window.history.back();
-    } else updateLocation({ params: { new: null } }, { replace: true });
+      return;
+    }
+    updateLocation({ params: { new: null } }, { replace: true });
+    // ブラウザーが書き換えを断ったときは、開いたままにして、もう一度閉じられるようにする
+    if (new URLSearchParams(window.location.search).has("new")) {
+      dialogClosing.current = false;
+      dialogOpen.current = true;
+    }
   };
   const canStart = connected && Boolean(executable);
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
@@ -339,6 +352,7 @@ function TakoApp() {
             }}
             onNew={canStart ? openNewSession : undefined}
             filter={filter}
+            filterResync={filterResync}
             onFilterChange={writeFilter}
             hrefFor={(sessionId) =>
               hrefFor({ view: "session", sessionId }, place.params)

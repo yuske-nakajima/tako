@@ -200,6 +200,40 @@ describe("URL で動く画面", () => {
     expect(window.location.search).toContain("new=");
   });
 
+  it("打ち終える前に戻ると、検索の欄を戻った先の URL の文字にそろえる", async () => {
+    render(<App />);
+    const row = await screen.findByRole("link", {
+      name: /^Why do the date tests fail/,
+    });
+    fireEvent.click(row);
+    const search = screen.getByLabelText("Search sessions") as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "tako" } });
+    await goBack();
+    expect(window.location.search).not.toContain("q=");
+    expect(search.value).toBe("");
+  });
+
+  it("ブラウザーが閉じる書き換えを断っても、もう一度閉じられる", async () => {
+    window.history.replaceState(null, "", "/?new=");
+    render(<App />);
+    await screen.findByRole("dialog", { name: "New session" });
+    const replace = window.history.replaceState.bind(window.history);
+    let refuse = true;
+    window.history.replaceState = (...args) => {
+      if (refuse) throw new DOMException("too many", "SecurityError");
+      replace(...args);
+    };
+    try {
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.getByRole("dialog", { name: "New session" })).toBeDefined();
+      refuse = false;
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } finally {
+      window.history.replaceState = replace;
+    }
+  });
+
   it("開いていないセッションの URL では、tako で続けるボタンを出す", async () => {
     const calls: string[] = [];
     server.uninstall();

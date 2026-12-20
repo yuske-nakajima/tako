@@ -143,6 +143,7 @@ export function SessionList({
   onStar,
   onNew,
   filter: controlledFilter,
+  filterResync,
   onFilterChange,
   hrefFor,
 }: {
@@ -166,6 +167,8 @@ export function SessionList({
   onNew?: (cwd: string) => void;
   /** 検索の欄の文字。渡すと、開いたときと、この値が外から変わったときに欄へ入れる。 */
   filter?: string;
+  /** 変わるたびに、検索の欄を filter にそろえる。戻る・進むで、書く前の文字を捨てたときに使う。 */
+  filterResync?: number;
   /** 検索の欄の文字が変わるたびに呼ぶ。 */
   onFilterChange?: (filter: string) => void;
   /** セッションの画面の URL。渡すと行をリンクにし、新しいタブでも開ける。 */
@@ -181,12 +184,15 @@ export function SessionList({
     onFilterChange?.(next);
   };
   // 戻る・進むなど、ここで打った文字でない値が届いたら、欄をそれに合わせる
+  const resynced = useRef(filterResync);
   useEffect(() => {
-    if (controlledFilter === undefined || controlledFilter === sent.current)
-      return;
+    if (controlledFilter === undefined) return;
+    const forced = resynced.current !== filterResync;
+    resynced.current = filterResync;
+    if (!forced && controlledFilter === sent.current) return;
     sent.current = controlledFilter;
     setOwnFilter(controlledFilter);
-  }, [controlledFilter]);
+  }, [controlledFilter, filterResync]);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [starError, setStarError] = useState<string | null>(null);
   // 押して開け閉めしたまとまり。ほかは、開いている会話のまとまりだけを開く
