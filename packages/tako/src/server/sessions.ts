@@ -14,8 +14,10 @@ import {
   type SessionProblem,
   type SessionSnapshot,
   type SessionState,
+  type SessionStatus,
   type SessionSummary,
   type SettingSource,
+  type SlashCommand,
 } from "../shared/rpc-contract.js";
 import type {
   AgentQuery,
@@ -64,6 +66,11 @@ class Session {
   permissionMode: PermissionMode | null;
   /** claude が知らせた、tako が選べないモード。 */
   unsupportedMode: string | null = null;
+  /** init が知らせた、使うモデルと Claude Code の版。 */
+  runtime: { model: string | null; version: string | null } = {
+    model: null,
+    version: null,
+  };
   readonly settingSources: SettingSource[];
   readonly tools: string[] | null;
   status: SessionState["status"] = "stopped";
@@ -402,6 +409,7 @@ export class SessionManager {
           this.#report(session, update.reportedMode)
         )
           state = true;
+        if (update.runtime) session.runtime = update.runtime;
         if (update.turnEnded && session.status === "running") {
           session.status = "idle";
           state = true;
@@ -690,6 +698,30 @@ export class SessionManager {
     const { session, query } = this.#live(sessionId);
     await query.interrupt();
     this.#emit(session, [session.transcript.notice("info", "Interrupted.")]);
+  }
+
+  async rename(sessionId: string, title: string): Promise<void> {
+    const session = this.#get(sessionId);
+    // claude は最初の発言まで記録を作らないので、送る前の名前は tako だけが持つ
+    if (session.sent)
+      await this.#options.sdk.renameSession(session.id, session.cwd, title);
+    session.title = title;
+    this.#emit(session, [], { state: true });
+    await this.#save();
+  }
+
+  async status(sessionId: string): Promise<SessionStatus> {
+    const session = this.#get(sessionId);
+    return {
+      model: session.runtime.model,
+      claudeCodeVersion: session.runtime.version,
+      account: session.query ? await session.query.accountInfo() : null,
+    };
+  }
+
+  async commands(sessionId: string): Promise<SlashCommand[]> {
+    const session = this.#get(sessionId);
+    return session.query ? session.query.supportedCommands() : [];
   }
 
   async setPermissionMode(

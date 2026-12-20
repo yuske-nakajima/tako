@@ -40,10 +40,16 @@ One server runs per user. If it is already running, `tako` prints its URL.
 In the browser, start a session with a directory, or continue a session from the list, including ones started in a terminal.
 The first message is optional. If you do not choose a permission mode, Claude Code starts in `permissions.defaultMode` from your settings, and the page shows the mode Claude Code reports, including modes tako does not offer, such as `bypassPermissions`.
 Sessions keep running when you close the page.
+The dot before each session in the list shows whether Claude is working, waiting for your answer, done since you last opened it, idle, or stopped.
+Rename a session from the list or the conversation header. Once the session has a message, the new name also shows in `claude --resume`.
+The conversation header copies a command that continues the session in a terminal. Type `/status` or choose Status to see the model, mode, account, and that command.
 
 Enter adds a new line, and ⌘ + Enter (Ctrl + Enter) sends.
 Paste or drop PNG, JPEG, GIF or WebP images into the message box to attach up to 5 images of 3.75 MB each (5 MB once encoded, the Claude API's limit). Images that Claude reads are shown in the conversation.
 While a permission request is waiting, a message you send denies the request and tells Claude why.
+Type `/` to list the slash commands Claude Code offers, with descriptions. Arrow keys choose one and Tab or Enter fills it in.
+When a reply ends, the tool calls of that turn fold into one line; select it to open them.
+Select a diagram or image to enlarge it, and use the corner button of code and tool output to view it full screen.
 The page starts in English. Choose another language at the top of the sidebar; the browser remembers it.
 
 A message that starts with `!` runs in your shell in the session's directory instead of going to Claude, as in the Claude Code CLI.

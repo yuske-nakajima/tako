@@ -1099,3 +1099,60 @@ describe("始め方と許可のモード", () => {
     expect(changed).toContain(sessionId);
   });
 });
+
+describe("名前、状態、コマンド", () => {
+  it("名前を変えると一覧に出し、発言を送ったセッションは claude の記録の名前も変える", async () => {
+    const { sessionId } = await start();
+    await manager.rename(sessionId, "Release notes");
+    expect((await manager.list()).open[0]?.title).toBe("Release notes");
+    expect(sdk.renamed.get(sessionId)).toBe("Release notes");
+    await manager.shutdown();
+    manager = await createManager();
+    expect((await manager.get(sessionId)).summary.title).toBe("Release notes");
+  });
+
+  it("発言を送る前のセッションは、claude の記録がないので tako の名前だけを変える", async () => {
+    const created = sdk.nextQuery();
+    const sessionId = await manager.start({
+      cwd: directory,
+      permissionMode: null,
+      settingSources: ["user", "project", "local"],
+    });
+    await created;
+    await manager.rename(sessionId, "Later");
+    expect((await manager.get(sessionId)).summary.title).toBe("Later");
+    expect(sdk.renamed.has(sessionId)).toBe(false);
+  });
+
+  it("状態は init のモデルと版、動いている claude のアカウントを返し、止まると アカウントは null", async () => {
+    const { sessionId, query } = await start();
+    query.emit({
+      type: "system",
+      subtype: "init",
+      model: "claude-opus-5-5",
+      claude_code_version: "3.1.0",
+    });
+    await settle();
+    expect(await manager.status(sessionId)).toEqual({
+      model: "claude-opus-5-5",
+      claudeCodeVersion: "3.1.0",
+      account: {
+        email: "someone@example.com",
+        organization: null,
+        subscriptionType: "max",
+        apiProvider: "firstParty",
+      },
+    });
+    expect(await manager.commands(sessionId)).toEqual([
+      {
+        name: "compact",
+        description: "Compact the conversation",
+        argumentHint: "",
+      },
+    ]);
+    await manager.shutdown();
+    manager = await createManager();
+    expect((await manager.status(sessionId)).account).toBeNull();
+    expect(await manager.commands(sessionId)).toEqual([]);
+  });
+});

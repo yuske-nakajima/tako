@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { PermissionRequest } from "../shared/rpc-contract.js";
 import { type Translate, useT } from "./i18n.js";
 import { onModEnter } from "./keys.js";
+import { ZoomablePre } from "./Zoom.js";
 
 export type PermissionAnswer =
   | { behavior: "allow"; updatedInput?: Record<string, unknown> }
@@ -34,7 +35,9 @@ function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="permission-field">
       <p className="tool-label">{label}</p>
-      <pre className="permission-value">{value}</pre>
+      <ZoomablePre label={label} className="permission-value">
+        {value}
+      </ZoomablePre>
     </div>
   );
 }

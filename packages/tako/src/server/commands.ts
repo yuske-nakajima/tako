@@ -138,6 +138,14 @@ export function createCommands(context: CommandContext): Commands {
       terminals.closeFor(sessionId);
       return { ok: true };
     },
+    "session.rename": async ({ sessionId, title }) => {
+      await sessions.rename(sessionId, title);
+      return { ok: true };
+    },
+    "session.status": ({ sessionId }) => sessions.status(sessionId),
+    "session.commands": async ({ sessionId }) => ({
+      commands: await sessions.commands(sessionId),
+    }),
     "shell.run": async ({ sessionId, command, token }) => {
       requireToken(token);
       return { runId: await sessions.runShell(sessionId, command) };

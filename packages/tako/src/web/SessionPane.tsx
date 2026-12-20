@@ -86,6 +86,12 @@ export function SessionPane({
       onStopTask: (taskId) =>
         quiet(() => rpcCall("session.stopTask", { sessionId, taskId })),
       onSwitch: (next) => onNavigate(next),
+      onRename: async (title) => {
+        await rpcCall("session.rename", { sessionId, title });
+      },
+      onLoadStatus: () => rpcCall("session.status", { sessionId }),
+      onLoadCommands: async () =>
+        (await rpcCall("session.commands", { sessionId })).commands,
       onClose: () =>
         quiet(async () => {
           await rpcCall("session.close", { sessionId });

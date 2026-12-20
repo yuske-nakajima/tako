@@ -3,6 +3,8 @@ import type { Entry, Image } from "../shared/rpc-contract.js";
 import { type MessageKey, useT } from "./i18n.js";
 import { imageSource } from "./images.js";
 import { Markdown } from "./Markdown.js";
+import { toolLabel } from "./turns.js";
+import { ZoomableFigure, ZoomablePre } from "./Zoom.js";
 
 const STATUS_LABEL = {
   running: "tool.running",
@@ -11,19 +13,31 @@ const STATUS_LABEL = {
   denied: "tool.denied",
 } as const satisfies Record<string, MessageKey>;
 
-/** 画像を、置ける幅に縮めて並べる。 */
+/** 行の右端の小さな印。確認待ちだけは文字で目立たせる。 */
+const STATUS_MARK = {
+  running: "",
+  success: "✓",
+  error: "✕",
+  denied: "⊘",
+} as const;
+
+/** 画像を、置ける幅に縮めて並べる。押すと広げて見られる。 */
 function ImageList({ images }: { images: Image[] }) {
   const t = useT();
   if (images.length === 0) return null;
   return (
     <div className="entry-images">
-      {images.map((image, index) => (
-        <img
-          key={`${index}:${image.data.slice(0, 16)}`}
-          src={imageSource(image)}
-          alt={t("entry.imageAlt", { number: index + 1 })}
-        />
-      ))}
+      {images.map((image, index) => {
+        const alt = t("entry.imageAlt", { number: index + 1 });
+        return (
+          <ZoomableFigure
+            key={`${index}:${image.data.slice(0, 16)}`}
+            label={alt}
+          >
+            <img src={imageSource(image)} alt={alt} />
+          </ZoomableFigure>
+        );
+      })}
     </div>
   );
 }
@@ -58,21 +72,34 @@ export function ToolCard({
     <div className="tool-entry">
       <details className="tool-card" data-status={status}>
         <summary>
-          <span className="tool-name">{entry.name}</span>
-          {summary && <code className="tool-summary">{summary}</code>}
-          <span className="tool-status">
-            {status === "waiting"
-              ? t("tool.waiting")
-              : t(STATUS_LABEL[entry.status])}
+          <span className="tool-name" title={entry.name}>
+            {toolLabel(entry.name)}
           </span>
+          {summary && <code className="tool-summary">{summary}</code>}
+          {status === "waiting" ? (
+            <span className="tool-status">{t("tool.waiting")}</span>
+          ) : (
+            <span
+              className="tool-mark"
+              role="img"
+              aria-label={t(STATUS_LABEL[entry.status])}
+              title={t(STATUS_LABEL[entry.status])}
+            >
+              {STATUS_MARK[entry.status]}
+            </span>
+          )}
         </summary>
         <div className="tool-body">
           <p className="tool-label">{t("tool.input")}</p>
-          <pre>{formatJson(entry.input)}</pre>
+          <ZoomablePre label={`${entry.name} · ${t("tool.input")}`}>
+            {formatJson(entry.input)}
+          </ZoomablePre>
           {entry.output !== null && (
             <>
               <p className="tool-label">{t("tool.output")}</p>
-              <pre>{entry.output}</pre>
+              <ZoomablePre label={`${entry.name} · ${t("tool.output")}`}>
+                {entry.output}
+              </ZoomablePre>
             </>
           )}
         </div>

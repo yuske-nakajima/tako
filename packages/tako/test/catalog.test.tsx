@@ -73,7 +73,9 @@ describe("カタログの見本", () => {
   it("画面全体の見本で、一覧からセッションを開いて許可を返せる", async () => {
     show("App", "Session waiting for permission");
     fireEvent.click(
-      await screen.findByRole("button", { name: /Why do the date tests fail/ }),
+      await screen.findByRole("button", {
+        name: /^Why do the date tests fail/,
+      }),
     );
     fireEvent.click(await screen.findByRole("button", { name: "Allow" }));
     await waitFor(() =>

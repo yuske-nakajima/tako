@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { rpcCall } from "../shared/rpc-client.js";
 import type { SessionSummary } from "../shared/rpc-contract.js";
+import { useUnread } from "./activity.js";
 import { I18nProvider, LanguageSelect, type Translate, useT } from "./i18n.js";
 import { NewSessionForm } from "./NewSessionForm.js";
 import { useRecentlyClosed } from "./recent.js";
@@ -91,6 +92,7 @@ function TakoApp() {
     [rememberClosed],
   );
   const selected = route.view === "session" ? route.sessionId : null;
+  const unread = useUnread(lists.open, selected);
   const select = useCallback(
     (sessionId: string | null) =>
       navigate(sessionId ? { view: "session", sessionId } : { view: "none" }),
@@ -160,9 +162,13 @@ function TakoApp() {
             open={lists.open}
             past={lists.past}
             recent={recent}
+            unread={unread}
             selected={selected}
             onSelect={select}
             onResume={resume}
+            onRename={async (sessionId, title) => {
+              await rpcCall("session.rename", { sessionId, title });
+            }}
           />
           {resumeError && (
             <p className="error" role="alert">

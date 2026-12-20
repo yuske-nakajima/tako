@@ -267,6 +267,30 @@ export type Schedule = z.infer<typeof scheduleSchema>;
 const sessionIdParams = z.strictObject({ sessionId: z.string().min(1) });
 const ok = z.object({ ok: z.literal(true) });
 
+/** 入力欄の候補に出すスラッシュコマンド。name は先頭の / を含まない。 */
+export const slashCommandSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  argumentHint: z.string(),
+});
+export type SlashCommand = z.infer<typeof slashCommandSchema>;
+
+/** セッションの claude の状態。claude が知らせていない項目は null。 */
+export const sessionStatusSchema = z.object({
+  model: z.string().nullable(),
+  claudeCodeVersion: z.string().nullable(),
+  /** ログインしているアカウント。止まっているセッションでは null。 */
+  account: z
+    .object({
+      email: z.string().nullable(),
+      organization: z.string().nullable(),
+      subscriptionType: z.string().nullable(),
+      apiProvider: z.string().nullable(),
+    })
+    .nullable(),
+});
+export type SessionStatus = z.infer<typeof sessionStatusSchema>;
+
 /** 操作の名前、引数、結果。Web UI、CLI、サーバーが共有する唯一の定義。 */
 export const rpcMethods = {
   "server.health": {
@@ -366,6 +390,23 @@ export const rpcMethods = {
   "session.close": {
     params: sessionIdParams,
     result: ok,
+  },
+  /** 名前を変える。claude に発言を送ったセッションは、claude の記録の名前も変える。 */
+  "session.rename": {
+    params: z.strictObject({
+      sessionId: z.string().min(1),
+      title: z.string().trim().min(1).max(200),
+    }),
+    result: ok,
+  },
+  "session.status": {
+    params: sessionIdParams,
+    result: sessionStatusSchema,
+  },
+  /** 止まっているセッションでは空。 */
+  "session.commands": {
+    params: sessionIdParams,
+    result: z.object({ commands: z.array(slashCommandSchema) }),
   },
   "session.stopTask": {
     params: z.strictObject({

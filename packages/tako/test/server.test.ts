@@ -472,6 +472,33 @@ describe("セッションの操作とイベント", () => {
     ).rejects.toMatchObject({ code: -32602 });
   });
 
+  it("名前の変更、状態、コマンドの一覧を RPC で扱い、空の名前を断る", async () => {
+    const endpoint = `http://127.0.0.1:${port}/rpc`;
+    const created = sdk.nextQuery();
+    const { sessionId } = await rpcCall(
+      "session.start",
+      { cwd: directory, prompt: "hi" },
+      { endpoint },
+    );
+    await (await created).nextInput();
+    await rpcCall(
+      "session.rename",
+      { sessionId, title: " Notes " },
+      { endpoint },
+    );
+    expect(sdk.renamed.get(sessionId)).toBe("Notes");
+    await expect(
+      rpcCall("session.rename", { sessionId, title: "  " }, { endpoint }),
+    ).rejects.toMatchObject({ code: -32602 });
+    expect(
+      (await rpcCall("session.status", { sessionId }, { endpoint })).account
+        ?.subscriptionType,
+    ).toBe("max");
+    expect(
+      (await rpcCall("session.commands", { sessionId }, { endpoint })).commands,
+    ).toHaveLength(1);
+  });
+
   it("ないセッションへの操作を notFound で返す", async () => {
     const endpoint = `http://127.0.0.1:${port}/rpc`;
     await expect(

@@ -21,6 +21,8 @@ export interface ThemeColors {
   danger: string;
   /** 成功を示す文字。 */
   success: string;
+  /** 動いている最中を示す文字。 */
+  warning: string;
 }
 
 /** 明暗で値が変わる影。 */
@@ -51,6 +53,7 @@ export const themes: Record<ThemeName, Theme> = {
       onBrand: "#ffffff",
       danger: "#b4232f",
       success: "#16714f",
+      warning: "#8a5a00",
     },
     shadow: {
       raised: "0 1px 2px rgb(15 29 38 / 0.08), 0 1px 3px rgb(15 29 38 / 0.06)",
@@ -70,6 +73,7 @@ export const themes: Record<ThemeName, Theme> = {
       onBrand: "#0c151b",
       danger: "#ff8a95",
       success: "#5fd4a6",
+      warning: "#f2c14e",
     },
     shadow: {
       raised: "0 1px 2px rgb(0 0 0 / 0.4)",

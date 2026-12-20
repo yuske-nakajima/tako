@@ -348,9 +348,69 @@ pre {
 }
 
 /* 確認待ちのセッションは、一覧でも目に入るようにする */
-.session-item[data-waiting] .session-meta {
-  color: var(--tako-color-brand);
+.session-item[data-activity="waiting"] .session-meta {
+  color: var(--tako-color-danger);
   font-weight: var(--tako-font-weight-medium);
+}
+
+/* 様子は名前の前の丸で示す。塗りは手を動かしている、中抜きは待っている */
+.status-dot {
+  display: inline-block;
+  flex: none;
+  width: 0.625rem;
+  height: 0.625rem;
+  margin-right: var(--tako-space-sm);
+  vertical-align: 0.05em;
+  border: 2px solid var(--tako-color-text-muted);
+  border-radius: var(--tako-radius-full);
+}
+
+.session-item[data-activity="working"] .status-dot {
+  background: var(--tako-color-warning);
+  border-color: var(--tako-color-warning);
+  animation: status-pulse var(--tako-duration-loop) ease-in-out infinite;
+}
+
+.session-item[data-activity="waiting"] .status-dot {
+  background: var(--tako-color-danger);
+  border-color: var(--tako-color-danger);
+}
+
+.session-item[data-activity="done"] .status-dot {
+  background: var(--tako-color-success);
+  border-color: var(--tako-color-success);
+}
+
+.session-item[data-activity="idle"] .status-dot {
+  border-color: var(--tako-color-success);
+}
+
+@keyframes status-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* 名前を変えるボタンは、行に触れている間だけ出す */
+.session-entry {
+  position: relative;
+}
+
+.session-entry .rename-button {
+  position: absolute;
+  top: var(--tako-space-xs);
+  right: var(--tako-space-xs);
+  opacity: 0;
+}
+
+.session-entry:hover .rename-button,
+.session-entry .rename-button:focus-visible {
+  opacity: 1;
+}
+
+.rename-field {
+  width: 100%;
+  font: inherit;
 }
 
 /* ---- 会話 ---- */
@@ -374,6 +434,63 @@ pre {
 .conversation-head .muted {
   font-family: var(--tako-font-mono);
   font-size: var(--tako-font-size-sm);
+}
+
+.conversation-title {
+  min-width: 0;
+}
+
+.conversation-title h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--tako-space-sm);
+}
+
+.conversation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--tako-space-sm);
+}
+
+/* Claude Code の /status の代わりに出す欄 */
+.status-panel {
+  padding: var(--tako-space-sm) var(--tako-space-xl);
+  border-bottom: 1px solid var(--tako-color-border);
+  background: var(--tako-color-surface);
+}
+
+.status-panel dl {
+  display: grid;
+  gap: var(--tako-space-xs);
+  margin: 0;
+  font-size: var(--tako-font-size-sm);
+}
+
+.status-panel dl > div {
+  display: grid;
+  grid-template-columns: 10rem 1fr;
+  gap: var(--tako-space-md);
+}
+
+.status-panel dt {
+  color: var(--tako-color-text-muted);
+}
+
+.status-panel dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.status-resume {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tako-space-sm);
+}
+
+.status-resume code {
+  font-family: var(--tako-font-mono);
 }
 
 .workspace-summary {
@@ -1006,4 +1123,214 @@ pre {
   .conversation > .composer {
     width: calc(100% - 2 * var(--tako-space-md));
   }
+}
+
+/* ---- 終わったターンの手順 ---- */
+
+.work-group {
+  font-size: var(--tako-font-size-sm);
+}
+
+details.work-group > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--tako-space-sm);
+  width: fit-content;
+  padding: var(--tako-space-xs) var(--tako-space-sm);
+  color: var(--tako-color-text-muted);
+  border-radius: var(--tako-radius-md);
+  cursor: pointer;
+}
+
+details.work-group > summary:hover {
+  background: var(--tako-color-surface);
+}
+
+.work-tools {
+  font-family: var(--tako-font-mono);
+}
+
+.work-entries {
+  display: grid;
+  gap: var(--tako-space-sm);
+  margin-top: var(--tako-space-sm);
+  padding-left: var(--tako-space-md);
+  border-left: 2px solid var(--tako-color-border);
+}
+
+.tool-mark {
+  margin-left: auto;
+  font-weight: var(--tako-font-weight-bold);
+  color: var(--tako-color-text-muted);
+}
+
+.tool-card[data-status="success"] .tool-mark {
+  color: var(--tako-color-success);
+}
+
+.tool-card[data-status="error"] .tool-mark,
+.tool-card[data-status="denied"] .tool-mark {
+  color: var(--tako-color-danger);
+}
+
+/* 動いている間は、印の代わりに回る輪を出す */
+.tool-card[data-status="running"] .tool-mark {
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 2px solid var(--tako-color-border);
+  border-top-color: var(--tako-color-brand);
+  border-radius: var(--tako-radius-full);
+  animation: tool-spin var(--tako-duration-loop) linear infinite;
+}
+
+@keyframes tool-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---- 拡大 ---- */
+
+.zoomable {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  cursor: zoom-in;
+}
+
+.zoomable .mermaid {
+  display: block;
+}
+
+.zoomable-pre {
+  position: relative;
+}
+
+.zoom-button {
+  position: absolute;
+  top: var(--tako-space-xs);
+  right: var(--tako-space-xs);
+  opacity: 0;
+}
+
+.zoomable-pre:hover .zoom-button,
+.zoomable-pre .zoom-button:focus-visible {
+  opacity: 1;
+}
+
+.zoom-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  background: var(--tako-color-background);
+}
+
+.zoom-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--tako-space-sm);
+  padding: var(--tako-space-sm) var(--tako-space-md);
+  border-bottom: 1px solid var(--tako-color-border);
+  box-shadow: var(--tako-shadow-raised);
+}
+
+.zoom-label {
+  margin-right: auto;
+  font-weight: var(--tako-font-weight-medium);
+}
+
+.zoom-scale {
+  min-width: 3.5rem;
+  text-align: center;
+  font-size: var(--tako-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-stage {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+
+.zoom-stage:active {
+  cursor: grabbing;
+}
+
+.zoom-content {
+  max-width: 100%;
+  max-height: 100%;
+  transform-origin: center;
+}
+
+.zoom-content img,
+.zoom-content svg {
+  display: block;
+  max-width: 90vw;
+  max-height: 80vh;
+  width: auto;
+  height: auto;
+}
+
+.zoom-content .mermaid svg {
+  width: 90vw;
+  max-width: none;
+}
+
+.zoom-text {
+  max-width: 90vw;
+  max-height: 80vh;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+/* ---- スラッシュコマンドの候補 ---- */
+
+.command-menu {
+  display: grid;
+  margin: 0;
+  padding: var(--tako-space-xs);
+  list-style: none;
+  border-bottom: 1px solid var(--tako-color-border);
+}
+
+.command-menu [role="option"] {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) 2fr;
+  gap: var(--tako-space-md);
+  padding: var(--tako-space-xs) var(--tako-space-sm);
+  font-size: var(--tako-font-size-sm);
+  border-radius: var(--tako-radius-sm);
+  cursor: pointer;
+}
+
+.command-menu [aria-selected="true"] {
+  background: var(--tako-color-surface);
+}
+
+.command-name {
+  font-family: var(--tako-font-mono);
+  color: var(--tako-color-text-muted);
+}
+
+.command-name strong {
+  color: var(--tako-color-text);
+}
+
+.command-hint {
+  color: var(--tako-color-text-muted);
+}
+
+.command-description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tako-color-text-muted);
 }

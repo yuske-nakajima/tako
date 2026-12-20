@@ -1,4 +1,5 @@
 import type {
+  AgentAccount,
   AgentHistoryMessage,
   AgentMessage,
   AgentQuery,
@@ -10,7 +11,10 @@ import type {
   PermissionDecision,
 } from "../src/server/agent.js";
 import { Inbox } from "../src/server/inbox.js";
-import type { PermissionMode } from "../src/shared/rpc-contract.js";
+import type {
+  PermissionMode,
+  SlashCommand,
+} from "../src/shared/rpc-contract.js";
 
 type Step = { message: AgentMessage } | { error: Error } | { end: true };
 
@@ -109,6 +113,27 @@ export class FakeQuery implements AgentQuery {
     this.interrupts += 1;
   }
 
+  commands: SlashCommand[] = [
+    {
+      name: "compact",
+      description: "Compact the conversation",
+      argumentHint: "",
+    },
+  ];
+
+  async supportedCommands(): Promise<SlashCommand[]> {
+    return this.commands;
+  }
+
+  async accountInfo(): Promise<AgentAccount> {
+    return {
+      email: "someone@example.com",
+      organization: null,
+      subscriptionType: "max",
+      apiProvider: "firstParty",
+    };
+  }
+
   async setPermissionMode(mode: PermissionMode): Promise<PermissionMode> {
     return mode;
   }
@@ -130,6 +155,8 @@ export interface FakeSdk extends AgentSdk {
   queries: FakeQuery[];
   sessions: AgentSessionInfo[];
   histories: Map<string, AgentHistoryMessage[]>;
+  /** renameSession で付けた名前。 */
+  renamed: Map<string, string>;
   executable: string | null;
   /** 次に query が作られるまで待つ。 */
   nextQuery(): Promise<FakeQuery>;
@@ -142,6 +169,7 @@ export function createFakeSdk(): FakeSdk {
     queries: [],
     sessions: [],
     histories: new Map(),
+    renamed: new Map(),
     executable: "/usr/local/bin/claude",
     query(prompt, options) {
       const query = new FakeQuery(prompt, options);
@@ -176,6 +204,9 @@ export function createFakeSdk(): FakeSdk {
           .map((message) => ({ ...message, uuid: `${id}:${message.uuid}` })),
       );
       return id;
+    },
+    async renameSession(sessionId, _cwd, title) {
+      sdk.renamed.set(sessionId, title);
     },
     async findExecutable() {
       return sdk.executable;

@@ -1,5 +1,5 @@
 {
   "design/symbol/symbol.svg": "b14a0db008a0e3762c02ed6545ee6273b05ed50d5cb44caed7fdf4bc4873ff79",
   "packages/tako-plugin-kit/src/index.ts": "5b1db851ef0a0dd5bcbbcbdfcdfee26f106e8a91cd8f10c974e63f077fcecd1d",
-  "packages/tako-plugin-kit/src/theme.ts": "19d0e55bbd86e6c87808418653c334663d21ace46257a18df23a25a470a59b2e"
+  "packages/tako-plugin-kit/src/theme.ts": "c84dcc83e4020e14379dc3db228b9fb46b1b39e3656958f91b736dcd43e1638b"
 }

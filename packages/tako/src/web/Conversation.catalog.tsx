@@ -23,6 +23,25 @@ const actions: ConversationActions = {
   onStopTask: noop,
   onSwitch: noop,
   onClose: noop,
+  onRename: noop,
+  onLoadStatus: async () => ({
+    model: "claude-opus-5-5",
+    claudeCodeVersion: "3.1.0",
+    account: {
+      email: "someone@example.com",
+      organization: null,
+      subscriptionType: "max",
+      apiProvider: "firstParty",
+    },
+  }),
+  onLoadCommands: async () => [
+    {
+      name: "compact",
+      description: "Compact the conversation",
+      argumentHint: "<instructions>",
+    },
+    { name: "context", description: "Show context usage", argumentHint: "" },
+  ],
 };
 
 export default defineCatalog<{

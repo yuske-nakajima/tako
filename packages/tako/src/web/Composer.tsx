@@ -1,8 +1,9 @@
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import {
   type Image,
   type PermissionMode,
   permissionModeSchema,
+  type SlashCommand,
 } from "../shared/rpc-contract.js";
 import { useT } from "./i18n.js";
 import {
@@ -12,6 +13,7 @@ import {
   readImages,
 } from "./images.js";
 import { onModEnter } from "./keys.js";
+import { CommandMenu, rankCommands, slashQuery } from "./slash.js";
 
 /** `!` で始まる文は、Claude に送らずにシェルで動かす。 */
 export function shellCommandOf(text: string): string | null {
@@ -35,6 +37,7 @@ export function Composer({
   onModeChange,
   onResume,
   onOpenTerminal,
+  loadCommands,
 }: {
   running: boolean;
   stopped: boolean;
@@ -52,9 +55,42 @@ export function Composer({
   onModeChange: (mode: PermissionMode) => void;
   onResume: () => void;
   onOpenTerminal: () => void;
+  /** 候補に出すスラッシュコマンドを読む。`/` を初めて打ったときに呼ぶ。 */
+  loadCommands?: () => Promise<SlashCommand[]>;
 }) {
   const t = useT();
   const [text, setText] = useState("");
+  const menuId = useId();
+  const [commands, setCommands] = useState<SlashCommand[] | null>(null);
+  const [active, setActive] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const query = slashQuery(text);
+  const wantsCommands = query !== null && commands === null;
+  useEffect(() => {
+    if (!wantsCommands) return;
+    // tako が受ける /status を先に置き、claude のコマンドを後に続ける
+    const own: SlashCommand[] = [
+      {
+        name: "status",
+        description: t("sessionStatus.command"),
+        argumentHint: "",
+      },
+    ];
+    setCommands(own);
+    loadCommands?.().then(
+      (loaded) => setCommands([...own, ...loaded]),
+      () => {},
+    );
+  }, [wantsCommands, loadCommands, t]);
+  const matches =
+    query !== null && dismissed !== text
+      ? rankCommands(commands ?? [], query)
+      : [];
+  const menuOpen = matches.length > 0;
+  const pick = (picked: SlashCommand) => {
+    setText(`/${picked.name} `);
+    setActive(0);
+  };
   const [images, setImages] = useState<Image[]>([]);
   // ファイルを読む間に貼り足し・外し・送信があっても、いちばん新しい添付に重ねる
   const imagesRef = useRef<Image[]>([]);
@@ -159,6 +195,16 @@ export function Composer({
           {error}
         </p>
       ))}
+      {menuOpen && (
+        <CommandMenu
+          id={menuId}
+          label={t("composer.commands")}
+          commands={matches}
+          query={query ?? ""}
+          active={Math.min(active, matches.length - 1)}
+          onPick={pick}
+        />
+      )}
       <label className="composer-input">
         <span className="visually-hidden">{t("composer.message")}</span>
         <textarea
@@ -171,8 +217,42 @@ export function Composer({
                 ? t("composer.placeholderWaiting")
                 : t("composer.placeholder")
           }
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={onModEnter(() => void submit())}
+          aria-autocomplete="list"
+          aria-controls={menuOpen ? menuId : undefined}
+          aria-activedescendant={menuOpen ? `${menuId}-${active}` : undefined}
+          onChange={(event) => {
+            setText(event.target.value);
+            setActive(0);
+          }}
+          onKeyDown={(event) => {
+            if (menuOpen && !event.nativeEvent.isComposing) {
+              const picked = matches[active];
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                const step = event.key === "ArrowDown" ? 1 : -1;
+                setActive(
+                  (current) =>
+                    (current + step + matches.length) % matches.length,
+                );
+                return;
+              }
+              if (
+                picked &&
+                (event.key === "Tab" ||
+                  (event.key === "Enter" && !event.metaKey && !event.ctrlKey))
+              ) {
+                event.preventDefault();
+                pick(picked);
+                return;
+              }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setDismissed(text);
+                return;
+              }
+            }
+            onModEnter(() => void submit())(event);
+          }}
           onPaste={(event) => {
             if (!isImagePaste(event.clipboardData)) return;
             const files = [...event.clipboardData.files];

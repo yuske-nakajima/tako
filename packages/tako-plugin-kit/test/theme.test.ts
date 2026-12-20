@@ -34,6 +34,7 @@ describe.each<ThemeName>(["light", "dark"])("%s のテーマ", (name) => {
     ["onBrand", "brand"],
     ["danger", "background"],
     ["success", "background"],
+    ["warning", "background"],
   ] as const)("%s と %s のコントラスト比が WCAG AA の 4.5 以上", (fg, bg) => {
     expect(contrast(color[fg], color[bg])).toBeGreaterThanOrEqual(4.5);
   });

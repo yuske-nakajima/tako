@@ -5,6 +5,7 @@ import {
   type PermissionMode,
   permissionModeSchema,
   type SettingSource,
+  type SlashCommand,
 } from "../shared/rpc-contract.js";
 
 /** SDK のメッセージ。形はサーバーの組み立てで確かめながら読む。 */
@@ -73,8 +74,17 @@ export interface AgentQueryOptions {
   onToolStart: (toolUseId: string, toolName: string, input: unknown) => void;
 }
 
+export interface AgentAccount {
+  email: string | null;
+  organization: string | null;
+  subscriptionType: string | null;
+  apiProvider: string | null;
+}
+
 export interface AgentQuery extends AsyncIterable<AgentMessage> {
   interrupt(): Promise<void>;
+  supportedCommands(): Promise<SlashCommand[]>;
+  accountInfo(): Promise<AgentAccount>;
   /** @returns 実際に効いたモード。わからないときは null */
   setPermissionMode(mode: PermissionMode): Promise<PermissionMode | null>;
   stopTask(taskId: string): Promise<void>;
@@ -113,6 +123,7 @@ export interface AgentSdk {
     cwd: string,
     upToMessageId: string,
   ): Promise<string>;
+  renameSession(sessionId: string, cwd: string, title: string): Promise<void>;
   /** @returns 利用者が入れた claude の実行ファイル。見つからないときは null */
   findExecutable(): Promise<string | null>;
 }
@@ -225,6 +236,23 @@ export function createAgentSdk(): AgentSdk {
         async interrupt() {
           await (await pending).interrupt();
         },
+        async supportedCommands() {
+          const commands = await (await pending).supportedCommands();
+          return commands.map(({ name, description, argumentHint }) => ({
+            name,
+            description,
+            argumentHint,
+          }));
+        },
+        async accountInfo() {
+          const account = await (await pending).accountInfo();
+          return {
+            email: account.email ?? null,
+            organization: account.organization ?? null,
+            subscriptionType: account.subscriptionType ?? null,
+            apiProvider: account.apiProvider ?? null,
+          };
+        },
         async setPermissionMode(mode) {
           const response = await (await pending).setPermissionMode(mode);
           // claude が返すモードは求めたものと違うことがあり、tako が扱わないモードもありうる
@@ -276,6 +304,9 @@ export function createAgentSdk(): AgentSdk {
         upToMessageId,
       });
       return result.sessionId;
+    },
+    async renameSession(sessionId, cwd, title) {
+      await (await load()).renameSession(sessionId, title, { dir: cwd });
     },
     findExecutable: () => findClaudeExecutable(),
   };

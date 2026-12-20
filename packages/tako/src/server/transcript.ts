@@ -77,6 +77,8 @@ export interface TranscriptUpdate {
   tasks: BackgroundTask[] | null;
   /** claude が知らせた、いまの許可のモード。知らせがなければ null。 */
   reportedMode: string | null;
+  /** init が知らせた、使うモデルと Claude Code の版。init でなければ null。 */
+  runtime: { model: string | null; version: string | null } | null;
 }
 
 /**
@@ -283,6 +285,7 @@ export class Transcript {
     let problem: SessionProblem | null = null;
     let tasks: BackgroundTask[] | null = null;
     let reportedMode: string | null = null;
+    let runtime: TranscriptUpdate["runtime"] = null;
 
     switch (message.type) {
       case "stream_event":
@@ -339,15 +342,27 @@ export class Transcript {
       case "system": {
         tasks = this.#systemMessage(message);
         // init は入力ごとに届き、そのときのモードを知らせる
-        if (
-          message.subtype === "init" &&
-          typeof message.permissionMode === "string"
-        )
+        if (message.subtype !== "init") break;
+        if (typeof message.permissionMode === "string")
           reportedMode = message.permissionMode;
+        runtime = {
+          model: typeof message.model === "string" ? message.model : null,
+          version:
+            typeof message.claude_code_version === "string"
+              ? message.claude_code_version
+              : null,
+        };
         break;
       }
     }
-    return { entries: changed, turnEnded, problem, tasks, reportedMode };
+    return {
+      entries: changed,
+      turnEnded,
+      problem,
+      tasks,
+      reportedMode,
+      runtime,
+    };
   }
 
   #systemMessage(message: AgentMessage): BackgroundTask[] | null {

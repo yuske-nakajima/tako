@@ -70,6 +70,8 @@ Commands ─ セッションの管理 ─ Agent SDK ─ claude
 - Claude Code の既定の指示に、tako の画面で動いていること（ターミナルのキー操作がないこと、モードの切り替え先、画像が画面に出ること）を足します
 - 発言に添えた画像と、ツールの結果の画像は、base64 のまま会話の項目に持ちます。添える画像は Messages API の上限に合わせて base64 で 1 枚 5 MB まで、HTTP の本文の上限はそこから決めます。履歴から組み立てても同じ項目になります
 - `session.get` は、cwd の概要（git のブランチ、`README.md` の最初の見出し、直下の項目の数）を付けて返します
+- 名前の変更は、claude に発言を送ったセッションでは SDK の `renameSession` で claude の記録の名前も変えます。claude は最初の発言まで記録を作らないので、送る前の名前は tako だけが持ちます
+- Claude Code の `/status` は SDK では使えないので、tako が `system` の `init` のモデルと版、SDK の `accountInfo` から状態を返します。入力欄の候補は SDK の `supportedCommands` から読みます
 - 開いたセッションと確認待ちは `~/.tako/sessions.json` に置き、tako を再起動しても一覧と履歴を出します。再起動の前の確認待ちには答えられず、再開すると Claude が改めて確認します
 - 会話の履歴は SDK が `~/.claude/projects/` に保存したものを読み、tako は複製しません。ターミナルで始めたセッションも同じ一覧から続けられます
 - SDK はテストで偽物に差し替えます。認証のいる確認は、実際の `claude` で作者が行います
