@@ -322,6 +322,10 @@ export const pluginSummarySchema = pluginDisclosureSchema.extend({
   server: z.enum(["none", "starting", "running", "external", "failed"]),
   /** 読み込めない、または止めた理由。 */
   problem: z.string().nullable(),
+  /** 宣言の views。path はサーバーの中のパス。返さない版のサーバーには空とみなす。 */
+  views: z.array(z.object({ path: z.string(), title: z.string() })).default([]),
+  /** 画面を読める、動いているサーバーのオリジン。動いていなければ null。返さない版のサーバーには null とみなす。 */
+  origin: z.string().nullable().default(null),
 });
 export type PluginSummary = z.infer<typeof pluginSummarySchema>;
 
@@ -601,6 +605,8 @@ export const serverEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("connection"), connectionId: z.string() }),
   /** 定期実行が変わった。画面は schedule.list で読み直す。 */
   z.object({ type: z.literal("schedules") }),
+  /** プラグインかそのサーバーの様子が変わった。画面は plugin.list で読み直す。 */
+  z.object({ type: z.literal("plugins") }),
   z.object({
     type: z.literal("session"),
     sessionId: z.string(),

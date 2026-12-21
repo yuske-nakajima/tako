@@ -249,6 +249,21 @@ export function appHandlers({
     "permission.respond": () => ({ ok: true as const }),
     "session.stopTask": () => ({ ok: true as const }),
     "schedule.list": () => ({ schedules: sampleSchedules() }),
+    "plugin.list": () => ({
+      plugins: [
+        {
+          name: "notes",
+          path: `${SAMPLE_CWD}/notes-plugin`,
+          command: ["node", "server.mjs"],
+          access: "read" as const,
+          events: [],
+          server: "starting" as const,
+          problem: null,
+          views: [{ path: "/", title: "Notes" }],
+          origin: null,
+        },
+      ],
+    }),
     "schedule.update": () => ({ ok: true as const }),
     "schedule.run": () => ({ runId: "r5" }),
   };

@@ -29,7 +29,7 @@ tako には、入れてサインインした Claude Code の CLI（`claude`）�
 | パッケージ | 内容 |
 | --- | --- |
 | [`@yuske-nakajima/tako`](./packages/tako) | ホストアプリと CLI |
-| [`@yuske-nakajima/tako-plugin-kit`](./packages/tako-plugin-kit) | プラグインを作るための型、宣言の検証、サーバーの起動の約束事、テーマのトークン |
+| [`@yuske-nakajima/tako-plugin-kit`](./packages/tako-plugin-kit) | プラグインを作るための型、宣言の検証、サーバーの起動の約束事、画面の受け取り、テーマのトークン |
 
 ## 開発
 

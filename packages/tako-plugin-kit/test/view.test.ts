@@ -1,0 +1,89 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  isTakoInitMessage,
+  listenTakoInit,
+  motion,
+  TAKO_INIT,
+  takoInitMessage,
+  themes,
+} from "../src/index.js";
+
+afterEach(() => {
+  document.documentElement.removeAttribute("style");
+});
+
+describe("tako:init", () => {
+  it("明暗の色、変わらない値、セッションを持ち、形の検査に通る", () => {
+    const message = takoInitMessage({
+      theme: "dark",
+      reducedMotion: false,
+      sessionId: "s1",
+    });
+    expect(isTakoInitMessage(message)).toBe(true);
+    expect(message.variables["--tako-color-background"]).toBe(
+      themes.dark.color.background,
+    );
+    expect(message.variables["--tako-duration-short"]).toBe(
+      `${motion.duration.short}ms`,
+    );
+    expect(message.sessionId).toBe("s1");
+  });
+
+  it("動きを減らす設定では、時間の変数を 0 にする", () => {
+    const message = takoInitMessage({
+      theme: "light",
+      reducedMotion: true,
+      sessionId: null,
+    });
+    expect(message.variables["--tako-duration-medium"]).toBe("0ms");
+  });
+
+  it("形の違うものを tako:init と認めない", () => {
+    const valid = takoInitMessage({
+      theme: "light",
+      reducedMotion: false,
+      sessionId: null,
+    });
+    for (const value of [
+      null,
+      { ...valid, version: 2 },
+      { ...valid, theme: "blue" },
+      { ...valid, variables: { "--x": 1 } },
+      { ...valid, sessionId: 1 },
+    ])
+      expect(isTakoInitMessage(value)).toBe(false);
+  });
+});
+
+describe("listenTakoInit", () => {
+  it("親の窓から tako のオリジンで届いたものだけを受け、変数を :root に書く", () => {
+    const callback = vi.fn();
+    const stop = listenTakoInit(callback);
+    const message = takoInitMessage({
+      theme: "dark",
+      reducedMotion: false,
+      sessionId: "s1",
+    });
+    const send = (source: Window | null, origin: string) =>
+      window.dispatchEvent(
+        new MessageEvent("message", { data: message, source, origin }),
+      );
+    send(null, "http://127.0.0.1:6200");
+    // ほかのサイトが画面を枠に入れて送ったもの
+    send(window.parent, "https://evil.example");
+    send(window.parent, "http://127.0.0.1.evil.example:80");
+    expect(callback).not.toHaveBeenCalled();
+    send(window.parent, "http://127.0.0.1:6200");
+    expect(callback).toHaveBeenCalledWith(message);
+    expect(message.type).toBe(TAKO_INIT);
+    expect(
+      document.documentElement.style.getPropertyValue(
+        "--tako-color-background",
+      ),
+    ).toBe(themes.dark.color.background);
+    stop();
+    send(window.parent, "http://localhost:6200");
+    expect(callback).toHaveBeenCalledTimes(1);
+  });
+});

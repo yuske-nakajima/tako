@@ -46,6 +46,23 @@ tako waits for that file and for `/.tako/health`, called with the token, to retu
 On SIGTERM or SIGINT, the runtime removes the file and closes the server.
 A plugin whose declaration sets `data: true` gets its data directory in the `TAKO_PLUGIN_DATA` environment variable.
 
+## Plugin views
+
+The paths a plugin declares in `views` are pages of its server. tako opens them in an iframe in the pane on the right.
+On each page, `listenTakoInit()` receives `tako:init` from tako: the light or dark theme, the reduce motion setting, the `--tako-` CSS variables, and the ID of the session open in tako (`null` when none is open).
+It accepts messages only from the parent window with tako's origin (`http://127.0.0.1:<port>` or `http://localhost:<port>`), writes the variables to `:root`, and tells tako it is ready with `tako:ready`.
+It does not compare the port, so a page of another plugin or of another local server that frames yours can still send it `tako:init`.
+Every plugin server listens on `127.0.0.1`, and cookies are not separated by port, so all plugin pages see the same cookies. The port changes at every start, so `localStorage` and other storage for the page's origin are lost when the server restarts, and another plugin that later gets the same port can read them. Keep secrets and data you want to keep on the server, in the data directory, instead.
+tako sends `tako:init` again when you open another session or the theme changes.
+
+```ts
+import { listenTakoInit } from "@yuske-nakajima/tako-plugin-kit";
+
+listenTakoInit(({ sessionId }) => {
+  document.querySelector("#session")!.textContent = sessionId ?? "none";
+});
+```
+
 ## Theme
 
 `themes`, `typography`, `space`, `radius`, and `motion` hold the values tako uses for its screens.

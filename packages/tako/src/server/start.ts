@@ -107,7 +107,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     dataDirectory: path.join(home, "data"),
     log: (message) => console.error(message),
     logError: (error) => console.error(error),
-    onChange: () => {},
+    onChange: () => events.publish({ type: "plugins" }),
     timings: options.pluginTimings,
   });
   const sessions = await SessionManager.create({

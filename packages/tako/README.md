@@ -83,6 +83,9 @@ A plugin added while sessions are running is added to them too. A removed plugin
 If the command, writing, or events in a plugin's declaration change after you confirmed them, tako does not load it until you run `tako plugin link` again.
 If a plugin's server stops within 30 seconds of starting, tako starts it again up to 3 times and then stops it; `tako plugin list` shows why.
 
+The pages a plugin declares in `views` are listed under "Plugin views" in the sidebar. Choose one to open it in the pane on the right. You can open several as tabs, reorder them, and change the pane's width; the browser keeps the layout. In a narrow window, the pane goes below the conversation.
+If a session could not load a plugin, the conversation shows which one and why.
+
 tako is not an official Anthropic product and is not affiliated with Anthropic.
 
 ## License

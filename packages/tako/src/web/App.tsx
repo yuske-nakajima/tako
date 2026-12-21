@@ -11,6 +11,16 @@ import type { SessionSummary } from "../shared/rpc-contract.js";
 import { useUnread } from "./activity.js";
 import { I18nProvider, LanguageSelect, type Translate, useT } from "./i18n.js";
 import { NewSessionDialog } from "./NewSessionForm.js";
+import {
+  DOCK_WIDTH,
+  dockShownWidth,
+  dockSpace,
+  PluginDock,
+  PluginViewsNav,
+  useDockLayout,
+  usePlugins,
+  useWindowWidth,
+} from "./PluginDock.js";
 import { useRecentlyClosed } from "./recent.js";
 import {
   hrefFor,
@@ -245,6 +255,17 @@ function TakoApp() {
   };
   const canStart = connected && Boolean(executable);
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
+  const plugins = usePlugins(connection);
+  const [dock, dockActions] = useDockLayout();
+  const docked = dock.open.length > 0;
+  const windowWidth = useWindowWidth();
+  const space = dockSpace(windowWidth, sidebarWidth);
+  // 左の欄と会話の画面を残すと右に収まらないときは、ペインを会話の下に並べる
+  const dockClass = !docked
+    ? "app"
+    : space >= DOCK_WIDTH.min
+      ? "app with-dock"
+      : "app with-dock dock-below";
   const title = pageTitle(route, lists, t);
   useEffect(() => {
     document.title = title ? `${title} · tako` : "tako";
@@ -278,8 +299,13 @@ function TakoApp() {
 
   return (
     <div
-      className="app"
-      style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}
+      className={dockClass}
+      style={
+        {
+          "--sidebar-width": `${sidebarWidth}px`,
+          "--dock-width": `${dockShownWidth(dock.width, space)}px`,
+        } as CSSProperties
+      }
     >
       <aside className="sidebar">
         <SidebarResizer width={sidebarWidth} onResize={setSidebarWidth} />
@@ -334,6 +360,11 @@ function TakoApp() {
           />
         )}
         <div className="sidebar-lists">
+          <PluginViewsNav
+            plugins={plugins}
+            layout={dock}
+            onToggle={dockActions.toggle}
+          />
           <SessionList
             open={lists.open}
             past={lists.past}
@@ -383,6 +414,13 @@ function TakoApp() {
           <p className="muted">{t("main.empty")}</p>
         )}
       </main>
+      <PluginDock
+        plugins={plugins}
+        layout={dock}
+        actions={dockActions}
+        sessionId={selected}
+        space={space}
+      />
     </div>
   );
 }

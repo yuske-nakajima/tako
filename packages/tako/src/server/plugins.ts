@@ -4,6 +4,7 @@ import {
   type PluginManifest,
   validateManifest,
 } from "@yuske-nakajima/tako-plugin-kit";
+import { PLUGIN_HOST } from "@yuske-nakajima/tako-plugin-kit/runtime";
 import {
   type PluginDisclosure,
   type PluginSummary,
@@ -50,6 +51,11 @@ interface LoadedPlugin {
   process: PluginProcess | null;
   /** 読み込めない理由。あればセッションに渡さず、サーバーも起動しない。 */
   problem: string | null;
+}
+
+/** プラグインのサーバーは 127.0.0.1 だけで待ち受ける。 */
+function originOf(info: { port: number } | null): string | null {
+  return info ? `http://${PLUGIN_HOST}:${info.port}` : null;
 }
 
 function invalid(message: string): CommandError {
@@ -261,6 +267,11 @@ export class PluginManager {
             ? "starting"
             : plugin.process.state,
       problem: plugin.problem ?? plugin.process?.problem ?? null,
+      views: (plugin.manifest?.views ?? []).map(({ path, title }) => ({
+        path,
+        title,
+      })),
+      origin: originOf(plugin.process?.info ?? null),
     }));
   }
 
