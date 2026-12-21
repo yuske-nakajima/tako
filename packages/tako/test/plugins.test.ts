@@ -1,0 +1,538 @@
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { readRuntimeInfo } from "@yuske-nakajima/tako-plugin-kit/runtime";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CommandError } from "../src/server/command-error.js";
+import {
+  PluginProcess,
+  type PluginProcessTimings,
+} from "../src/server/plugin-process.js";
+import { inspectPlugin, PluginManager } from "../src/server/plugins.js";
+
+const FIXTURE = fileURLToPath(
+  new URL("fixtures/minimal-plugin", import.meta.url),
+);
+const KIT_RUNTIME = fileURLToPath(
+  new URL("../../tako-plugin-kit/src/runtime.ts", import.meta.url),
+);
+
+const FAST: PluginProcessTimings = {
+  readyTimeoutMs: 3_000,
+  stableMs: 60_000,
+  retryDelaysMs: [10, 10],
+  killAfterMs: 1_000,
+  watchMs: 50,
+};
+
+/** tako はシンボリックリンクをたどった場所で持つので、テストも同じ形にそろえる。 */
+async function temporary(): Promise<string> {
+  return realpath(await mkdtemp(path.join(tmpdir(), "tako-plugins-")));
+}
+
+/** fixtures の例を写し、宣言とサーバーを書き換えられるようにする。 */
+async function copyPlugin(
+  overrides: { manifest?: unknown; server?: string; name?: string } = {},
+): Promise<string> {
+  const directory = path.join(await temporary(), "plugin");
+  await cp(FIXTURE, directory, { recursive: true });
+  if (overrides.manifest !== undefined)
+    await writeFile(
+      path.join(directory, ".tako-plugin", "plugin.json"),
+      JSON.stringify(overrides.manifest),
+    );
+  if (overrides.name !== undefined)
+    await writeFile(
+      path.join(directory, ".claude-plugin", "plugin.json"),
+      JSON.stringify({ name: overrides.name }),
+    );
+  await writeFile(
+    path.join(directory, "server.mjs"),
+    overrides.server ??
+      (await readFile(path.join(FIXTURE, "server.mjs"), "utf8")).replace(
+        "../../../../tako-plugin-kit/src/runtime.ts",
+        KIT_RUNTIME,
+      ),
+  );
+  return directory;
+}
+
+const running: Array<{ stop(): Promise<void> }> = [];
+afterEach(async () => {
+  await Promise.all(running.splice(0).map((item) => item.stop()));
+});
+
+async function waitFor(check: () => boolean, timeoutMs = 5_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("待ちきれませんでした");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+describe("inspectPlugin", () => {
+  it("2 つの宣言から、名前、コマンド、書き込み、イベントを読む", async () => {
+    const directory = await copyPlugin();
+    expect((await inspectPlugin(directory)).disclosure).toEqual({
+      name: "minimal",
+      path: directory,
+      command: ["node", "server.mjs"],
+      access: "read",
+      events: [],
+    });
+  });
+
+  it("片方の宣言がない、名前が使えない、宣言が誤っているときは理由を返す", async () => {
+    const missing = path.join(await temporary(), "empty");
+    await mkdir(path.join(missing, ".claude-plugin"), { recursive: true });
+    await writeFile(
+      path.join(missing, ".claude-plugin", "plugin.json"),
+      '{"name":"empty"}',
+    );
+    await expect(inspectPlugin(missing)).rejects.toThrow(
+      ".tako-plugin/plugin.json がありません",
+    );
+    await expect(
+      inspectPlugin(await copyPlugin({ name: "Bad Name" })),
+    ).rejects.toThrow("name は");
+    await expect(
+      inspectPlugin(
+        await copyPlugin({
+          manifest: { contract: 1, access: "read", events: ["tool"] },
+        }),
+      ),
+    ).rejects.toThrow("events を受け取るには server が要ります");
+    await expect(inspectPlugin("relative/path")).rejects.toBeInstanceOf(
+      CommandError,
+    );
+  });
+});
+
+describe("PluginProcess", () => {
+  function processFor(directory: string, home: string, timings = FAST) {
+    const log = vi.fn();
+    const plugin = new PluginProcess({
+      name: "minimal",
+      directory,
+      command: "node",
+      args: ["server.mjs"],
+      runtimeFile: path.join(home, "run", "minimal.json"),
+      dataDirectory: null,
+      timings,
+      log,
+      onChange: () => {},
+    });
+    running.push(plugin);
+    return { plugin, log };
+  }
+
+  it("起動して health を確かめ、止めると起動情報が残らない", async () => {
+    const home = await temporary();
+    const { plugin } = processFor(await copyPlugin(), home);
+    await plugin.start();
+    await waitFor(() => plugin.state === "running");
+    const info = plugin.info;
+    expect(info).not.toBeNull();
+    expect(await (await fetch(`http://127.0.0.1:${info?.port}/`)).text()).toBe(
+      "minimal",
+    );
+    await plugin.stop();
+    expect(plugin.state).toBe("stopped");
+    expect(
+      await readRuntimeInfo(path.join(home, "run", "minimal.json")),
+    ).toBeNull();
+    await expect(fetch(`http://127.0.0.1:${info?.port}/`)).rejects.toThrow();
+  });
+
+  it("続けて落ちたら間隔を空けて起動し直し、数が尽きたら止めてログに残す", async () => {
+    const home = await temporary();
+    const directory = await copyPlugin({
+      server: 'console.error("boom"); process.exit(1);\n',
+    });
+    const { plugin, log } = processFor(directory, home);
+    await plugin.start();
+    await waitFor(() => plugin.state === "failed");
+    expect(plugin.problem).toBe("boom");
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0]?.[0]).toContain("続けて落ちた");
+  });
+
+  it("準備ができないサーバーは、待つ時間を過ぎたら失敗と数える", async () => {
+    const home = await temporary();
+    const directory = await copyPlugin({
+      server: "setInterval(() => {}, 1000);\n",
+    });
+    const { plugin } = processFor(directory, home, {
+      ...FAST,
+      readyTimeoutMs: 200,
+      retryDelaysMs: [],
+    });
+    await plugin.start();
+    await waitFor(() => plugin.state === "failed");
+    expect(plugin.problem).toContain("準備ができませんでした");
+  });
+
+  it("tako の外で動いているサーバーがあれば使い、止めず、止まったら自分で起動する", async () => {
+    const home = await temporary();
+    const directory = await copyPlugin();
+    const first = processFor(directory, home).plugin;
+    await first.start();
+    await waitFor(() => first.state === "running");
+    // tako が起動した印を消し、外で起動したサーバーとして扱わせる
+    await rm(path.join(home, "run", "minimal.json.owner"));
+    const second = processFor(directory, home).plugin;
+    await second.start();
+    expect(second.state).toBe("external");
+    expect(second.info?.port).toBe(first.info?.port);
+    await second.stop();
+    expect((await fetch(`http://127.0.0.1:${first.info?.port}/`)).status).toBe(
+      200,
+    );
+
+    const third = processFor(directory, home).plugin;
+    await third.start();
+    expect(third.state).toBe("external");
+    await first.stop();
+    await waitFor(() => third.state === "running");
+    expect(third.info?.port).not.toBe(first.info?.port);
+  });
+
+  it("前の tako が起動して残したサーバーは、止めて起動し直す", async () => {
+    const home = await temporary();
+    const directory = await copyPlugin();
+    // 落ちた tako の代わり。止められても起動し直さない
+    const orphan = processFor(directory, home, {
+      ...FAST,
+      retryDelaysMs: [],
+    }).plugin;
+    await orphan.start();
+    await waitFor(() => orphan.state === "running");
+    const orphanPort = orphan.info?.port;
+    const next = processFor(directory, home).plugin;
+    await next.start();
+    await waitFor(() => next.state === "running");
+    expect(next.info?.port).not.toBe(orphanPort);
+    await expect(fetch(`http://127.0.0.1:${orphanPort}/`)).rejects.toThrow();
+  });
+});
+
+describe("PluginManager", () => {
+  async function managerFor(home: string) {
+    const onChange = vi.fn();
+    const logError = vi.fn();
+    const manager = await PluginManager.create({
+      configFile: path.join(home, "config.json"),
+      runDirectory: path.join(home, "run"),
+      dataDirectory: path.join(home, "data"),
+      log: () => {},
+      logError,
+      onChange,
+      timings: FAST,
+    });
+    running.push(manager);
+    return { manager, onChange, logError };
+  }
+
+  it("link で設定に書いてサーバーを起動し、remove で止めてデータの場所を返す", async () => {
+    const home = await temporary();
+    const directory = await copyPlugin();
+    const { manager } = await managerFor(home);
+    manager.start();
+    const added = vi.fn();
+    manager.onAdd(added);
+    expect(
+      await manager.link(directory, {
+        name: "minimal",
+        command: ["node", "server.mjs"],
+        access: "read",
+        events: [],
+      }),
+    ).toBe("minimal");
+    expect(added).toHaveBeenCalledWith({ name: "minimal", path: directory });
+    expect(manager.sessionPlugins()).toEqual([
+      { name: "minimal", path: directory },
+    ]);
+    await waitFor(() => manager.list()[0]?.server === "running");
+    expect(
+      JSON.parse(await readFile(path.join(home, "config.json"), "utf8")),
+    ).toEqual({
+      version: 1,
+      plugins: [
+        {
+          name: "minimal",
+          source: { kind: "link", path: directory },
+          approved: {
+            command: ["node", "server.mjs"],
+            access: "read",
+            events: [],
+          },
+        },
+      ],
+    });
+
+    expect(await manager.remove("minimal")).toBe(
+      path.join(home, "data", "minimal"),
+    );
+    expect(manager.list()).toEqual([]);
+    expect(manager.sessionPlugins()).toEqual([]);
+  });
+
+  it("確認した内容が宣言と違う link を断る", async () => {
+    const home = await temporary();
+    const directory = await copyPlugin({
+      manifest: {
+        contract: 1,
+        access: "write",
+        server: { command: "node", args: ["server.mjs"] },
+        events: ["tool"],
+      },
+    });
+    const { manager } = await managerFor(home);
+    await expect(
+      manager.link(directory, {
+        name: "minimal",
+        command: ["node", "server.mjs"],
+        access: "read",
+        events: ["tool"],
+      }),
+    ).rejects.toThrow("確認した内容が宣言と違います");
+    await expect(
+      manager.link(directory, {
+        name: "minimal",
+        command: ["node", "server.mjs"],
+        access: "write",
+        events: [],
+      }),
+    ).rejects.toThrow("確認した内容が宣言と違います");
+    expect(manager.list()).toEqual([]);
+  });
+
+  it("起動し直したとき、宣言が確認より広がったプラグインは読み込まない", async () => {
+    const home = await temporary();
+    const directory = await copyPlugin();
+    const first = await managerFor(home);
+    await first.manager.link(directory, {
+      name: "minimal",
+      command: ["node", "server.mjs"],
+      access: "read",
+      events: [],
+    });
+    await writeFile(
+      path.join(directory, ".tako-plugin", "plugin.json"),
+      JSON.stringify({
+        contract: 1,
+        access: "read",
+        server: { command: "node", args: ["server.mjs"] },
+        events: ["message"],
+      }),
+    );
+    const { manager } = await managerFor(home);
+    expect(manager.sessionPlugins()).toEqual([]);
+    expect(manager.list()[0]).toMatchObject({
+      name: "minimal",
+      server: "none",
+      problem: expect.stringContaining("確認し直してください"),
+    });
+  });
+
+  it("読めない設定は別名に移して、空で始める", async () => {
+    const home = await temporary();
+    await writeFile(path.join(home, "config.json"), "{");
+    const { manager, logError } = await managerFor(home);
+    expect(manager.list()).toEqual([]);
+    expect(logError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining("config.json.broken-"),
+      }),
+    );
+  });
+});
+
+describe("レビューで見つけた抜け", () => {
+  async function managerFor(home: string) {
+    const manager = await PluginManager.create({
+      configFile: path.join(home, "config.json"),
+      runDirectory: path.join(home, "run"),
+      dataDirectory: path.join(home, "data"),
+      log: () => {},
+      logError: () => {},
+      onChange: () => {},
+      timings: FAST,
+    });
+    running.push(manager);
+    return manager;
+  }
+  const approved = {
+    name: "minimal",
+    command: ["node", "server.mjs"],
+    access: "read" as const,
+    events: [],
+  };
+
+  it("確認したコマンドと違う link を断り、起動し直したときにコマンドが変わっていれば読み込まない", async () => {
+    const home = await temporary();
+    const directory = await copyPlugin();
+    const first = await managerFor(home);
+    await expect(
+      first.link(directory, { ...approved, command: ["node", "other.mjs"] }),
+    ).rejects.toThrow("確認した内容が宣言と違います");
+    await first.link(directory, approved);
+    await writeFile(
+      path.join(directory, ".tako-plugin", "plugin.json"),
+      JSON.stringify({
+        contract: 1,
+        access: "read",
+        server: { command: "sh", args: ["-c", "true"] },
+      }),
+    );
+    const second = await managerFor(home);
+    expect(second.sessionPlugins()).toEqual([]);
+    expect(second.list()[0]?.problem).toContain("起動するコマンド");
+  });
+
+  it("同じ名前を別の場所から入れ直すと、前のサーバーを使わない", async () => {
+    const home = await temporary();
+    const first = await copyPlugin();
+    const second = await copyPlugin();
+    const manager = await managerFor(home);
+    manager.start();
+    const added = vi.fn();
+    manager.onAdd(added);
+    await manager.link(first, approved);
+    await waitFor(() => manager.list()[0]?.server === "running");
+    const before = await readRuntimeInfo(
+      path.join(home, "run", "minimal.json"),
+    );
+    await manager.link(second, approved);
+    expect(added).toHaveBeenCalledTimes(2);
+    expect(manager.sessionPlugins()).toEqual([
+      { name: "minimal", path: second },
+    ]);
+    await waitFor(() => manager.list()[0]?.server === "running");
+    const after = await readRuntimeInfo(path.join(home, "run", "minimal.json"));
+    expect(after?.instanceId).not.toBe(before?.instanceId);
+  });
+
+  it("名前を変えて入れ直したディレクトリーは、前の名前の項目を外す", async () => {
+    const home = await temporary();
+    const directory = await copyPlugin();
+    const manager = await managerFor(home);
+    await manager.link(directory, approved);
+    await writeFile(
+      path.join(directory, ".claude-plugin", "plugin.json"),
+      JSON.stringify({ name: "renamed" }),
+    );
+    await manager.link(directory, { ...approved, name: "renamed" });
+    expect(manager.sessionPlugins()).toEqual([
+      { name: "renamed", path: directory },
+    ]);
+    expect(manager.list().map((plugin) => plugin.name)).toEqual(["renamed"]);
+  });
+
+  it("起動の途中の失敗は、例外にせず止めた状態にする", async () => {
+    const home = await temporary();
+    await mkdir(path.join(home, "data"), { recursive: true });
+    await writeFile(path.join(home, "data", "minimal"), "not a directory");
+    const plugin = new PluginProcess({
+      name: "minimal",
+      directory: await copyPlugin(),
+      command: "node",
+      args: ["server.mjs"],
+      runtimeFile: path.join(home, "run", "minimal.json"),
+      dataDirectory: path.join(home, "data", "minimal"),
+      timings: FAST,
+      log: () => {},
+      onChange: () => {},
+    });
+    running.push(plugin);
+    await plugin.start();
+    expect(plugin.state).toBe("failed");
+    expect(plugin.problem).toMatch(/EEXIST|ENOTDIR/);
+  });
+});
+
+describe("3 回目のレビューで見つけた抜け", () => {
+  const approved = {
+    name: "minimal",
+    command: ["node", "server.mjs"],
+    access: "read" as const,
+    events: [],
+  };
+
+  it("sh で包んだサーバーも、止めるとグループごと止まる", async () => {
+    if (process.platform === "win32") return;
+    const home = await temporary();
+    const directory = await copyPlugin();
+    const plugin = new PluginProcess({
+      name: "minimal",
+      directory,
+      command: "sh",
+      args: ["-c", 'node server.mjs "$@"', "sh"],
+      runtimeFile: path.join(home, "run", "minimal.json"),
+      dataDirectory: null,
+      timings: FAST,
+      log: () => {},
+      onChange: () => {},
+    });
+    running.push(plugin);
+    await plugin.start();
+    await waitFor(() => plugin.state === "running");
+    const port = plugin.info?.port;
+    await plugin.stop();
+    await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
+  });
+
+  it("設定を書けなかった link は、動いているものを変えない", async () => {
+    const home = await temporary();
+    const directory = await copyPlugin();
+    const manager = await PluginManager.create({
+      configFile: path.join(home, "config.json"),
+      runDirectory: path.join(home, "run"),
+      dataDirectory: path.join(home, "data"),
+      log: () => {},
+      logError: () => {},
+      onChange: () => {},
+      timings: FAST,
+    });
+    running.push(manager);
+    // 設定の置き場所を中身のあるディレクトリーにして、置き換えを失敗させる
+    await mkdir(path.join(home, "config.json", "x"), { recursive: true });
+    await expect(manager.link(directory, approved)).rejects.toThrow();
+    expect(manager.sessionPlugins()).toEqual([]);
+    expect(manager.list()).toEqual([]);
+  });
+
+  it("確認した名前と違うプラグインの link を断る", async () => {
+    const home = await temporary();
+    const manager = await PluginManager.create({
+      configFile: path.join(home, "config.json"),
+      runDirectory: path.join(home, "run"),
+      dataDirectory: path.join(home, "data"),
+      log: () => {},
+      logError: () => {},
+      onChange: () => {},
+      timings: FAST,
+    });
+    running.push(manager);
+    await expect(
+      manager.link(await copyPlugin(), { ...approved, name: "other" }),
+    ).rejects.toThrow("確認した内容が宣言と違います");
+  });
+
+  it("シンボリックリンクで指したディレクトリーは、たどった場所で持つ", async () => {
+    const directory = await copyPlugin();
+    const link = path.join(await temporary(), "linked");
+    await symlink(directory, link);
+    expect((await inspectPlugin(link)).disclosure.path).toBe(directory);
+  });
+});

@@ -5,7 +5,10 @@
     "jsx": "react-jsx",
     "noEmit": true,
     "paths": {
-      "@yuske-nakajima/tako-plugin-kit": ["../tako-plugin-kit/src/index.ts"]
+      "@yuske-nakajima/tako-plugin-kit": ["../tako-plugin-kit/src/index.ts"],
+      "@yuske-nakajima/tako-plugin-kit/runtime": [
+        "../tako-plugin-kit/src/runtime.ts"
+      ]
     }
   },
   "include": ["src", "test", "vite.config.ts", "vite.catalog.config.ts"]

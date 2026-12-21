@@ -103,6 +103,7 @@ export function sampleState(
     unsupportedMode: null,
     permissions: [],
     tasks: [],
+    pluginErrors: [],
     ...overrides,
   };
 }

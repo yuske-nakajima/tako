@@ -4,7 +4,10 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   resolve: {
     alias: {
-      // テストはビルドの前に動くため、kit のソースを読む
+      // テストはビルドの前に動くため、kit のソースを読む。長い名前を先に照合させる
+      "@yuske-nakajima/tako-plugin-kit/runtime": fileURLToPath(
+        new URL("packages/tako-plugin-kit/src/runtime.ts", import.meta.url),
+      ),
       "@yuske-nakajima/tako-plugin-kit": fileURLToPath(
         new URL("packages/tako-plugin-kit/src/index.ts", import.meta.url),
       ),

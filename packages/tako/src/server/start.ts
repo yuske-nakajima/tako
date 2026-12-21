@@ -7,6 +7,8 @@ import { type AgentSdk, createAgentSdk } from "./agent.js";
 import { createApp } from "./app.js";
 import { createCommands } from "./commands.js";
 import { EventHub } from "./event-hub.js";
+import type { PluginProcessTimings } from "./plugin-process.js";
+import { PluginManager } from "./plugins.js";
 import { probeServer, unresponsiveMessage } from "./probe.js";
 import {
   type RuntimeRecord,
@@ -32,6 +34,8 @@ export interface StartOptions {
   webRoot?: string;
   /** 省略時は実際の Agent SDK。 */
   sdk?: AgentSdk;
+  /** プラグインのサーバーの起動を待つ時間など。テストで縮める。 */
+  pluginTimings?: PluginProcessTimings;
   /** 停止の操作でサーバーを閉じたあとに呼ぶ。 */
   onShutdown?: () => void;
 }
@@ -95,13 +99,26 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
   const instanceId = randomUUID();
   const events = new EventHub();
   const sdk = options.sdk ?? createAgentSdk();
+  // サーバーの記録と同じ場所に置き、開発中の起動を利用者の設定から分ける
+  const home = path.dirname(options.runtimeFile);
+  const plugins = await PluginManager.create({
+    configFile: path.join(home, "config.json"),
+    runDirectory: path.join(home, "run"),
+    dataDirectory: path.join(home, "data"),
+    log: (message) => console.error(message),
+    logError: (error) => console.error(error),
+    onChange: () => {},
+    timings: options.pluginTimings,
+  });
   const sessions = await SessionManager.create({
     sdk,
     // サーバーの記録と同じ場所に置き、開発中の起動を利用者の記録から分ける
     storeFile: path.join(path.dirname(options.runtimeFile), "sessions.json"),
     publish: (event) => events.publish(event),
     logError: (error) => console.error(error),
+    plugins: () => plugins.sessionPlugins(),
   });
+  plugins.onAdd((plugin) => sessions.addPlugin(plugin));
   const terminals = new TerminalManager({
     send: (connectionId, event) => events.sendTo(connectionId, event),
   });
@@ -126,6 +143,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
       instanceId,
       sessions,
       schedules,
+      plugins,
       sdk,
       terminals,
       isConnected: (connectionId) => events.has(connectionId),
@@ -143,6 +161,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     await schedules.stop();
     terminals.closeAll();
     await sessions.shutdown();
+    await plugins.stop();
     await app.close();
     await removeRuntimeRecord(options.runtimeFile, instanceId);
   }
@@ -161,6 +180,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
       // 同時に起動して負けたサーバーが、同じ予定を動かさないよう、残ったときだけ始める
       schedules.start();
       sessions.syncPendingTitles();
+      plugins.start();
       return { record, close };
     }
     await app.close();

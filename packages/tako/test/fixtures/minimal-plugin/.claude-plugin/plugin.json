@@ -1,0 +1,5 @@
+{
+  "name": "minimal",
+  "version": "0.0.0",
+  "description": "The smallest plugin with both declarations, used by tako's tests."
+}

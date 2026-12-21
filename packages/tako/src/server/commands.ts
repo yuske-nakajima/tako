@@ -12,6 +12,7 @@ import {
 } from "../shared/rpc-contract.js";
 import type { AgentSdk } from "./agent.js";
 import { CommandError } from "./command-error.js";
+import type { PluginManager } from "./plugins.js";
 import type { ScheduleManager } from "./schedules.js";
 import { DEFAULT_SETTING_SOURCES, type SessionManager } from "./sessions.js";
 import type { TerminalManager } from "./terminal.js";
@@ -27,6 +28,7 @@ export interface CommandContext {
   shutdown: () => Promise<void> | void;
   sessions: SessionManager;
   schedules: ScheduleManager;
+  plugins: PluginManager;
   sdk: AgentSdk;
   terminals: TerminalManager;
   /** 画面の /ws の接続が開いているか。 */
@@ -69,7 +71,7 @@ async function requireDirectory(cwd: string): Promise<string> {
 
 /** すべての操作を、入力の検証を含めて受け持つ。通信の方式には依存しない。 */
 export function createCommands(context: CommandContext): Commands {
-  const { sessions, schedules, terminals } = context;
+  const { sessions, schedules, terminals, plugins } = context;
   const expected = Buffer.from(context.pageToken);
   const requireToken = (token: string) => {
     const given = Buffer.from(token);
@@ -214,6 +216,14 @@ export function createCommands(context: CommandContext): Commands {
     },
     "schedule.run": async ({ scheduleId }) => ({
       runId: await schedules.runNow(scheduleId),
+    }),
+    "plugin.list": () => ({ plugins: plugins.list() }),
+    "plugin.inspect": ({ path }) => plugins.inspect(path),
+    "plugin.link": async ({ path, approved }) => ({
+      name: await plugins.link(path, approved),
+    }),
+    "plugin.remove": async ({ name }) => ({
+      dataDirectory: await plugins.remove(name),
     }),
     "permission.respond": ({ sessionId, requestId, decision }) => {
       sessions.respond(sessionId, requestId, decision);

@@ -1,3 +1,4 @@
+import path from "node:path";
 import { parseArgs } from "node:util";
 
 export const DEFAULT_PORT = 6300;
@@ -13,6 +14,7 @@ const BLOCKED_PORTS = new Set([
 ]);
 
 export const HELP_TEXT = `Usage: tako [options]
+       tako plugin <list|link|remove> [...]
 
 Claude のセッションに、生成 UI をプラグインで足すローカルのホストアプリ。
 サーバーを裏で起動し、ブラウザーで開く URL を表示します。
@@ -22,14 +24,24 @@ Options:
                  (省略時は ${DEFAULT_PORT}。使われていれば空いているポート)
   --stop         動いているサーバーを止める
   -h, --help     この説明を表示する
-  -v, --version  版を表示する`;
+  -v, --version  版を表示する
+
+Plugins:
+  tako plugin list                 入れたプラグインと、サーバーの様子を表示する
+  tako plugin link <path> [--yes]  手元のディレクトリーのプラグインを追加する
+                                   (--yes は、示す内容を確かめずに追加する)
+  tako plugin remove <name>        プラグインを外す。データは残す`;
 
 export type CliAction =
   | { kind: "help" }
   | { kind: "version" }
   | { kind: "stop" }
   /** port は、指定がないときに null。 */
-  | { kind: "start"; port: number | null };
+  | { kind: "start"; port: number | null }
+  | { kind: "plugin-list" }
+  /** path は、起動した場所を基準に解決した絶対パス。 */
+  | { kind: "plugin-link"; path: string; yes: boolean }
+  | { kind: "plugin-remove"; name: string };
 
 function parsePort(value: string): number {
   const port = Number(value);
@@ -42,8 +54,48 @@ function parsePort(value: string): number {
   return port;
 }
 
+function parsePluginArgs(args: string[], cwd: string): CliAction {
+  const { values, positionals } = parseArgs({
+    args,
+    options: { yes: { type: "boolean", short: "y" } },
+    allowPositionals: true,
+  });
+  const [command, target, ...rest] = positionals;
+  if (rest.length > 0) throw new Error(`余分な引数があります: ${rest[0]}`);
+  if (values.yes && command !== "link")
+    throw new Error("--yes は tako plugin link にだけ使えます");
+  switch (command) {
+    case "list":
+      if (target !== undefined)
+        throw new Error(`余分な引数があります: ${target}`);
+      return { kind: "plugin-list" };
+    case "link":
+      if (target === undefined)
+        throw new Error("追加するプラグインのディレクトリーを指定してください");
+      return {
+        kind: "plugin-link",
+        path: path.resolve(cwd, target),
+        yes: values.yes ?? false,
+      };
+    case "remove":
+      if (target === undefined)
+        throw new Error("外すプラグインの名前を指定してください");
+      return { kind: "plugin-remove", name: target };
+    default:
+      throw new Error(
+        command === undefined
+          ? "tako plugin のあとに list、link、remove のどれかを指定してください"
+          : `tako plugin ${command} はありません`,
+      );
+  }
+}
+
 /** @throws 引数が正しくないとき */
-export function parseCliArgs(args: string[]): CliAction {
+export function parseCliArgs(
+  args: string[],
+  cwd: string = process.cwd(),
+): CliAction {
+  if (args[0] === "plugin") return parsePluginArgs(args.slice(1), cwd);
   const { values } = parseArgs({
     args,
     options: {
