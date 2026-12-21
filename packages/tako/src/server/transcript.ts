@@ -79,6 +79,39 @@ export interface TranscriptUpdate {
   reportedMode: string | null;
   /** init が知らせた、使うモデルと Claude Code の版。init でなければ null。 */
   runtime: { model: string | null; version: string | null } | null;
+  /** init が知らせた、読み込んだプラグインと読み込めなかったもの。init でなければ null。 */
+  plugins: InitPlugins | null;
+}
+
+export interface InitPlugins {
+  loaded: { name: string; path: string }[];
+  errors: { plugin: string; message: string; path: string | null }[];
+}
+
+function initPlugins(message: Record<string, unknown>): InitPlugins {
+  const loaded = Array.isArray(message.plugins)
+    ? message.plugins.flatMap((item) =>
+        isRecord(item) &&
+        typeof item.name === "string" &&
+        typeof item.path === "string"
+          ? [{ name: item.name, path: item.path }]
+          : [],
+      )
+    : [];
+  const errors = Array.isArray(message.plugin_errors)
+    ? message.plugin_errors.flatMap((item) =>
+        isRecord(item) && typeof item.message === "string"
+          ? [
+              {
+                plugin: typeof item.plugin === "string" ? item.plugin : "",
+                message: item.message,
+                path: typeof item.path === "string" ? item.path : null,
+              },
+            ]
+          : [],
+      )
+    : [];
+  return { loaded, errors };
 }
 
 /**
@@ -286,6 +319,7 @@ export class Transcript {
     let tasks: BackgroundTask[] | null = null;
     let reportedMode: string | null = null;
     let runtime: TranscriptUpdate["runtime"] = null;
+    let plugins: InitPlugins | null = null;
 
     switch (message.type) {
       case "stream_event":
@@ -352,6 +386,7 @@ export class Transcript {
               ? message.claude_code_version
               : null,
         };
+        plugins = initPlugins(message);
         break;
       }
     }
@@ -362,6 +397,7 @@ export class Transcript {
       tasks,
       reportedMode,
       runtime,
+      plugins,
     };
   }
 

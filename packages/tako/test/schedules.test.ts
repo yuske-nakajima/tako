@@ -99,6 +99,7 @@ function snapshotOf(run: FakeRun): SessionSnapshot {
       unsupportedMode: null,
       permissions: [],
       tasks: [],
+      pluginErrors: [],
       ...run.state,
     },
     workspace: null,

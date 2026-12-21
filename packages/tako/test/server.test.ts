@@ -4,16 +4,19 @@ import { request } from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { createApp } from "../src/server/app.js";
 import { type Commands, createCommands } from "../src/server/commands.js";
 import { EventHub } from "../src/server/event-hub.js";
+import { PluginManager } from "../src/server/plugins.js";
 import { ScheduleManager } from "../src/server/schedules.js";
 import { SessionManager } from "../src/server/sessions.js";
 import { TerminalManager } from "../src/server/terminal.js";
 import { RpcClientError, rpcCall } from "../src/shared/rpc-client.js";
+import { RPC_ERROR } from "../src/shared/rpc-contract.js";
 import { createFakeSdk, type FakeSdk, success } from "./fake-agent.js";
 
 const INSTANCE_ID = "test-instance";
@@ -26,6 +29,7 @@ let events: EventHub;
 let sdk: FakeSdk;
 let sessions: SessionManager;
 let schedules: ScheduleManager;
+let plugins: PluginManager;
 const shutdown = vi.fn();
 const logError = vi.fn();
 
@@ -67,12 +71,21 @@ beforeEach(async () => {
     publish: (event) => events.publish(event),
     logError,
   });
+  plugins = await PluginManager.create({
+    configFile: path.join(directory, "config.json"),
+    runDirectory: path.join(directory, "run"),
+    dataDirectory: path.join(directory, "data"),
+    log: () => {},
+    logError,
+    onChange: () => {},
+  });
   await start(
     createCommands({
       instanceId: INSTANCE_ID,
       shutdown,
       sessions,
       schedules,
+      plugins,
       sdk,
       terminals: new TerminalManager({
         load: async () => null,
@@ -640,5 +653,76 @@ describe("定期実行", () => {
         { endpoint: endpoint() },
       ),
     ).rejects.toMatchObject({ code: -32002 });
+  });
+});
+
+describe("プラグインの操作", () => {
+  const endpoint = () => `http://127.0.0.1:${port}/rpc`;
+  const fixture = fileURLToPath(
+    new URL("fixtures/minimal-plugin", import.meta.url),
+  );
+
+  it("追加の前に行うことを示し、確認した内容で追加して、外せる", async () => {
+    const disclosure = await rpcCall(
+      "plugin.inspect",
+      { path: fixture },
+      { endpoint: endpoint() },
+    );
+    expect(disclosure).toEqual({
+      name: "minimal",
+      path: fixture,
+      command: ["node", "server.mjs"],
+      access: "read",
+      events: [],
+    });
+    await rpcCall(
+      "plugin.link",
+      {
+        path: fixture,
+        approved: {
+          name: "minimal",
+          command: ["node", "server.mjs"],
+          access: "read",
+          events: [],
+        },
+      },
+      { endpoint: endpoint() },
+    );
+    const { plugins: listed } = await rpcCall(
+      "plugin.list",
+      {},
+      { endpoint: endpoint() },
+    );
+    expect(listed).toMatchObject([{ name: "minimal", path: fixture }]);
+    const removed = await rpcCall(
+      "plugin.remove",
+      { name: "minimal" },
+      { endpoint: endpoint() },
+    );
+    expect(removed.dataDirectory).toBe(path.join(directory, "data", "minimal"));
+  });
+
+  it("宣言と違う確認、ないプラグイン、相対パスを断る", async () => {
+    await expect(
+      rpcCall(
+        "plugin.link",
+        {
+          path: fixture,
+          approved: {
+            name: "minimal",
+            command: ["node", "server.mjs"],
+            access: "write",
+            events: [],
+          },
+        },
+        { endpoint: endpoint() },
+      ),
+    ).rejects.toMatchObject({ code: RPC_ERROR.conflict });
+    await expect(
+      rpcCall("plugin.remove", { name: "absent" }, { endpoint: endpoint() }),
+    ).rejects.toMatchObject({ code: RPC_ERROR.notFound });
+    await expect(
+      rpcCall("plugin.inspect", { path: "relative" }, { endpoint: endpoint() }),
+    ).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
   });
 });

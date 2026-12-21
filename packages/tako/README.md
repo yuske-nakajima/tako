@@ -67,6 +67,22 @@ Under **Scheduled runs**, add a prompt to run in a directory every N minutes, da
 At each time, tako starts a session and records its last reply. tako does not answer permission requests: in auto mode Claude Code decides, and otherwise the run waits until you answer it in its session.
 tako must be running at the scheduled time. Runs missed while it was stopped are not run later.
 
+### Plugins
+
+A tako plugin is a Claude Code plugin with a `.tako-plugin/plugin.json` declaration next to `.claude-plugin/plugin.json`.
+tako passes the plugins you add to every session it starts, and runs each plugin's server.
+
+| Command | Description |
+| --- | --- |
+| `tako plugin link <path>` | Add the plugin in a local directory. tako first shows the command it will run, whether the plugin writes, and the session events it receives, and asks you to confirm. Outside a terminal, add `--yes` after checking them |
+| `tako plugin list` | Show the plugins you added and the state of their servers |
+| `tako plugin remove <name>` | Remove a plugin. Its data in `~/.tako/data/<name>/` stays |
+
+tako keeps the list of plugins in `~/.tako/config.json`.
+A plugin added while sessions are running is added to them too. A removed plugin, or one added again from another directory, keeps its old copy in running sessions until you close or resume them.
+If the command, writing, or events in a plugin's declaration change after you confirmed them, tako does not load it until you run `tako plugin link` again.
+If a plugin's server stops within 30 seconds of starting, tako starts it again up to 3 times and then stops it; `tako plugin list` shows why.
+
 tako is not an official Anthropic product and is not affiliated with Anthropic.
 
 ## License

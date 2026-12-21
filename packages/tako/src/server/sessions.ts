@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -28,6 +29,7 @@ import type {
 } from "./agent.js";
 import { CommandError } from "./command-error.js";
 import { Inbox } from "./inbox.js";
+import type { SessionPlugin } from "./plugins.js";
 import {
   BrokenSessionsError,
   readSessions,
@@ -42,7 +44,7 @@ import {
   type ShellRun,
   type ShellRunner,
 } from "./shell.js";
-import { Transcript } from "./transcript.js";
+import { type InitPlugins, Transcript } from "./transcript.js";
 import { readBranch } from "./workspace.js";
 
 /** ターミナルの claude と同じく、利用者の設定をすべて読む。 */
@@ -109,6 +111,14 @@ class Session {
   /** 読み込み中の履歴。同時に読み込んで、あとから終わった読み込みが会話を上書きしないようにする。 */
   historyLoading: Promise<void> | null = null;
   seq = 0;
+  /** いまのプロセスに渡したプラグインのディレクトリー。 */
+  plugins: SessionPlugin[] = [];
+  /** 動いている間に足したプラグイン。init の照合には含めない。 */
+  addedPlugins: SessionPlugin[] = [];
+  /** 起動のときに渡したプラグインの、init で照合した誤り。 */
+  launchErrors: SessionState["pluginErrors"] = [];
+  /** 動いている間に足して、読み込まれなかったプラグイン。 */
+  addErrors: SessionState["pluginErrors"] = [];
 
   constructor(stored: StoredSession) {
     this.id = stored.id;
@@ -150,6 +160,7 @@ class Session {
       unsupportedMode: this.unsupportedMode,
       permissions: [...this.permissions.values()].map(({ request }) => request),
       tasks: this.transcript.tasks(),
+      pluginErrors: [...this.launchErrors, ...this.addErrors],
     };
   }
 
@@ -177,6 +188,8 @@ export interface SessionManagerOptions {
   runShell?: ShellRunner;
   /** 状態とコマンドの一覧を claude に問い合わせる時間の上限。答えなければ空で返す。 */
   queryTimeoutMs?: number;
+  /** セッションを起動するときに渡すプラグインのディレクトリー。 */
+  plugins?: () => SessionPlugin[];
 }
 
 type ShellEntry = Extract<Entry, { kind: "shell" }>;
@@ -387,11 +400,25 @@ export class SessionManager {
     // 再開すると、前のプロセスで待っていた確認には答えられない
     for (const [id, pending] of session.permissions)
       if (pending.request.stale) session.permissions.delete(id);
+    // SDK はないパスを黙って飛ばすので、渡す前に確かめる
+    const plugins = (this.#options.plugins?.() ?? []).filter((plugin) => {
+      if (existsSync(plugin.path)) return true;
+      this.#options.logError(
+        new Error(`プラグインのディレクトリーがありません: ${plugin.path}`),
+      );
+      return false;
+    });
+    session.plugins = plugins;
+    session.addedPlugins = [];
+    session.launchErrors = [];
+    session.addErrors = [];
     const query = this.#options.sdk.query(inbox, {
       cwd: session.cwd,
       permissionMode: session.permissionMode,
       settingSources: session.settingSources,
       tools: session.tools,
+      plugins: plugins.map((plugin) => plugin.path),
+      takoSessionId: session.id,
       executable,
       ...mode,
       canUseTool: (ask) => this.#ask(session, ask),
@@ -435,6 +462,8 @@ export class SessionManager {
         )
           state = true;
         if (update.runtime) session.runtime = update.runtime;
+        if (update.plugins && this.#checkPlugins(session, update.plugins))
+          state = true;
         // ターンが終われば claude の記録があるので、書けていない名前を書く
         if (update.turnEnded && session.titlePending)
           void this.#syncTitle(session);
@@ -472,6 +501,92 @@ export class SessionManager {
     }
     this.#emit(session, entries, { state: true });
     void this.#save();
+  }
+
+  /**
+   * 渡したプラグインを、init が知らせた読み込みの結果と照合する。
+   * 読み込めなかったものはセッションを止めずにログへ出し、状態に持つ。
+   * @returns 状態が変わったか
+   */
+  #checkPlugins(session: Session, result: InitPlugins): boolean {
+    const errors = session.plugins.flatMap(({ path: directory, name }) => {
+      // claude がパスを別の形で知らせても照合できるよう、名前でも探す
+      const row = result.loaded.find(
+        (plugin) => plugin.path === directory || plugin.name === name,
+      );
+      // 一部だけ読み込めなかったプラグインの誤りは path を持たず、plugin に名前@取得元が入る
+      const found = result.errors.filter(
+        (item) =>
+          item.path === directory ||
+          (row !== undefined &&
+            (item.plugin === row.name ||
+              item.plugin.startsWith(`${row.name}@`))),
+      );
+      if (row && found.length === 0) return [];
+      if (found.length === 0)
+        return [
+          { path: directory, message: "Claude Code did not load the plugin." },
+        ];
+      return found.map((item) => ({ path: directory, message: item.message }));
+    });
+    if (JSON.stringify(errors) === JSON.stringify(session.launchErrors))
+      return false;
+    for (const error of errors)
+      this.#options.logError(
+        new Error(
+          `プラグインを読み込めませんでした (${error.path}): ${error.message}`,
+        ),
+      );
+    session.launchErrors = errors;
+    return true;
+  }
+
+  /**
+   * 動いているすべてのセッションにプラグインを足す。
+   * SDK はプラグインを外せないので、同じ名前か同じ場所のものを持つセッションには足さない。
+   * 足すと 2 つが並ぶ。そのセッションは閉じるか再開するまで前のものを使う。
+   */
+  addPlugin(plugin: SessionPlugin): void {
+    const directory = plugin.path;
+    for (const session of this.#sessions.values()) {
+      const query = session.query;
+      if (
+        !query ||
+        [...session.plugins, ...session.addedPlugins].some(
+          (held) => held.name === plugin.name || held.path === directory,
+        )
+      )
+        continue;
+      session.addedPlugins = [...session.addedPlugins, plugin];
+      const fail = (message: string) => {
+        // 再開で入れ替わったプロセスの結果は使わない
+        if (session.query !== query) return;
+        this.#options.logError(
+          new Error(
+            `プラグインを読み込めませんでした (${directory}): ${message}`,
+          ),
+        );
+        session.addErrors = [
+          ...session.addErrors,
+          { path: directory, message },
+        ];
+        this.#emit(session, [], { state: true });
+      };
+      query.addPlugins([directory]).then(
+        (loaded) => {
+          // 足した結果は読み込まれた一覧だけで、誤りの中身は届かない
+          if (
+            !loaded.some(
+              (row) => row.path === directory || row.name === plugin.name,
+            )
+          )
+            fail("Claude Code did not load the plugin.");
+        },
+        // managed settings で足すことを禁じた環境などでは、SDK が断る
+        (error: unknown) =>
+          fail(error instanceof Error ? error.message : String(error)),
+      );
+    }
   }
 
   #ask(

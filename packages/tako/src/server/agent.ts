@@ -68,6 +68,10 @@ export interface AgentQueryOptions {
   settingSources: SettingSource[];
   /** 使える組み込みのツール。null は Claude Code の既定のまま。 */
   tools: string[] | null;
+  /** 読み込むプラグインのディレクトリー。絶対パスで、あることを確かめてから渡す。 */
+  plugins: string[];
+  /** プラグインの MCP のツールが、どのセッションから呼ばれたかを見分けるのに使う。 */
+  takoSessionId: string;
   executable: string;
   canUseTool: (ask: PermissionAsk) => Promise<PermissionDecision>;
   /** ツールを実行する直前に、自動で許可したものも含めて呼ぶ。 */
@@ -88,6 +92,11 @@ export interface AgentQuery extends AsyncIterable<AgentMessage> {
   /** @returns 実際に効いたモード。わからないときは null */
   setPermissionMode(mode: PermissionMode): Promise<PermissionMode | null>;
   stopTask(taskId: string): Promise<void>;
+  /**
+   * 動いているセッションにプラグインを足す。読み込んだものは残る。
+   * @returns 足したあとに読み込まれているプラグイン
+   */
+  addPlugins(directories: string[]): Promise<{ name: string; path: string }[]>;
   close(): void;
 }
 
@@ -170,6 +179,9 @@ export async function findClaudeExecutable(
   return null;
 }
 
+/** セッションの claude に、tako のセッションの識別子を渡す環境変数。 */
+export const TAKO_SESSION_ENV = "TAKO_SESSION_ID";
+
 /** 実際の Agent SDK を使う。SDK は使うときに読み込み、CLI の起動を遅くしない。 */
 export function createAgentSdk(): AgentSdk {
   const load = () => import("@anthropic-ai/claude-agent-sdk");
@@ -193,6 +205,11 @@ export function createAgentSdk(): AgentSdk {
               append: TAKO_SYSTEM_PROMPT_APPEND,
             },
             ...(options.tools ? { tools: options.tools } : {}),
+            plugins: options.plugins.map((directory) => ({
+              type: "local" as const,
+              path: directory,
+            })),
+            env: { ...process.env, [TAKO_SESSION_ENV]: options.takoSessionId },
             includePartialMessages: true,
             ...(options.sessionId ? { sessionId: options.sessionId } : {}),
             ...(options.resume ? { resume: options.resume } : {}),
@@ -265,6 +282,15 @@ export function createAgentSdk(): AgentSdk {
         },
         async stopTask(taskId) {
           await (await pending).stopTask(taskId);
+        },
+        async addPlugins(directories) {
+          const response = await (await pending).reloadPlugins({
+            addPlugins: directories.map((directory) => ({
+              type: "local" as const,
+              path: directory,
+            })),
+          });
+          return response.plugins.map(({ name, path }) => ({ name, path }));
         },
         close() {
           if (started) started.close();

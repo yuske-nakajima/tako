@@ -1,5 +1,9 @@
-import { expect, it } from "vitest";
-import { PLUGIN_CONTRACT_VERSION, type PluginManifest } from "../src/index.js";
+import { describe, expect, it } from "vitest";
+import {
+  PLUGIN_CONTRACT_VERSION,
+  type PluginManifest,
+  validateManifest,
+} from "../src/index.js";
 
 it("宣言の全項目と、必須の項目だけの宣言を型で表せる", () => {
   const full = {
@@ -22,4 +26,105 @@ it("宣言の全項目と、必須の項目だけの宣言を型で表せる", (
 
   expect(full.contract).toBe(minimal.contract);
   expect(unsupported.contract).not.toBe(PLUGIN_CONTRACT_VERSION);
+});
+
+describe("validateManifest", () => {
+  const minimal = { contract: 1, access: "read" };
+
+  it("正しい宣言を受け付ける", () => {
+    expect(validateManifest(minimal)).toEqual({ ok: true, manifest: minimal });
+    const full = {
+      contract: 1,
+      server: { command: "node", args: ["dist/server.js"] },
+      views: [{ path: "/", title: "Sample" }],
+      navigate: { method: "sample.navigate", styles: ["pulse"] },
+      access: "write",
+      data: true,
+      schedules: [{ name: "daily", prompt: "Summarize", tools: ["list"] }],
+      renderers: [{ tool: "Bash", command: "sample", path: "/render" }],
+      events: ["session", "tool"],
+    };
+    expect(validateManifest(full).ok).toBe(true);
+  });
+
+  it("対応しない contract を、版を示して断る", () => {
+    const result = validateManifest({ contract: 2, access: "read" });
+    expect(result).toEqual({
+      ok: false,
+      errors: [expect.stringContaining("contract 2 に対応していません")],
+    });
+  });
+
+  it("表にないイベントの種類と、server のない events を断る", () => {
+    const result = validateManifest({ ...minimal, events: ["keystroke"] });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors).toEqual([
+      expect.stringContaining('"keystroke" は種類にありません'),
+      "events を受け取るには server が要ります",
+    ]);
+  });
+
+  it("知らない項目と形の違う項目を、それぞれ理由を付けて断る", () => {
+    const result = validateManifest({
+      contract: 1,
+      access: "all",
+      event: ["session"],
+      server: { command: "" },
+      views: [{ path: "index.html", title: "x" }],
+      highlight: { method: "m", styles: ["blink"] },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors).toEqual([
+      "event は宣言の項目にありません",
+      "access は read か write にしてください",
+      "server.command を書いてください",
+      "views[0].path は / から始め、// にしないでください",
+      expect.stringContaining("highlight.styles"),
+    ]);
+  });
+
+  it.each(["server.mjs\u200b", "\u061cnode", "a\ufeff"])(
+    "幅のない文字を含む引数 %j を断る",
+    (arg) => {
+      expect(
+        validateManifest({
+          contract: 1,
+          access: "read",
+          server: { command: "node", args: [arg] },
+        }).ok,
+      ).toBe(false);
+    },
+  );
+
+  it("別のホストを指せるパスを断る", () => {
+    for (const path of ["//evil.example/pane", "/\\evil.example"]) {
+      const result = validateManifest({
+        contract: 1,
+        access: "read",
+        views: [{ path, title: "x" }],
+        renderers: [{ tool: "Bash", path }],
+      });
+      expect(result.ok).toBe(false);
+    }
+  });
+
+  it("コマンドと引数に、制御文字と向きを変える文字を許さない", () => {
+    const result = validateManifest({
+      contract: 1,
+      access: "read",
+      server: {
+        command: "node\u001b[2K",
+        args: ["-c", "x\rshown", "\u202eevil", "server.mjs\u200b", "\u061c"],
+      },
+    });
+    expect(result).toEqual({
+      ok: false,
+      errors: [
+        "server.command に制御文字を含めないでください",
+        "server.args に制御文字を含めないでください",
+      ],
+    });
+  });
 });

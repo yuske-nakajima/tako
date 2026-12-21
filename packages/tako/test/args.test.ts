@@ -25,3 +25,30 @@ it.each([
 ])("%j を拒否する", (args) => {
   expect(() => parseCliArgs(args)).toThrow();
 });
+
+it.each([
+  [["plugin", "list"], { kind: "plugin-list" }],
+  [
+    ["plugin", "link", "../sample"],
+    { kind: "plugin-link", path: "/srv/sample", yes: false },
+  ],
+  [
+    ["plugin", "link", "/opt/sample", "--yes"],
+    { kind: "plugin-link", path: "/opt/sample", yes: true },
+  ],
+  [["plugin", "remove", "sample"], { kind: "plugin-remove", name: "sample" }],
+])("%j を、起動した場所を基準に解釈する", (args, expected) => {
+  expect(parseCliArgs(args, "/srv/work")).toEqual(expected);
+});
+
+it.each([
+  [["plugin"]],
+  [["plugin", "add", "x"]],
+  [["plugin", "link"]],
+  [["plugin", "remove"]],
+  [["plugin", "list", "x"]],
+  [["plugin", "remove", "a", "--yes"]],
+  [["plugin", "link", "a", "b"]],
+])("%j を拒否する", (args) => {
+  expect(() => parseCliArgs(args, "/srv/work")).toThrow();
+});

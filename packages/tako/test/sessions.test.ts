@@ -1352,3 +1352,164 @@ describe("名前、状態、コマンド", () => {
     expect(await manager.commands(sessionId)).toEqual([]);
   });
 });
+
+describe("プラグイン", () => {
+  it("あるディレクトリーだけを渡し、init で読み込めなかったものを状態とログに出す", async () => {
+    const plugin = path.join(directory, "plugin-a");
+    const broken = path.join(directory, "plugin-b");
+    await mkdir(plugin);
+    await mkdir(broken);
+    const missing = path.join(directory, "gone");
+    await manager.shutdown();
+    manager = await SessionManager.create({
+      sdk,
+      storeFile,
+      publish: (event) => events.push(event),
+      logError: (error) => errors.push(error),
+      plugins: () => [
+        { name: "a", path: plugin },
+        { name: "b", path: broken },
+        { name: "gone", path: missing },
+      ],
+    });
+    const { sessionId, query } = await start();
+    expect(query.options.plugins).toEqual([plugin, broken]);
+    expect(query.options.takoSessionId).toBe(sessionId);
+    expect(errors.splice(0)).toEqual([
+      expect.objectContaining({ message: expect.stringContaining(missing) }),
+    ]);
+
+    query.emit({
+      type: "system",
+      subtype: "init",
+      plugins: [{ name: "a", path: plugin }],
+      plugin_errors: [
+        {
+          plugin: "inline[1]",
+          type: "manifest-validation-error",
+          message: "bad manifest",
+          path: broken,
+        },
+      ],
+    });
+    await settle();
+    expect((await manager.get(sessionId)).state.pluginErrors).toEqual([
+      { path: broken, message: "bad manifest" },
+    ]);
+    expect(errors.splice(0)).toEqual([
+      expect.objectContaining({
+        message: expect.stringContaining("bad manifest"),
+      }),
+    ]);
+  });
+
+  it("一部だけ読み込めなかったプラグインの誤りを、名前で照合して出す", async () => {
+    const plugin = path.join(directory, "plugin-a");
+    await mkdir(plugin);
+    await manager.shutdown();
+    manager = await SessionManager.create({
+      sdk,
+      storeFile,
+      publish: (event) => events.push(event),
+      logError: (error) => errors.push(error),
+      plugins: () => [{ name: "minimal", path: plugin }],
+    });
+    const { sessionId, query } = await start();
+    query.emit({
+      type: "system",
+      subtype: "init",
+      plugins: [{ name: "minimal", path: plugin }],
+      plugin_errors: [
+        {
+          plugin: "minimal@inline",
+          type: "hook-load-failed",
+          message: "bad hooks",
+        },
+        { plugin: "other@market", type: "generic-error", message: "not ours" },
+      ],
+    });
+    await settle();
+    expect((await manager.get(sessionId)).state.pluginErrors).toEqual([
+      { path: plugin, message: "bad hooks" },
+    ]);
+    expect(errors.splice(0)).toHaveLength(1);
+  });
+
+  it("動いているセッションに足して読み込まれなかったプラグインを、状態とログに出す", async () => {
+    const { sessionId, query } = await start();
+    query.loadedPlugins = [];
+    manager.addPlugin({ name: "broken", path: "/srv/plugins/broken" });
+    await settle();
+    expect((await manager.get(sessionId)).state.pluginErrors).toEqual([
+      {
+        path: "/srv/plugins/broken",
+        message: "Claude Code did not load the plugin.",
+      },
+    ]);
+    expect(errors.splice(0)).toHaveLength(1);
+  });
+
+  it("追加したプラグインを、同じ名前も同じ場所も持たないセッションにだけ足す", async () => {
+    const { query } = await start();
+    manager.addPlugin({ name: "new", path: "/srv/plugins/new" });
+    manager.addPlugin({ name: "new", path: "/srv/plugins/new" });
+    // 外して別の場所から入れ直した同じ名前は、前のものと並ぶので足さない
+    manager.addPlugin({ name: "new", path: "/srv/other/new" });
+    manager.addPlugin({ name: "renamed", path: "/srv/plugins/new" });
+    expect(query.addedPlugins).toEqual(["/srv/plugins/new"]);
+  });
+
+  it("SDK が足すことを断ったプラグインを、理由と一緒に状態とログに出す", async () => {
+    const { sessionId, query } = await start();
+    query.addPluginsError = new Error("sideloading is disabled");
+    manager.addPlugin({ name: "x", path: "/srv/plugins/x" });
+    await settle();
+    expect((await manager.get(sessionId)).state.pluginErrors).toEqual([
+      { path: "/srv/plugins/x", message: "sideloading is disabled" },
+    ]);
+    expect(errors.splice(0)).toHaveLength(1);
+  });
+
+  it("claude が別の形のパスで知らせても、名前で照合して読み込めたものにする", async () => {
+    const plugin = path.join(directory, "plugin-a");
+    await mkdir(plugin);
+    await manager.shutdown();
+    manager = await SessionManager.create({
+      sdk,
+      storeFile,
+      publish: (event) => events.push(event),
+      logError: (error) => errors.push(error),
+      plugins: () => [{ name: "a", path: plugin }],
+    });
+    const { sessionId, query } = await start();
+    query.emit({
+      type: "system",
+      subtype: "init",
+      plugins: [{ name: "a", path: `/canonical${plugin}` }],
+    });
+    await settle();
+    expect((await manager.get(sessionId)).state.pluginErrors).toEqual([]);
+  });
+
+  it("init より先に足したプラグインを、init の照合で読み込めなかったものにしない", async () => {
+    const plugin = path.join(directory, "plugin-a");
+    await mkdir(plugin);
+    await manager.shutdown();
+    manager = await SessionManager.create({
+      sdk,
+      storeFile,
+      publish: (event) => events.push(event),
+      logError: (error) => errors.push(error),
+      plugins: () => [{ name: "a", path: plugin }],
+    });
+    const { sessionId, query } = await start();
+    manager.addPlugin({ name: "b", path: "/srv/plugins/b" });
+    query.emit({
+      type: "system",
+      subtype: "init",
+      plugins: [{ name: "a", path: plugin }],
+    });
+    await settle();
+    expect((await manager.get(sessionId)).state.pluginErrors).toEqual([]);
+  });
+});

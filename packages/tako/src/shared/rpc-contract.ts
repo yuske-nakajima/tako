@@ -142,6 +142,8 @@ export const sessionStateSchema = z.object({
   unsupportedMode: z.string().nullable(),
   permissions: z.array(permissionRequestSchema),
   tasks: z.array(backgroundTaskSchema),
+  /** tako が渡したプラグインのうち、claude が読み込めなかったものと理由。 */
+  pluginErrors: z.array(z.object({ path: z.string(), message: z.string() })),
 });
 export type SessionState = z.infer<typeof sessionStateSchema>;
 
@@ -290,6 +292,38 @@ export const sessionStatusSchema = z.object({
     .nullable(),
 });
 export type SessionStatus = z.infer<typeof sessionStatusSchema>;
+
+/** プラグインのサーバーに渡す、セッションのイベントの種類。tako-plugin-kit の PLUGIN_EVENT_KINDS と同じ。 */
+export const pluginEventKindSchema = z.enum([
+  "session",
+  "turn",
+  "tool",
+  "tool-input",
+  "message",
+]);
+
+/** 追加の前に利用者へ示す、プラグインが行うこと。 */
+export const pluginDisclosureSchema = z.object({
+  name: z.string(),
+  /** 取得元。link では手元の絶対パス。 */
+  path: z.string(),
+  /** 起動するコマンドと引数。サーバーを持たないプラグインは null。 */
+  command: z.array(z.string()).nullable(),
+  access: z.enum(["read", "write"]),
+  events: z.array(pluginEventKindSchema),
+});
+export type PluginDisclosure = z.infer<typeof pluginDisclosureSchema>;
+
+export const pluginSummarySchema = pluginDisclosureSchema.extend({
+  /**
+   * サーバーの様子。none はサーバーを持たない。failed は続けて落ちたので止めた。
+   * external は tako が起動していない、動いていたサーバーを使っている。
+   */
+  server: z.enum(["none", "starting", "running", "external", "failed"]),
+  /** 読み込めない、または止めた理由。 */
+  problem: z.string().nullable(),
+});
+export type PluginSummary = z.infer<typeof pluginSummarySchema>;
 
 /** 操作の名前、引数、結果。Web UI、CLI、サーバーが共有する唯一の定義。 */
 export const rpcMethods = {
@@ -500,6 +534,36 @@ export const rpcMethods = {
   "schedule.run": {
     params: z.strictObject({ scheduleId: z.string().min(1) }),
     result: z.object({ runId: z.string() }),
+  },
+  "plugin.list": {
+    params: z.strictObject({}),
+    result: z.object({ plugins: z.array(pluginSummarySchema) }),
+  },
+  /** 追加する前に、プラグインが行うことを読む。宣言が誤っていれば invalidParams。 */
+  "plugin.inspect": {
+    params: z.strictObject({ path: z.string().min(1) }),
+    result: pluginDisclosureSchema,
+  },
+  /**
+   * 手元のディレクトリーのプラグインを追加する。同じ名前は置き換える。
+   * approved は利用者が確認した内容で、宣言と違えば conflict。
+   */
+  "plugin.link": {
+    params: z.strictObject({
+      path: z.string().min(1),
+      approved: z.strictObject({
+        name: z.string(),
+        command: z.array(z.string()).nullable(),
+        access: z.enum(["read", "write"]),
+        events: z.array(pluginEventKindSchema),
+      }),
+    }),
+    result: z.object({ name: z.string() }),
+  },
+  /** サーバーを止めて外す。データは消さず、その場所を返す。 */
+  "plugin.remove": {
+    params: z.strictObject({ name: z.string().min(1) }),
+    result: z.object({ dataDirectory: z.string() }),
   },
   "permission.respond": {
     params: z.strictObject({

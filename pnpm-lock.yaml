@@ -296,6 +296,9 @@ importers:
       '@fastify/websocket':
         specifier: 'catalog:'
         version: 11.3.8
+      '@yuske-nakajima/tako-plugin-kit':
+        specifier: workspace:*
+        version: link:../tako-plugin-kit
       fastify:
         specifier: 'catalog:'
         version: 5.12.8
@@ -324,9 +327,6 @@ importers:
       '@xterm/xterm':
         specifier: 'catalog:'
         version: 6.0.0
-      '@yuske-nakajima/tako-plugin-kit':
-        specifier: workspace:*
-        version: link:../tako-plugin-kit
       animejs:
         specifier: 'catalog:'
         version: 4.5.0

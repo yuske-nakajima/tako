@@ -46,6 +46,7 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "catalog:",
     "@fastify/websocket": "catalog:",
+    "@yuske-nakajima/tako-plugin-kit": "workspace:*",
     "fastify": "catalog:",
     "zod": "catalog:"
   },
@@ -60,7 +61,6 @@
     "@vitejs/plugin-react": "catalog:",
     "@xterm/addon-fit": "catalog:",
     "@xterm/xterm": "catalog:",
-    "@yuske-nakajima/tako-plugin-kit": "workspace:*",
     "animejs": "catalog:",
     "highlight.js": "catalog:",
     "jsdom": "catalog:",

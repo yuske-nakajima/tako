@@ -1,0 +1,5 @@
+{
+  "contract": 1,
+  "access": "read",
+  "server": { "command": "node", "args": ["server.mjs"] }
+}

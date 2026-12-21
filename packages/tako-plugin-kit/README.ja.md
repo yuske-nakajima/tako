@@ -2,7 +2,7 @@
 
 [English](./README.md)
 
-[tako](https://github.com/yuske-nakajima/tako) のプラグインを作るための型とテーマのトークンです。
+[tako](https://github.com/yuske-nakajima/tako) のプラグインを作るための型、宣言の検証、サーバーの起動の約束事、テーマのトークンです。
 
 ```bash
 npm install @yuske-nakajima/tako-plugin-kit
@@ -22,6 +22,29 @@ const manifest: PluginManifest = {
 ```
 
 `PluginManifest` は、`.tako-plugin/plugin.json` の内容を表します。
+`validateManifest()` は宣言を確かめ、誤っているときは理由を返します。tako はプラグインを追加する前にこれを使います。
+
+## プラグインのサーバー
+
+`@yuske-nakajima/tako-plugin-kit/runtime` は、プラグインのサーバーを tako の約束事に沿って動かします（Node.js だけ）。
+
+```ts
+import { createServer } from "node:http";
+import { createPluginRuntime } from "@yuske-nakajima/tako-plugin-kit/runtime";
+
+const runtime = createPluginRuntime({ version: "1.0.0" });
+const server = createServer((request, response) => {
+  if (runtime.handleHealth(request, response)) return;
+  response.end("hello");
+});
+await runtime.listen(server);
+```
+
+tako は、サーバーを `--port 0 --runtime-file <file> --instance-id <id>` で起動します。
+`listen()` は `127.0.0.1` で待ち受け、版、インスタンスの識別子、プロセス番号、ポート、起動ごとのトークンを、本人だけが読める起動情報ファイルに書きます。
+tako は、このファイルの出現と、トークン付きの `/.tako/health` が識別子を返すことを待ちます。
+SIGTERM と SIGINT を受けると、ファイルを消してサーバーを閉じます。
+宣言で `data: true` にしたプラグインには、データを置くディレクトリーを環境変数 `TAKO_PLUGIN_DATA` で渡します。
 
 ## テーマ
 

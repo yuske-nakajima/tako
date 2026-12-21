@@ -1,5 +1,6 @@
 import { APP_VERSION } from "../meta.js";
 import { type CliAction, HELP_TEXT, parseCliArgs } from "./args.js";
+import { runPlugin, terminalIo } from "./plugin.js";
 import { connectOrStart, stopServer } from "./server-control.js";
 
 function messageOf(error: unknown): string {
@@ -8,6 +9,11 @@ function messageOf(error: unknown): string {
 
 async function run(action: CliAction): Promise<void> {
   switch (action.kind) {
+    case "plugin-list":
+    case "plugin-link":
+    case "plugin-remove":
+      await runPlugin(action, terminalIo());
+      return;
     case "help":
       console.log(HELP_TEXT);
       return;

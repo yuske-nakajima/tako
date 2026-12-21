@@ -24,6 +24,8 @@ async function optionsFor(
     permissionMode,
     settingSources: ["user"],
     tools: null,
+    plugins: ["/srv/plugins/sample"],
+    takoSessionId: "session-1",
     executable: "/usr/local/bin/claude",
     canUseTool: async () => ({ behavior: "allow" }),
     onToolStart: () => {},
@@ -54,5 +56,16 @@ describe("createAgentSdk", () => {
     });
     expect(TAKO_SYSTEM_PROMPT_APPEND).toContain("browser");
     expect(TAKO_SYSTEM_PROMPT_APPEND).toContain("Mode selector");
+  });
+
+  it("プラグインを local の形で渡し、claude にセッションの識別子を環境変数で渡す", async () => {
+    const options = await optionsFor(null);
+    expect(options.plugins).toEqual([
+      { type: "local", path: "/srv/plugins/sample" },
+    ]);
+    expect(options.env).toMatchObject({ TAKO_SESSION_ID: "session-1" });
+    expect((options.env as Record<string, unknown>).PATH).toBe(
+      process.env.PATH,
+    );
   });
 });

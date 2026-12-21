@@ -26,6 +26,8 @@ export class FakeQuery implements AgentQuery {
   /** 受け取った content を、そのままの形で。 */
   readonly receivedContent: AgentUserContent[] = [];
   readonly stoppedTasks: string[] = [];
+  /** addPlugins で足したディレクトリー。 */
+  readonly addedPlugins: string[] = [];
   interrupts = 0;
   closed = false;
   readonly #steps = new Inbox<Step>();
@@ -140,6 +142,25 @@ export class FakeQuery implements AgentQuery {
 
   async stopTask(taskId: string): Promise<void> {
     this.stoppedTasks.push(taskId);
+  }
+
+  /** addPlugins が返す、読み込まれているプラグイン。テストが書き換える。 */
+  loadedPlugins: { name: string; path: string }[] | null = null;
+  /** addPlugins を断らせる。 */
+  addPluginsError: Error | null = null;
+
+  async addPlugins(
+    directories: string[],
+  ): Promise<{ name: string; path: string }[]> {
+    this.addedPlugins.push(...directories);
+    if (this.addPluginsError) throw this.addPluginsError;
+    return (
+      this.loadedPlugins ??
+      [...this.options.plugins, ...this.addedPlugins].map((path) => ({
+        name: path,
+        path,
+      }))
+    );
   }
 
   #asking: AbortController[] = [];
