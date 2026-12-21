@@ -46,6 +46,23 @@ tako は、このファイルの出現と、トークン付きの `/.tako/health
 SIGTERM と SIGINT を受けると、ファイルを消してサーバーを閉じます。
 宣言で `data: true` にしたプラグインには、データを置くディレクトリーを環境変数 `TAKO_PLUGIN_DATA` で渡します。
 
+## プラグインの画面
+
+宣言の `views` に書いたパスは、プラグインのサーバーのページです。tako は、それを右のペインの iframe で開きます。
+ページでは `listenTakoInit()` で、tako からの `tako:init` を受け取ります。明暗、動きを減らす設定、`--tako-` の CSS 変数、tako で開いているセッションの識別子（開いていなければ `null`）が届きます。
+親の窓から tako のオリジン（`http://127.0.0.1:<port>` か `http://localhost:<port>`）で届いたものだけを受け、変数を `:root` に書き、受け取る準備ができたことを `tako:ready` で tako に知らせます。
+ポートまでは照合しないため、ほかのプラグインのページや、手元で動いているほかのサーバーのページが枠に入れて送ったものは受けます。
+プラグインのサーバーはどれも `127.0.0.1` で待ち受け、cookie はポートで分かれないので、どのプラグインのページにも同じ cookie が見えます。ポートは起動のたびに変わるので、`localStorage` などのページのオリジンごとの保存は、サーバーを起動し直すと消え、同じポートを後から受け取った別のプラグインに見えます。秘密と残したいものは、サーバーのデータの場所に置いてください。
+tako は、別のセッションを開いたときと、明暗が変わったときに、`tako:init` を送り直します。
+
+```ts
+import { listenTakoInit } from "@yuske-nakajima/tako-plugin-kit";
+
+listenTakoInit(({ sessionId }) => {
+  document.querySelector("#session")!.textContent = sessionId ?? "none";
+});
+```
+
 ## テーマ
 
 `themes`、`typography`、`space`、`radius`、`motion` は、tako の画面が使う値です。

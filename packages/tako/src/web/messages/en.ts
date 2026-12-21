@@ -18,6 +18,18 @@ export const en = {
   "session.continue": "Continue in tako",
   "sidebar.resize": "Resize sidebar",
   "sidebar.resizeHint": "Drag to resize. Double-click to reset.",
+  "plugins.views": "Plugin views",
+  "plugins.toggleHint": "Open or close in the right pane ({plugin})",
+  "plugins.dock": "Plugin pane",
+  "plugins.resize": "Resize plugin pane",
+  "plugins.moveBefore": "Move {title} left",
+  "plugins.moveAfter": "Move {title} right",
+  "plugins.close": "Close {title}",
+  "plugins.viewMissing": "The plugin {plugin} no longer has this view.",
+  "plugins.serverNotRunning":
+    "The server of the plugin {plugin} is not running.",
+  "plugins.loadFailed":
+    "A plugin could not be loaded in this session: {path} ({message})",
   "newSession.directory": "Directory",
   "newSession.prompt": "First message (optional)",
   "newSession.promptPlaceholder": "⌘ + Enter to start",

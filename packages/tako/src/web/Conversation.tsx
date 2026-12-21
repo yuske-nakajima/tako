@@ -199,6 +199,15 @@ export function Conversation({
       {state.problem && state.problem.kind !== "crashed" && (
         <SetupNotice reason={state.problem.kind} />
       )}
+      {state.pluginErrors.length > 0 && (
+        <ul className="plugin-errors" role="status">
+          {state.pluginErrors.map((error) => (
+            <li key={`${error.path}\n${error.message}`}>
+              {t("plugins.loadFailed", error)}
+            </li>
+          ))}
+        </ul>
+      )}
       <div
         ref={scroller}
         className="conversation-scroll"

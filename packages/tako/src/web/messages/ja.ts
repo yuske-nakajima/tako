@@ -21,6 +21,18 @@ export const ja: Dictionary = {
   "session.continue": "tako で続ける",
   "sidebar.resize": "左の欄の幅",
   "sidebar.resizeHint": "ドラッグで幅を変え、ダブルクリックで元に戻します",
+  "plugins.views": "プラグインの画面",
+  "plugins.toggleHint": "右のペインで開閉します（{plugin}）",
+  "plugins.dock": "プラグインのペイン",
+  "plugins.resize": "プラグインのペインの幅を変える",
+  "plugins.moveBefore": "{title} を左へ動かす",
+  "plugins.moveAfter": "{title} を右へ動かす",
+  "plugins.close": "{title} を閉じる",
+  "plugins.viewMissing": "プラグイン {plugin} に、この画面はもうありません。",
+  "plugins.serverNotRunning":
+    "プラグイン {plugin} のサーバーが動いていません。",
+  "plugins.loadFailed":
+    "このセッションで読み込めなかったプラグインがあります: {path}（{message}）",
   "newSession.directory": "ディレクトリー",
   "newSession.prompt": "最初の発言（省略可）",
   "newSession.promptPlaceholder": "⌘ + Enter で始める",

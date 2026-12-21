@@ -19,6 +19,7 @@ import {
   type PluginProcessTimings,
 } from "../src/server/plugin-process.js";
 import { inspectPlugin, PluginManager } from "../src/server/plugins.js";
+import { rpcMethods } from "../src/shared/rpc-contract.js";
 
 const FIXTURE = fileURLToPath(
   new URL("fixtures/minimal-plugin", import.meta.url),
@@ -263,6 +264,17 @@ describe("PluginManager", () => {
       { name: "minimal", path: directory },
     ]);
     await waitFor(() => manager.list()[0]?.server === "running");
+    // 画面の欄は、宣言の views と、動いているサーバーのオリジンを持つ
+    const [summary] = manager.list();
+    expect(summary?.views).toEqual([{ path: "/view", title: "Minimal" }]);
+    expect(summary?.origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    const view = await fetch(`${summary?.origin}/view`);
+    expect(view.headers.get("content-type")).toContain("text/html");
+    const html = await view.text();
+    expect(html).toContain("tako:ready");
+    // 画面のスクリプトが、ブラウザーで読める形で届く
+    const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? "";
+    expect(() => new Function(script)).not.toThrow();
     expect(
       JSON.parse(await readFile(path.join(home, "config.json"), "utf8")),
     ).toEqual({
@@ -285,6 +297,23 @@ describe("PluginManager", () => {
     );
     expect(manager.list()).toEqual([]);
     expect(manager.sessionPlugins()).toEqual([]);
+  });
+
+  it("サーバーが動いていないプラグインは、オリジンを持たない", async () => {
+    const home = await temporary();
+    const { manager } = await managerFor(home);
+    // start を呼ばないので、サーバーは起動しない
+    await manager.link(await copyPlugin(), {
+      name: "minimal",
+      command: ["node", "server.mjs"],
+      access: "read",
+      events: [],
+    });
+    expect(manager.list()[0]).toMatchObject({
+      server: "starting",
+      origin: null,
+      views: [{ path: "/view", title: "Minimal" }],
+    });
   });
 
   it("確認した内容が宣言と違う link を断る", async () => {
@@ -534,5 +563,24 @@ describe("3 回目のレビューで見つけた抜け", () => {
     const link = path.join(await temporary(), "linked");
     await symlink(directory, link);
     expect((await inspectPlugin(link)).disclosure.path).toBe(directory);
+  });
+});
+
+describe("plugin.list の結果", () => {
+  it("views と origin を返さない版のサーバーの結果も読める", () => {
+    const { plugins } = rpcMethods["plugin.list"].result.parse({
+      plugins: [
+        {
+          name: "minimal",
+          path: "/srv/plugins/minimal",
+          command: null,
+          access: "read",
+          events: [],
+          server: "none",
+          problem: null,
+        },
+      ],
+    });
+    expect(plugins[0]).toMatchObject({ views: [], origin: null });
   });
 });

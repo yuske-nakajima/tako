@@ -11,7 +11,7 @@ const STORAGE_KEY = "tako.sidebarWidth";
 export const SIDEBAR_WIDTH = { initial: 288, min: 224, max: 560 } as const;
 const KEY_STEP = 16;
 /** 会話の画面に残す幅。CSS の grid-template-columns と同じ値。 */
-const MAIN_MIN = 480;
+export const MAIN_MIN = 480;
 
 function clamp(width: number): number {
   return Math.round(
@@ -19,13 +19,15 @@ function clamp(width: number): number {
   );
 }
 
-/** 今の窓で見える幅。窓が狭いと、保存した幅より狭く描く。 */
-function shownWidth(width: number): number {
-  return Math.max(
-    SIDEBAR_WIDTH.min,
-    Math.min(width, window.innerWidth - MAIN_MIN),
-  );
+/** 今の窓で見える幅。窓が狭いと、保存した幅より狭く描く。CSS の .app の 1 列目と同じ計算。 */
+export function sidebarShownWidth(
+  width: number,
+  windowWidth = window.innerWidth,
+): number {
+  return Math.max(SIDEBAR_WIDTH.min, Math.min(width, windowWidth - MAIN_MIN));
 }
+
+const shownWidth = (width: number) => sidebarShownWidth(width);
 
 function readWidth(): number {
   try {
@@ -55,44 +57,61 @@ export function useSidebarWidth(): [number, (width: number) => void] {
   return [width, update];
 }
 
-/** 左の欄の右端の境目。ドラッグか左右の矢印キーで幅を変え、ダブルクリックで元の幅に戻す。 */
-export function SidebarResizer({
+/**
+ * 欄の端の境目。ドラッグか左右の矢印キーで幅を変え、ダブルクリックで元の幅に戻す。
+ * edge は境目が欄のどちらの端にあるか。左端なら、左へ動かすほど広くなる。
+ */
+export function EdgeResizer({
   width,
   onResize,
+  limits,
+  shown,
+  edge,
+  label,
+  className,
 }: {
   width: number;
   onResize: (width: number) => void;
+  limits: { initial: number; min: number; max: number };
+  /** 今の窓で見える幅にする。 */
+  shown: (width: number) => number;
+  edge: "left" | "right";
+  label: string;
+  className: string;
 }) {
   const t = useT();
   const drag = useRef<{ x: number; width: number } | null>(null);
+  const direction = edge === "right" ? 1 : -1;
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
-    drag.current = { x: event.clientX, width: shownWidth(width) };
+    drag.current = { x: event.clientX, width: shown(width) };
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return;
-    onResize(shownWidth(drag.current.width + event.clientX - drag.current.x));
+    onResize(
+      shown(drag.current.width + direction * (event.clientX - drag.current.x)),
+    );
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = { ArrowLeft: -KEY_STEP, ArrowRight: KEY_STEP }[event.key];
     if (step === undefined) return;
     event.preventDefault();
-    onResize(shownWidth(shownWidth(width) + step));
+    onResize(shown(shown(width) + direction * step));
   };
 
   return (
     // biome-ignore lint/a11y/useSemanticElements: 幅を変える境目は、値を持つ separator で表す。hr は焦点を受けられない
     <div
-      className="sidebar-resizer"
+      className={className}
       role="separator"
       aria-orientation="vertical"
-      aria-label={t("sidebar.resize")}
-      aria-valuemin={SIDEBAR_WIDTH.min}
-      aria-valuemax={SIDEBAR_WIDTH.max}
-      aria-valuenow={shownWidth(width)}
+      aria-label={label}
+      aria-valuemin={limits.min}
+      aria-valuemax={limits.max}
+      aria-valuenow={shown(width)}
       tabIndex={0}
       title={t("sidebar.resizeHint")}
       onPointerDown={onPointerDown}
@@ -103,8 +122,30 @@ export function SidebarResizer({
       onPointerCancel={() => {
         drag.current = null;
       }}
-      onDoubleClick={() => onResize(SIDEBAR_WIDTH.initial)}
+      onDoubleClick={() => onResize(limits.initial)}
       onKeyDown={onKeyDown}
+    />
+  );
+}
+
+/** 左の欄の右端の境目。 */
+export function SidebarResizer({
+  width,
+  onResize,
+}: {
+  width: number;
+  onResize: (width: number) => void;
+}) {
+  const t = useT();
+  return (
+    <EdgeResizer
+      width={width}
+      onResize={onResize}
+      limits={SIDEBAR_WIDTH}
+      shown={shownWidth}
+      edge="right"
+      label={t("sidebar.resize")}
+      className="sidebar-resizer"
     />
   );
 }

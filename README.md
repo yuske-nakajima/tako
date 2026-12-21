@@ -29,7 +29,7 @@ tako needs the Claude Code CLI (`claude`), installed and signed in. See [package
 | Package | Description |
 | --- | --- |
 | [`@yuske-nakajima/tako`](./packages/tako) | The host app and its CLI |
-| [`@yuske-nakajima/tako-plugin-kit`](./packages/tako-plugin-kit) | Types, validation, the server runtime, and theme tokens for building plugins |
+| [`@yuske-nakajima/tako-plugin-kit`](./packages/tako-plugin-kit) | Types, validation, the server runtime, view messages, and theme tokens for building plugins |
 
 ## Development
 
