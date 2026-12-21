@@ -84,6 +84,27 @@ function signalGroup(child: ChildProcess, signal: NodeJS.Signals) {
   }
 }
 
+/** プロセスグループにまだプロセスが残っているか。グループを分けない Windows では false。 */
+function groupAlive(group: number | undefined): boolean {
+  if (group === undefined) return false;
+  try {
+    process.kill(-group, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** 起動した子が終わったあとのプロセスグループに合図を送る。 */
+function signalLeftGroup(group: number | undefined, signal: NodeJS.Signals) {
+  if (group === undefined) return;
+  try {
+    process.kill(-group, signal);
+  } catch {
+    // グループが空になっていれば送る相手がない
+  }
+}
+
 /** プロキシーを通さずに、トークン付きの health が識別子を返すかを確かめる。 */
 export function checkHealth(info: RuntimeInfo): Promise<boolean> {
   return new Promise((resolve) => {
@@ -134,6 +155,10 @@ export class PluginProcess {
   #watcher: NodeJS.Timeout | null = null;
   /** 起動の途中の処理。止めるときに終わりを待つ。 */
   #launching: Promise<void> | null = null;
+  /** 進んでいる stop()。重ねて呼ばれたら、同じ停止の終わりを待たせる。 */
+  #pendingStop: Promise<void> | null = null;
+  /** 起動した子のプロセスグループ。子が終わっても、グループの中のサーバーを止めるために残す。Windows では持たない。 */
+  #group: number | undefined;
 
   constructor(options: PluginProcessOptions) {
     this.#options = options;
@@ -167,6 +192,8 @@ export class PluginProcess {
   }
 
   async start(): Promise<void> {
+    // 進んでいる停止が、これから起動するサーバーを止めずに終わらないよう、先に終わらせる
+    await this.#pendingStop;
     this.#stopping = false;
     const existing = await readRuntimeInfo(this.#options.runtimeFile).catch(
       () => null,
@@ -274,6 +301,7 @@ export class PluginProcess {
       },
     );
     this.#child = child;
+    this.#group = process.platform === "win32" ? undefined : child.pid;
     child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
       this.#stderr.push(...chunk.split("\n").filter(Boolean));
       this.#stderr = this.#stderr.slice(-STDERR_LINES);
@@ -291,6 +319,8 @@ export class PluginProcess {
       this.#child = null;
       void removeRuntimeInfo(runtimeFile, instanceId).catch(() => {});
       if (this.#stopping) return;
+      // 包んだ sh や npm だけが終わっても、グループに残ったサーバーを起動し直す前に止める
+      signalLeftGroup(this.#group, "SIGKILL");
       this.#crashed(readyAt);
     });
 
@@ -339,28 +369,50 @@ export class PluginProcess {
   }
 
   /** 起動したサーバーを止める。tako が起動していないサーバーは止めない。 */
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
+    this.#pendingStop ??= this.#stop().finally(() => {
+      this.#pendingStop = null;
+    });
+    return this.#pendingStop;
+  }
+
+  async #stop(): Promise<void> {
     this.#stopping = true;
     this.#unwatch();
     if (this.#retry) clearTimeout(this.#retry);
     this.#retry = null;
     await this.#launching;
     const child = this.#child;
-    if (child && child.exitCode === null && child.signalCode === null) {
-      const exited = new Promise<void>((resolve) =>
-        child.once("exit", () => resolve()),
-      );
-      signalGroup(child, "SIGTERM");
+    const group = this.#group;
+    const running =
+      child !== null && child.exitCode === null && child.signalCode === null;
+    // 起動した子が先に終わっていても、グループの中のサーバーが残っていれば止める
+    if (running || groupAlive(group)) {
+      const send = (signal: NodeJS.Signals) =>
+        running && child
+          ? signalGroup(child, signal)
+          : signalLeftGroup(group, signal);
+      const exited =
+        running && child
+          ? new Promise<void>((resolve) => child.once("exit", () => resolve()))
+          : Promise.resolve();
+      send("SIGTERM");
       const timer = setTimeout(
-        () => signalGroup(child, "SIGKILL"),
+        () => send("SIGKILL"),
         this.#timings.killAfterMs,
       );
+      const deadline = Date.now() + this.#timings.killAfterMs + 1000;
       await exited;
+      // sh などで包んだサーバーは、起動した子が終わっても、グループの中のサーバーが残っていることがある。
+      // 刈り取られないゾンビもグループに数えられるので、SIGKILL のあとまでで待つのをやめる
+      while (groupAlive(group) && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 20));
       clearTimeout(timer);
-      // SIGKILL で止めたサーバーは、起動情報を消せない
-      if (this.#instanceId)
-        await removeRuntimeInfo(this.#options.runtimeFile, this.#instanceId);
     }
+    // SIGKILL で止めたサーバーは、起動情報を消せない
+    if ((child || group !== undefined) && this.#instanceId)
+      await removeRuntimeInfo(this.#options.runtimeFile, this.#instanceId);
+    this.#group = undefined;
     this.#child = null;
     this.#info = null;
     this.#failures = 0;

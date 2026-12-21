@@ -521,6 +521,64 @@ describe("3 回目のレビューで見つけた抜け", () => {
     await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
   });
 
+  it("重ねて呼んだ stop も、グループが止まるまで待つ", async () => {
+    if (process.platform === "win32") return;
+    const home = await temporary();
+    const directory = await copyPlugin();
+    const plugin = new PluginProcess({
+      name: "minimal",
+      directory,
+      command: "sh",
+      args: ["-c", 'node server.mjs "$@"', "sh"],
+      runtimeFile: path.join(home, "run", "minimal.json"),
+      dataDirectory: null,
+      timings: FAST,
+      log: () => {},
+      onChange: () => {},
+    });
+    running.push(plugin);
+    await plugin.start();
+    await waitFor(() => plugin.state === "running");
+    const port = plugin.info?.port;
+    const first = plugin.stop();
+    await plugin.stop();
+    await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
+    await first;
+  });
+
+  it("包んだ sh だけが終わったら、グループに残ったサーバーも止める", async () => {
+    if (process.platform === "win32") return;
+    const home = await temporary();
+    const directory = await copyPlugin();
+    const plugin = new PluginProcess({
+      name: "minimal",
+      directory,
+      command: "sh",
+      args: ["-c", 'node server.mjs "$@" & sleep 1', "sh"],
+      runtimeFile: path.join(home, "run", "minimal.json"),
+      dataDirectory: null,
+      timings: FAST,
+      log: () => {},
+      onChange: () => {},
+    });
+    running.push(plugin);
+    await plugin.start();
+    await waitFor(() => plugin.state === "running");
+    const port = plugin.info?.port;
+    // sh が 1 秒で終わると、tako は落ちたとみなし、残ったサーバーを止める
+    const deadline = Date.now() + 5_000;
+    let closed = false;
+    while (!closed && Date.now() < deadline) {
+      closed = await fetch(`http://127.0.0.1:${port}/`).then(
+        () => false,
+        () => true,
+      );
+      if (!closed) await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(closed).toBe(true);
+    await plugin.stop();
+  });
+
   it("設定を書けなかった link は、動いているものを変えない", async () => {
     const home = await temporary();
     const directory = await copyPlugin();
