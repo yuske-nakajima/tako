@@ -48,6 +48,7 @@ export function sampleEntries(): Entry[] {
       id: "u1",
       text: "Why do the date tests fail?",
       images: [],
+      app: null,
     },
     {
       kind: "tool",
@@ -57,6 +58,7 @@ export function sampleEntries(): Entry[] {
       status: "error",
       output: "FAIL test/date.test.ts\n  × parses an offset",
       images: [],
+      structuredContent: null,
     },
     {
       kind: "tool",
@@ -66,6 +68,7 @@ export function sampleEntries(): Entry[] {
       status: "success",
       output: "export function parseDate(text: string) { … }",
       images: [SAMPLE_IMAGE],
+      structuredContent: null,
     },
     {
       kind: "assistant",
@@ -264,6 +267,7 @@ export function appHandlers({
         },
       ],
     }),
+    "plugin.appTool": () => ({ tool: null }),
     "schedule.update": () => ({ ok: true as const }),
     "schedule.run": () => ({ runId: "r5" }),
   };

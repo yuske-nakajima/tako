@@ -64,7 +64,7 @@ describe("useSession", () => {
     act(() => dispatchServerEvent(event(3, "old")));
     act(() => dispatchServerEvent(event(4, "new")));
     expect(result.current.snapshot?.entries).toEqual([
-      { kind: "user", id: "u4", text: "new", images: [] },
+      { kind: "user", id: "u4", text: "new", images: [], app: null },
     ]);
     expect(result.current.snapshot?.seq).toBe(4);
   });
@@ -76,7 +76,9 @@ describe("useSession", () => {
     snapshot = {
       ...snapshot,
       seq: 9,
-      entries: [{ kind: "user", id: "u9", text: "reloaded", images: [] }],
+      entries: [
+        { kind: "user", id: "u9", text: "reloaded", images: [], app: null },
+      ],
     };
     act(() => dispatchServerEvent(event(6, "skipped")));
     await waitFor(() => expect(result.current.snapshot?.seq).toBe(9));
@@ -291,7 +293,7 @@ describe("閉じた会話を覚えるか", () => {
       "session.get": () => ({
         ...snapshot,
         entries: spoken
-          ? [{ kind: "user", id: "u1", text: "hello", images: [] }]
+          ? [{ kind: "user", id: "u1", text: "hello", images: [], app: null }]
           : [],
       }),
       "session.branches": () => ({ points: [] }),

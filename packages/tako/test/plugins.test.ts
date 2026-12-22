@@ -14,12 +14,13 @@ import { fileURLToPath } from "node:url";
 import { readRuntimeInfo } from "@yuske-nakajima/tako-plugin-kit/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CommandError } from "../src/server/command-error.js";
+import { normalizeToolName } from "../src/server/plugin-mcp.js";
 import {
   PluginProcess,
   type PluginProcessTimings,
 } from "../src/server/plugin-process.js";
 import { inspectPlugin, PluginManager } from "../src/server/plugins.js";
-import { rpcMethods } from "../src/shared/rpc-contract.js";
+import { RPC_ERROR, rpcMethods } from "../src/shared/rpc-contract.js";
 
 const FIXTURE = fileURLToPath(
   new URL("fixtures/minimal-plugin", import.meta.url),
@@ -640,5 +641,131 @@ describe("plugin.list の結果", () => {
       ],
     });
     expect(plugins[0]).toMatchObject({ views: [], origin: null });
+  });
+});
+
+const variable = (name: string) => `$\{${name}}`;
+
+describe("MCP Apps のツール", () => {
+  async function linked(access: "read" | "write") {
+    const home = await temporary();
+    const directory = await copyPlugin(
+      access === "write"
+        ? {
+            manifest: {
+              contract: 1,
+              access: "write",
+              server: { command: "node", args: ["server.mjs"] },
+            },
+          }
+        : {},
+    );
+    const manager = await PluginManager.create({
+      configFile: path.join(home, "config.json"),
+      runDirectory: path.join(home, "run"),
+      dataDirectory: path.join(home, "data"),
+      log: () => {},
+      logError: () => {},
+      onChange: () => {},
+      timings: FAST,
+    });
+    running.push(manager);
+    manager.start();
+    await manager.link(directory, {
+      name: "minimal",
+      command: ["node", "server.mjs"],
+      access,
+      events: [],
+    });
+    return Object.assign(manager, { directory });
+  }
+
+  it("画面を持つツールと、画面のリソースを読む", async () => {
+    const manager = await linked("read");
+    expect(await manager.appTool("minimal", "show_note")).toEqual({
+      resourceUri: "ui://minimal/note.html",
+      app: true,
+      confirm: false,
+    });
+    expect(await manager.appTool("minimal", "whoami")).toEqual({
+      resourceUri: null,
+      app: true,
+      confirm: false,
+    });
+    expect(await manager.appTool("minimal", "missing")).toBeNull();
+    const resource = await manager.readAppResource(
+      "minimal",
+      "ui://minimal/note.html",
+    );
+    expect(resource.html).toContain("ui/initialize");
+    expect(resource.csp).toEqual({ connectDomains: [] });
+    await expect(
+      manager.readAppResource("minimal", "ui://minimal/other.html"),
+    ).rejects.toThrow();
+  });
+
+  it("画面から呼べるツールだけを呼び、書き込みのプラグインは確認を求める", async () => {
+    const reader = await linked("read");
+    expect(
+      await reader.callAppTool("minimal", "echo", { text: "hi" }, false),
+    ).toMatchObject({ content: [{ type: "text", text: "echo: hi" }] });
+
+    const writer = await linked("write");
+    expect(await writer.appTool("minimal", "echo")).toMatchObject({
+      confirm: true,
+    });
+    await expect(
+      writer.callAppTool("minimal", "echo", { text: "hi" }, false),
+    ).rejects.toMatchObject({ code: RPC_ERROR.conflict });
+    expect(
+      await writer.callAppTool("minimal", "echo", { text: "hi" }, true),
+    ).toMatchObject({ content: [{ type: "text", text: "echo: hi" }] });
+  });
+
+  it(".mcp.json を直せば、tako を起動し直さずにつなぎ直す", async () => {
+    const manager = await linked("read");
+    const file = path.join(manager.directory, ".mcp.json");
+    const config = await readFile(file, "utf8");
+    await writeFile(file, config.replace("tako-minimal", "other"));
+    await expect(manager.appTool("minimal", "echo")).rejects.toThrow(
+      /tako-minimal/,
+    );
+    await writeFile(file, config);
+    expect(await manager.appTool("minimal", "echo")).toMatchObject({
+      app: true,
+    });
+  });
+
+  it("Claude Code と同じく、環境を引き継ぎ、変数とその既定の値を展開する", async () => {
+    const manager = await linked("read");
+    const file = path.join(manager.directory, ".mcp.json");
+    const config = JSON.parse(await readFile(file, "utf8"));
+    config.mcpServers["tako-minimal"].env = {
+      // .mcp.json に書く `${NAME}` の形。テンプレート文字列と紛れないよう組み立てる
+      TAKO_SESSION_ID: `${variable("TAKO_TEST_HOME")}/${variable("TAKO_TEST_MISSING:-fallback")}`,
+    };
+    await writeFile(file, JSON.stringify(config));
+    vi.stubEnv("TAKO_TEST_HOME", "home");
+    try {
+      expect(
+        await manager.callAppTool("minimal", "whoami", {}, false),
+      ).toMatchObject({
+        content: [{ type: "text", text: "tako session: home/fallback" }],
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("Claude Code と同じく、名前に使えない文字を _ にする", () => {
+    expect(normalizeToolName("chart.show")).toBe("chart_show");
+    expect(normalizeToolName("show_note-2")).toBe("show_note-2");
+  });
+
+  it("ない名前のプラグインを断る", async () => {
+    const manager = await linked("read");
+    await expect(manager.appTool("other", "echo")).rejects.toBeInstanceOf(
+      CommandError,
+    );
   });
 });

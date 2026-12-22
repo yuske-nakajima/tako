@@ -56,6 +56,7 @@ function tool(id: string, name = "Bash"): Entry {
     status: "success",
     output: "",
     images: [],
+    structuredContent: null,
   };
 }
 
@@ -93,7 +94,7 @@ function actions(
 
 describe("終わったターンの手順", () => {
   const entries: Entry[] = [
-    { kind: "user", id: "u1", text: "first", images: [] },
+    { kind: "user", id: "u1", text: "first", images: [], app: null },
     tool("t1"),
     {
       kind: "assistant",
@@ -110,7 +111,7 @@ describe("終わったターンの手順", () => {
       streaming: false,
       messageId: "m1",
     },
-    { kind: "user", id: "u2", text: "second", images: [] },
+    { kind: "user", id: "u2", text: "second", images: [], app: null },
     tool("t3"),
   ];
 
@@ -123,6 +124,20 @@ describe("終わったターンの手順", () => {
           : `work(${row.entries.map((entry) => entry.id).join(",")})`,
       ),
     ).toEqual(["u1", "work(t1,a0,t2)", "a1", "u2", "t3"]);
+  });
+
+  it("残すと決めた項目はまとめず、その前後を別々にまとめる", () => {
+    const rows = groupTurns(entries, true, (entry) => entry.id === "a0");
+    expect(
+      rows.map((row) =>
+        row.kind === "entry"
+          ? row.entry.id
+          : `work(${row.entries.map((entry) => entry.id).join(",")})`,
+      ),
+    ).toEqual(["u1", "work(t1)", "a0", "work(t2)", "a1", "u2", "t3"]);
+    // 残した項目のほかにツールがなければ、まとめない
+    const only = groupTurns(entries, true, (entry) => entry.kind === "tool");
+    expect(only.every((row) => row.kind === "entry")).toBe(true);
   });
 
   it("返答のあとに知らせが続いても、まとめる", () => {
@@ -361,6 +376,7 @@ describe("拡大表示", () => {
           id: "u1",
           text: "",
           images: [{ mediaType: "image/png", data: "aW1n" }],
+          app: null,
         }}
       />,
     );
@@ -441,7 +457,9 @@ describe("レビューで直した画面の動き", () => {
   it("広げた表示の中の焦点は、親が描き直しても動かない", () => {
     const image = { mediaType: "image/png" as const, data: "aW1n" };
     const view = (text: string) => (
-      <EntryView entry={{ kind: "user", id: "u1", text, images: [image] }} />
+      <EntryView
+        entry={{ kind: "user", id: "u1", text, images: [image], app: null }}
+      />
     );
     const { rerender } = render(view("a"));
     fireEvent.click(screen.getByRole("button", { name: "Enlarge Image 1" }));

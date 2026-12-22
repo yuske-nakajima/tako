@@ -111,6 +111,14 @@ export const ja: Dictionary = {
   "tool.input": "入力",
   "tool.output": "出力",
 
+  "app.title": "{plugin} · {tool} の画面",
+  "app.from": "{plugin} · {tool} の画面から",
+  "app.loadFailed": "{plugin} の画面を開けません: {message}",
+  "app.confirm":
+    "{plugin} の画面が {tool} を実行しようとしています。実行しますか？",
+  "app.allow": "実行する",
+  "app.deny": "実行しない",
+
   "shell.running": "実行中",
   "shell.exited": "終了",
   "shell.exitedWith": "終了 {code}",

@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import { APP_VERSION } from "../meta.js";
 import {
+  callToolResultSchema,
   PROTOCOL_VERSION,
   RPC_ERROR,
   type RpcMethod,
@@ -38,6 +39,8 @@ export interface CommandContext {
    * Host と Origin の検証に加えて、画面に埋め込んだこのトークンを求める。
    */
   pageToken: string;
+  /** MCP Apps の画面の枠のページ。待ち受ける前は null。 */
+  sandboxUrl: () => string | null;
 }
 
 export interface Commands {
@@ -222,6 +225,40 @@ export function createCommands(context: CommandContext): Commands {
     "plugin.link": async ({ path, approved }) => ({
       name: await plugins.link(path, approved),
     }),
+    "plugin.sandbox": () => {
+      const url = context.sandboxUrl();
+      if (!url)
+        throw new CommandError(
+          RPC_ERROR.conflict,
+          "The app sandbox is not listening",
+        );
+      return { url };
+    },
+    "plugin.appTool": async ({ plugin, tool }) => ({
+      tool: await plugins.appTool(plugin, tool),
+    }),
+    "plugin.readAppResource": ({ plugin, uri }) =>
+      plugins.readAppResource(plugin, uri),
+    "plugin.callAppTool": async (params) => {
+      const result = callToolResultSchema.safeParse(
+        await plugins.callAppTool(
+          params.plugin,
+          params.tool,
+          params.arguments,
+          params.confirmed,
+        ),
+      );
+      if (!result.success)
+        throw new CommandError(
+          RPC_ERROR.internal,
+          "The plugin returned a result that is not a tool result",
+        );
+      return { result: result.data };
+    },
+    "session.appMessage": ({ sessionId, plugin, tool, text }) => {
+      sessions.sendFromApp(sessionId, { plugin, tool }, text);
+      return { ok: true };
+    },
     "plugin.remove": async ({ name }) => ({
       dataDirectory: await plugins.remove(name),
     }),

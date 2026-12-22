@@ -1,3 +1,4 @@
+import { PLUGIN_NAME, TOOL_NAME } from "../shared/plugin-tool.js";
 import {
   type BackgroundTask,
   type Entry,
@@ -159,8 +160,13 @@ export class Transcript {
     return entry;
   }
 
-  addUser(id: string, text: string, images: Image[] = []): Entry {
-    const entry: Entry = { kind: "user", id, text, images };
+  addUser(
+    id: string,
+    text: string,
+    images: Image[] = [],
+    app: AppSource | null = null,
+  ): Entry {
+    const entry: Entry = { kind: "user", id, text, images, app };
     this.#entries.set(id, entry);
     return entry;
   }
@@ -182,6 +188,7 @@ export class Transcript {
       status: "running",
       output: null,
       images: [],
+      structuredContent: null,
     };
     this.#entries.set(toolUseId, entry);
     return [entry];
@@ -236,6 +243,8 @@ export class Transcript {
             status: existing?.kind === "tool" ? existing.status : "running",
             output: existing?.kind === "tool" ? existing.output : null,
             images: existing?.kind === "tool" ? existing.images : [],
+            structuredContent:
+              existing?.kind === "tool" ? existing.structuredContent : null,
           },
           changed,
         );
@@ -243,7 +252,16 @@ export class Transcript {
     }
   }
 
-  #toolResults(blocks: Block[], changed: Entry[]): void {
+  /**
+   * MCP のツールの structuredContent。SDK は 1 つのツールの結果を持つメッセージの tool_use_result に入れる。
+   * 保存された履歴には残らないので、呼ぶ側が記録し、履歴を読み直したあとに restoreStructured で戻す。
+   */
+  #toolResults(
+    blocks: Block[],
+    changed: Entry[],
+    structured: Record<string, unknown> | null = null,
+  ): void {
+    const results = blocks.filter((block) => block.type === "tool_result");
     for (const block of blocks) {
       if (block.type !== "tool_result" || typeof block.tool_use_id !== "string")
         continue;
@@ -260,10 +278,25 @@ export class Transcript {
           status,
           output: truncate(textOf(block.content)),
           images: imagesOf(block.content),
+          structuredContent:
+            results.length === 1 && structured
+              ? structured
+              : entry.structuredContent,
         },
         changed,
       );
     }
+  }
+
+  /** 記録しておいた structuredContent を、読み直した項目に戻す。 */
+  restoreStructured(values: Map<string, Record<string, unknown>>): Entry[] {
+    const changed: Entry[] = [];
+    for (const [id, structuredContent] of values) {
+      const entry = this.#entries.get(id);
+      if (entry?.kind === "tool")
+        this.#put({ ...entry, structuredContent }, changed);
+    }
+    return changed;
   }
 
   #streamEvent(event: unknown, changed: Entry[]): void {
@@ -348,7 +381,11 @@ export class Transcript {
       case "user":
         // 送った文は送るときに足しているので、ここではツールの結果だけを読む
         if (message.parent_tool_use_id == null)
-          this.#toolResults(blocksOf(message.message), changed);
+          this.#toolResults(
+            blocksOf(message.message),
+            changed,
+            structuredOf(message.tool_use_result),
+          );
         break;
       case "result": {
         turnEnded = !(
@@ -450,7 +487,8 @@ export class Transcript {
         if (blocks.some((block) => block.type === "tool_result"))
           this.#toolResults(blocks, changed);
         else {
-          const { runs, text } = splitShellResults(textOf(blocks));
+          const { runs, text: rest } = splitShellResults(textOf(blocks));
+          const { app, text } = splitAppMessage(rest);
           const images = blocks.map(imageOf).filter((image) => image !== null);
           for (const [index, run] of runs.entries())
             this.put({
@@ -462,7 +500,7 @@ export class Transcript {
               sent: true,
             });
           if (text || images.length > 0)
-            this.addUser(message.uuid, text, images);
+            this.addUser(message.uuid, text, images, app);
         }
       }
     }
@@ -483,6 +521,60 @@ const SHELL_RUN =
   /<bash-input>([\s\S]*?)<\/bash-input>\n<bash-stdout>([\s\S]*?)<\/bash-stdout><bash-stderr>([\s\S]*?)<\/bash-stderr>\n/g;
 
 /** 利用者のメッセージの先頭に付けた `!` の結果を、コマンドと残りの文に分ける。 */
+/** プラグインの画面の操作から送った文の、送り元。 */
+export interface AppSource {
+  plugin: string;
+  tool: string;
+}
+
+function structuredOf(result: unknown): Record<string, unknown> | null {
+  return isRecord(result) && isRecord(result.structuredContent)
+    ? result.structuredContent
+    : null;
+}
+
+const APP_MESSAGE =
+  /^<tako-app plugin="([^"]+)" tool="([^"]+)">\n([^<>]*)\n<\/tako-app>$/;
+
+/** 本文で囲みを閉じて、利用者の発言を装えないよう、記号を文字参照にする。 */
+function escapeBody(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function unescapeBody(text: string): string {
+  return text
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+}
+
+/** 画面の操作を、どの画面からかを Claude にも示す形にして送る。 */
+export function formatAppMessage(app: AppSource, text: string): string {
+  if (!PLUGIN_NAME.test(app.plugin) || !TOOL_NAME.test(app.tool))
+    throw new Error("プラグインかツールの名前に使えない文字があります");
+  return `<tako-app plugin="${app.plugin}" tool="${app.tool}">\n${escapeBody(text)}\n</tako-app>`;
+}
+
+/** formatAppMessage の形の文から、送り元と本文を取り出す。 */
+export function splitAppMessage(text: string): {
+  app: AppSource | null;
+  text: string;
+} {
+  const [, plugin, tool, body] = APP_MESSAGE.exec(text) ?? [];
+  if (
+    plugin === undefined ||
+    tool === undefined ||
+    body === undefined ||
+    !PLUGIN_NAME.test(plugin) ||
+    !TOOL_NAME.test(tool)
+  )
+    return { app: null, text };
+  return { app: { plugin, tool }, text: unescapeBody(body) };
+}
+
 export function splitShellResults(text: string): {
   runs: { command: string; stdout: string; stderr: string }[];
   text: string;

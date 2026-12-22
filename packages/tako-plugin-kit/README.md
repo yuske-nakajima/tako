@@ -63,6 +63,20 @@ listenTakoInit(({ sessionId }) => {
 });
 ```
 
+## Views in the conversation
+
+A tool of the plugin's MCP server can have an [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) view. tako shows it below the tool call in the conversation.
+tako reads the tools of the stdio server named `tako-<name>` in the plugin's `.mcp.json`. It starts its own copy of that server, separate from the one Claude Code starts, so do not keep state that both share in the process; keep it in files, for example. Neither copy gets `TAKO_PLUGIN_DATA`.
+
+- Set `_meta.ui.resourceUri` of the tool to a `ui://` resource whose MIME type is `text/html;profile=mcp-app`
+- The view may call only tools whose `_meta.ui.visibility` includes `app`. A tool without `visibility` can be called from both Claude and the view
+- In a plugin that declares `access: "write"`, tako asks the user before a view calls a tool without `annotations.readOnlyHint: true`. Claude Code's permission settings (`permissions.allow` and `deny`) do not apply to calls from a view
+- tako opens the view only after the user allows Claude's call to the tool
+- The view runs in a frame on another port, with no origin of its own, so it cannot use cookies or `localStorage`. Requests from the view, such as `fetch` and images, reach only the domains in the resource's `_meta.ui.csp`, and forms cannot be sent. tako cannot stop the view from moving its own frame to another page; after it does, tako stops passing messages to it. tako gives no camera, microphone, or location permission
+- tako passes its own environment to the server and expands `${VAR}` and `${VAR:-default}` in `.mcp.json`, as Claude Code does
+- tako sends the view the tool input and result, the theme, and the standard MCP Apps CSS variables (`--color-background-primary` and others)
+- A `ui/message` from the view reaches Claude as `<tako-app plugin="<name>" tool="<tool>">` followed by the text
+
 ## Theme
 
 `themes`, `typography`, `space`, `radius`, and `motion` hold the values tako uses for its screens.
