@@ -12,11 +12,7 @@ export const POINTING_STYLES: readonly PointingStyle[] = [
 
 /** プラグインのサーバーに渡す、セッションのイベントの種類。 */
 export type PluginEventKind =
-  | "session"
-  | "turn"
-  | "tool"
-  | "tool-input"
-  | "message";
+  "session" | "turn" | "tool" | "tool-input" | "message";
 
 export const PLUGIN_EVENT_KINDS: readonly PluginEventKind[] = [
   "session",
@@ -84,8 +80,7 @@ export interface PluginManifest {
 }
 
 export type ManifestValidation =
-  | { ok: true; manifest: PluginManifest }
-  | { ok: false; errors: string[] };
+  { ok: true; manifest: PluginManifest } | { ok: false; errors: string[] };
 
 const MANIFEST_KEYS = new Set([
   "contract",

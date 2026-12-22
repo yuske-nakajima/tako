@@ -4,8 +4,7 @@ import { startServer } from "./start.js";
 
 /** 起動の結果として、CLI へ一度だけ送るメッセージ。 */
 export type StartupMessage =
-  | { ok: true; record: RuntimeRecord }
-  | { ok: false; message: string };
+  { ok: true; record: RuntimeRecord } | { ok: false; message: string };
 
 function report(message: StartupMessage): Promise<void> {
   return new Promise((resolve) => {

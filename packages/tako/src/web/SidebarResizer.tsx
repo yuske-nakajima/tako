@@ -87,7 +87,11 @@ export function EdgeResizer({
     if (event.button !== 0) return;
     event.preventDefault();
     drag.current = { x: event.clientX, width: shown(width) };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // 有効でないポインターでは掴めないが、ドラッグ自体は続けられる
+    }
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return;

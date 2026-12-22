@@ -54,7 +54,11 @@ export function ZoomView({
   };
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     drag.current = { x: event.clientX - offset.x, y: event.clientY - offset.y };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // 有効でないポインターでは掴めないが、ドラッグ自体は続けられる
+    }
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!drag.current) return;
