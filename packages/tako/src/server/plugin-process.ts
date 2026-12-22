@@ -14,11 +14,7 @@ import {
 } from "@yuske-nakajima/tako-plugin-kit/runtime";
 
 export type PluginServerState =
-  | "starting"
-  | "running"
-  | "external"
-  | "failed"
-  | "stopped";
+  "starting" | "running" | "external" | "failed" | "stopped";
 
 export interface PluginProcessTimings {
   /** 起動情報と health を待つ時間。 */

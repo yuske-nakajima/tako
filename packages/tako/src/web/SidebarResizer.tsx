@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { useT } from "./i18n.js";
+import { capturePointer } from "./pointer.js";
 
 const STORAGE_KEY = "tako.sidebarWidth";
 export const SIDEBAR_WIDTH = { initial: 288, min: 224, max: 560 } as const;
@@ -87,7 +88,7 @@ export function EdgeResizer({
     if (event.button !== 0) return;
     event.preventDefault();
     drag.current = { x: event.clientX, width: shown(width) };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    capturePointer(event.currentTarget, event.pointerId);
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return;
