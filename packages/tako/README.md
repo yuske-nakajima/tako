@@ -86,6 +86,11 @@ If a plugin's server stops within 30 seconds of starting, tako starts it again u
 The pages a plugin declares in `views` are listed under "Plugin views" in the sidebar. Choose one to open it in the pane on the right. You can open several as tabs, reorder them, and change the pane's width; the browser keeps the layout. In a narrow window, the pane goes below the conversation.
 If a session could not load a plugin, the conversation shows which one and why.
 
+When Claude calls a plugin tool that has an [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) view, tako shows the view below the call in the conversation, after you allow the call.
+What you do in the view goes back to Claude as your message, labeled with the view it came from. While Claude waits for you to allow a tool, tako holds the message and sends it after you answer. If you interrupt Claude, or the session or tako stops first, tako does not send it and says so in the conversation.
+If the view asks to run a tool of a plugin that writes, tako asks you first. Your Claude Code permission settings do not apply to tools a view runs.
+tako keeps the data a view shows in `~/.tako/app-results.json`, so the view shows it again when you reopen the conversation.
+
 tako is not an official Anthropic product and is not affiliated with Anthropic.
 
 ## License

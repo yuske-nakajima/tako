@@ -353,6 +353,7 @@ describe("ツールの行", () => {
           status: "running",
           output: null,
           images: [{ mediaType: "image/png", data: "AAAA" }],
+          structuredContent: null,
         }}
       />,
     );

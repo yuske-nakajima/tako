@@ -46,8 +46,12 @@ export function registerStaticRoutes(
       reply
         .type(type)
         .header("x-content-type-options", "nosniff")
-        // 許可や `!` のボタンを、ほかのページの枠の中で押させない
-        .header("content-security-policy", "frame-ancestors 'none'")
+        // 許可や `!` のボタンを、ほかのページの枠の中で押させない。
+        // 枠に入れるのは手元のプラグインの画面と MCP Apps の枠のページだけで、ほかのサイトへ移らせない
+        .header(
+          "content-security-policy",
+          "frame-ancestors 'none'; frame-src http://127.0.0.1:* http://localhost:*",
+        )
         .header("x-frame-options", "DENY");
       // 起動ごとのトークンを含むので、ほかの起動の画面を残さない
       if (file === index) reply.header("cache-control", "no-store");

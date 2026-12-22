@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PLUGIN_NAME, TOOL_NAME } from "./plugin-tool.js";
 
 /** CLI とサーバーの通信の版。互換性のない変更で上げる。 */
 export const PROTOCOL_VERSION = 1;
@@ -51,6 +52,11 @@ export const entrySchema = z.discriminatedUnion("kind", [
     id: z.string(),
     text: z.string(),
     images: z.array(imageSchema),
+    /** プラグインの画面の操作から送った文。どの画面かを示す。 */
+    app: z
+      .object({ plugin: z.string(), tool: z.string() })
+      .nullable()
+      .default(null),
   }),
   z.object({
     kind: z.literal("assistant"),
@@ -71,6 +77,11 @@ export const entrySchema = z.discriminatedUnion("kind", [
     output: z.string().nullable(),
     /** 結果に含まれた画像。Read で画像を読んだときなど。 */
     images: z.array(imageSchema),
+    /** MCP のツールが返した structuredContent。MCP Apps の画面に渡す。 */
+    structuredContent: z
+      .record(z.string(), z.unknown())
+      .nullable()
+      .default(null),
   }),
   z.object({
     kind: z.literal("notice"),
@@ -329,6 +340,24 @@ export const pluginSummarySchema = pluginDisclosureSchema.extend({
 });
 export type PluginSummary = z.infer<typeof pluginSummarySchema>;
 
+/** プラグインのツールの、MCP Apps の宣言。 */
+export const appToolSchema = z.object({
+  /** 画面の `ui://`。画面を持たないツールは null。 */
+  resourceUri: z.string().nullable(),
+  /** 画面から呼べる。 */
+  app: z.boolean(),
+  /** 画面から呼ぶ前に、利用者の確認が要る。書き込みを持つプラグインの、読むだけと宣言していないツール。 */
+  confirm: z.boolean(),
+});
+export type AppTool = z.infer<typeof appToolSchema>;
+
+/** MCP のツールの結果。中身はプラグインが決めるので、形だけを確かめる。 */
+export const callToolResultSchema = z.looseObject({
+  content: z.array(z.record(z.string(), z.unknown())).default([]),
+  structuredContent: z.record(z.string(), z.unknown()).optional(),
+  isError: z.boolean().optional(),
+});
+
 /** 操作の名前、引数、結果。Web UI、CLI、サーバーが共有する唯一の定義。 */
 export const rpcMethods = {
   "server.health": {
@@ -404,6 +433,19 @@ export const rpcMethods = {
       .refine(
         ({ text, images }) => text.trim() !== "" || (images?.length ?? 0) > 0,
       ),
+    result: ok,
+  },
+  /**
+   * プラグインの画面の操作を、利用者の発言として送る。
+   * 確認待ちの間は確認を断らず、答えが出そろってから送る。
+   */
+  "session.appMessage": {
+    params: z.strictObject({
+      sessionId: z.string().min(1),
+      plugin: z.string().regex(PLUGIN_NAME),
+      tool: z.string().regex(TOOL_NAME),
+      text: z.string().trim().min(1),
+    }),
     result: ok,
   },
   "session.interrupt": {
@@ -563,6 +605,44 @@ export const rpcMethods = {
       }),
     }),
     result: z.object({ name: z.string() }),
+  },
+  /** MCP Apps の画面を描く、別のオリジンの枠のページの URL。 */
+  "plugin.sandbox": {
+    params: z.strictObject({}),
+    result: z.object({ url: z.string() }),
+  },
+  /** ツールの MCP Apps の宣言。tako のプラグインのツールでなければ null。 */
+  "plugin.appTool": {
+    params: z.strictObject({
+      plugin: z.string().min(1),
+      tool: z.string().min(1),
+    }),
+    result: z.object({ tool: appToolSchema.nullable() }),
+  },
+  /** 画面の HTML と、リソースが宣言した CSP と権限。 */
+  "plugin.readAppResource": {
+    params: z.strictObject({
+      plugin: z.string().min(1),
+      uri: z.string().startsWith("ui://"),
+    }),
+    result: z.object({
+      html: z.string(),
+      csp: z.unknown(),
+      permissions: z.unknown(),
+    }),
+  },
+  /**
+   * 画面からツールを呼ぶ。画面から呼べないツールは invalidParams。
+   * 確認が要るツールは、利用者が画面で認めた confirmed がなければ conflict。
+   */
+  "plugin.callAppTool": {
+    params: z.strictObject({
+      plugin: z.string().min(1),
+      tool: z.string().min(1),
+      arguments: z.record(z.string(), z.unknown()),
+      confirmed: z.boolean(),
+    }),
+    result: z.object({ result: callToolResultSchema }),
   },
   /** サーバーを止めて外す。データは消さず、その場所を返す。 */
   "plugin.remove": {

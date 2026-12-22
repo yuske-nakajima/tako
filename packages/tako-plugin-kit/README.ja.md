@@ -63,6 +63,20 @@ listenTakoInit(({ sessionId }) => {
 });
 ```
 
+## 会話の中の画面
+
+プラグインの MCP のサーバーのツールは、[MCP Apps](https://github.com/modelcontextprotocol/ext-apps) の画面を持てます。tako は、会話のツールの呼び出しの下に画面を出します。
+tako は、プラグインの `.mcp.json` の `tako-<name>` という名前の stdio のサーバーのツールを読みます。Claude Code が起動するものとは別に、tako も同じサーバーを起動するので、両方で使う状態はプロセスの中に持たず、ファイルなどに置いてください。どちらにも `TAKO_PLUGIN_DATA` は渡りません。
+
+- ツールの `_meta.ui.resourceUri` に、MIME 型が `text/html;profile=mcp-app` の `ui://` のリソースを書きます
+- 画面から呼べるのは、`_meta.ui.visibility` に `app` を含むツールだけです。`visibility` のないツールは、Claude からも画面からも呼べます
+- `access: "write"` を宣言したプラグインでは、`annotations.readOnlyHint: true` のないツールを画面が呼ぶ前に、tako が利用者に確かめます。Claude Code の許可の設定（`permissions.allow` と `deny`）は、画面からの呼び出しには効きません
+- tako は、Claude のそのツールの呼び出しを利用者が許してから、画面を開きます
+- 画面は別のポートの枠の中で、オリジンを持たずに動くので、cookie と `localStorage` を使えません。画面からの `fetch` や画像などの要求が届くのは、リソースの `_meta.ui.csp` に書いたドメインだけで、フォームは送れません。画面が自分の枠をほかのページへ移すことは止められず、tako はそのあと画面にメッセージを渡しません。カメラ、マイク、位置の権限は渡しません
+- tako はサーバーに自分の環境変数を渡し、`.mcp.json` の `${VAR}` と `${VAR:-default}` を、Claude Code と同じく展開します
+- tako は画面に、ツールの入力と結果、明暗、MCP Apps の標準の CSS 変数（`--color-background-primary` など）を渡します
+- 画面の `ui/message` は、`<tako-app plugin="<name>" tool="<tool>">` に続けた文として Claude に届きます
+
 ## テーマ
 
 `themes`、`typography`、`space`、`radius`、`motion` は、tako の画面が使う値です。

@@ -108,6 +108,13 @@ export const en = {
   "tool.input": "Input",
   "tool.output": "Output",
 
+  "app.title": "View of {plugin} · {tool}",
+  "app.from": "From the view of {plugin} · {tool}",
+  "app.loadFailed": "Could not open the view of {plugin}: {message}",
+  "app.confirm": "The view of {plugin} wants to run {tool}. Run it?",
+  "app.allow": "Run",
+  "app.deny": "Don't run",
+
   "shell.running": "Running",
   "shell.exited": "Exited",
   "shell.exitedWith": "Exited {code}",

@@ -11,8 +11,13 @@ export type Row =
  * 終わったターンの、利用者の発言と最後の返答の間にあるツールと途中の返答を 1 行にまとめる。
  * 動いているターンは、手順を積んだまま見せる。
  * @param live 最後のターンがまだ終わっていない
+ * @param pinned まとめずに残す項目。前後の手順は、それを挟んで別々にまとめる
  */
-export function groupTurns(entries: Entry[], live: boolean): Row[] {
+export function groupTurns(
+  entries: Entry[],
+  live: boolean,
+  pinned: (entry: Entry) => boolean = () => false,
+): Row[] {
   const rows: Row[] = [];
   const turns: Entry[][] = [];
   for (const entry of entries) {
@@ -39,7 +44,24 @@ export function groupTurns(entries: Entry[], live: boolean): Row[] {
     }
     for (const entry of turn.slice(0, start))
       rows.push({ kind: "entry", entry });
-    rows.push({ kind: "work", id: `work:${middle[0]?.id}`, entries: middle });
+    let segment: Entry[] = [];
+    const flush = () => {
+      if (segment.some((entry) => entry.kind === "tool"))
+        rows.push({
+          kind: "work",
+          id: `work:${segment[0]?.id}`,
+          entries: segment,
+        });
+      else for (const entry of segment) rows.push({ kind: "entry", entry });
+      segment = [];
+    };
+    for (const entry of middle) {
+      if (pinned(entry)) {
+        flush();
+        rows.push({ kind: "entry", entry });
+      } else segment.push(entry);
+    }
+    flush();
     for (const entry of turn.slice(report)) rows.push({ kind: "entry", entry });
   });
   return rows;

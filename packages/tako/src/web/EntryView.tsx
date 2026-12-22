@@ -175,6 +175,9 @@ export const EntryView = memo(function EntryView({
     case "user":
       return (
         <div className="entry entry-user">
+          {entry.app && (
+            <span className="entry-source">{t("app.from", entry.app)}</span>
+          )}
           <ImageList images={entry.images} />
           {entry.text && <p className="entry-text">{entry.text}</p>}
         </div>

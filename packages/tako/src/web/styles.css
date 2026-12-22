@@ -1494,6 +1494,48 @@ pre {
   padding: var(--tako-space-lg);
 }
 
+/* MCP Apps の画面。高さは画面が知らせる大きさに合わせる */
+.app-frame {
+  display: grid;
+  gap: var(--tako-space-sm);
+}
+
+.app-frame iframe {
+  width: 100%;
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-md);
+  background: var(--tako-color-background);
+}
+
+.app-confirm {
+  display: grid;
+  gap: var(--tako-space-sm);
+  padding: var(--tako-space-sm) var(--tako-space-md);
+  border: 1px solid var(--tako-color-warning);
+  border-radius: var(--tako-radius-md);
+}
+
+.app-confirm p {
+  margin: 0;
+}
+
+.app-confirm-actions {
+  display: flex;
+  justify-content: end;
+  gap: var(--tako-space-sm);
+}
+
+.app-frame-error {
+  margin: 0;
+  color: var(--tako-color-danger);
+  font-size: var(--tako-font-size-sm);
+}
+
+.entry-source {
+  color: var(--tako-color-text-muted);
+  font-size: var(--tako-font-size-sm);
+}
+
 .plugin-frame {
   flex: 1;
   width: 100%;

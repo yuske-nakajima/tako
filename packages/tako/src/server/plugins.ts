@@ -6,6 +6,7 @@ import {
 } from "@yuske-nakajima/tako-plugin-kit";
 import { PLUGIN_HOST } from "@yuske-nakajima/tako-plugin-kit/runtime";
 import {
+  type AppTool,
   type PluginDisclosure,
   type PluginSummary,
   RPC_ERROR,
@@ -17,6 +18,7 @@ import {
   readPluginConfig,
   writePluginConfig,
 } from "./plugin-config.js";
+import { type AppResource, PluginMcp } from "./plugin-mcp.js";
 import { PluginProcess, type PluginProcessTimings } from "./plugin-process.js";
 
 /** ファイル名とディレクトリー名に使うので、英小文字、数字、ハイフンに限る。 */
@@ -49,6 +51,8 @@ interface LoadedPlugin {
   disclosure: PluginDisclosure | null;
   manifest: PluginManifest | null;
   process: PluginProcess | null;
+  /** 画面の取得と、画面からのツールの呼び出しに使う。読み込めたプラグインだけが持つ。 */
+  mcp: PluginMcp | null;
   /** 読み込めない理由。あればセッションに渡さず、サーバーも起動しない。 */
   problem: string | null;
 }
@@ -175,6 +179,7 @@ export class PluginManager {
           disclosure,
           manifest: null,
           process: null,
+          mcp: null,
           problem: `名前が ${disclosure.name} に変わりました。tako plugin link で追加し直してください`,
         };
       if (!covers(configured.approved, disclosure))
@@ -183,6 +188,7 @@ export class PluginManager {
           disclosure,
           manifest: null,
           process: null,
+          mcp: null,
           problem:
             "宣言の起動するコマンド、書き込み、イベントの種類のどれかが、確認した内容から変わりました。tako plugin link で確認し直してください",
         };
@@ -191,6 +197,7 @@ export class PluginManager {
         disclosure,
         manifest,
         process: this.#process(configured.name, disclosure, manifest),
+        mcp: this.#mcp(configured.name, disclosure),
         problem: null,
       };
     } catch (error) {
@@ -199,6 +206,7 @@ export class PluginManager {
         disclosure: null,
         manifest: null,
         process: null,
+        mcp: null,
         problem: error instanceof Error ? error.message : String(error),
       };
     }
@@ -217,13 +225,24 @@ export class PluginManager {
       command: manifest.server.command,
       args: manifest.server.args ?? [],
       runtimeFile: path.join(this.#options.runDirectory, `${name}.json`),
-      dataDirectory: manifest.data
-        ? path.join(this.#options.dataDirectory, name)
-        : null,
+      dataDirectory: this.#dataDirectory(name, manifest),
       timings: this.#options.timings,
       reuseRunning,
       log: this.#options.log,
       onChange: this.#options.onChange,
+    });
+  }
+
+  #dataDirectory(name: string, manifest: PluginManifest): string | null {
+    return manifest.data ? path.join(this.#options.dataDirectory, name) : null;
+  }
+
+  /** Claude Code が起動するものとそろえるため、データの場所は渡さない。 */
+  #mcp(name: string, disclosure: PluginDisclosure): PluginMcp {
+    return new PluginMcp({
+      name,
+      directory: disclosure.path,
+      logError: this.#options.logError,
     });
   }
 
@@ -249,8 +268,60 @@ export class PluginManager {
   async stop(): Promise<void> {
     this.#started = false;
     await Promise.all(
-      [...this.#plugins.values()].map((plugin) => plugin.process?.stop()),
+      [...this.#plugins.values()].flatMap((plugin) => [
+        plugin.process?.stop(),
+        plugin.mcp?.close(),
+      ]),
     );
+  }
+
+  #usable(name: string): PluginMcp {
+    const plugin = this.#plugins.get(name);
+    if (!plugin) throw new CommandError(RPC_ERROR.notFound, "Plugin not found");
+    if (!plugin.mcp)
+      throw new CommandError(
+        RPC_ERROR.conflict,
+        plugin.problem ?? "The plugin is not loaded",
+      );
+    return plugin.mcp;
+  }
+
+  /** ツールの MCP Apps の宣言。確認が要るかは、プラグインが書き込みを持つかで決める。 */
+  async appTool(name: string, tool: string): Promise<AppTool | null> {
+    const mcp = this.#usable(name);
+    const declared = await mcp.tool(tool);
+    if (!declared) return null;
+    const write = this.#plugins.get(name)?.disclosure?.access === "write";
+    return {
+      resourceUri: declared.resourceUri,
+      app: declared.app,
+      confirm: write && !declared.readOnly,
+    };
+  }
+
+  readAppResource(name: string, uri: string): Promise<AppResource> {
+    return this.#usable(name).readResource(uri);
+  }
+
+  /** 画面からツールを呼ぶ。画面に出していないツールと、確認のない書き込みは断る。 */
+  async callAppTool(
+    name: string,
+    tool: string,
+    input: Record<string, unknown>,
+    confirmed: boolean,
+  ): Promise<unknown> {
+    const declared = await this.appTool(name, tool);
+    if (!declared?.app)
+      throw new CommandError(
+        RPC_ERROR.invalidParams,
+        `${tool} は画面から呼べるツールではありません`,
+      );
+    if (declared.confirm && !confirmed)
+      throw new CommandError(
+        RPC_ERROR.conflict,
+        `${tool} は書き込みのツールなので、利用者の確認が要ります`,
+      );
+    return this.#usable(name).callTool(tool, input);
   }
 
   list(): PluginSummary[] {
@@ -341,12 +412,17 @@ export class PluginManager {
         disclosure,
         manifest,
         process: null,
+        mcp: null,
         problem: null,
       });
       await this.#save(next);
 
       await previous?.process?.stop();
-      for (const [, other] of renamed) await other.process?.stop();
+      await previous?.mcp?.close();
+      for (const [, other] of renamed) {
+        await other.process?.stop();
+        await other.mcp?.close();
+      }
       const loaded: LoadedPlugin = {
         configured,
         disclosure,
@@ -355,6 +431,7 @@ export class PluginManager {
         process: this.#process(disclosure.name, disclosure, manifest, {
           reuseRunning: previous === undefined,
         }),
+        mcp: this.#mcp(disclosure.name, disclosure),
         problem: null,
       };
       next.set(disclosure.name, loaded);
@@ -384,6 +461,7 @@ export class PluginManager {
       await this.#save(next);
       this.#plugins.delete(name);
       await plugin.process?.stop();
+      await plugin.mcp?.close();
       this.#options.onChange();
       return path.join(this.#options.dataDirectory, name);
     });

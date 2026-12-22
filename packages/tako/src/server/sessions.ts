@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import path from "node:path";
+import { PLUGIN_NAME, pluginToolOf, TOOL_NAME } from "../shared/plugin-tool.js";
 import {
   type Entry,
   type ForkOrigin,
@@ -27,6 +28,7 @@ import type {
   AgentUserMessage,
   PermissionDecision,
 } from "./agent.js";
+import type { AppResultStore } from "./app-results.js";
 import { CommandError } from "./command-error.js";
 import { Inbox } from "./inbox.js";
 import type { SessionPlugin } from "./plugins.js";
@@ -44,7 +46,12 @@ import {
   type ShellRun,
   type ShellRunner,
 } from "./shell.js";
-import { type InitPlugins, Transcript } from "./transcript.js";
+import {
+  type AppSource,
+  formatAppMessage,
+  type InitPlugins,
+  Transcript,
+} from "./transcript.js";
 import { readBranch } from "./workspace.js";
 
 /** ターミナルの claude と同じく、利用者の設定をすべて読む。 */
@@ -82,6 +89,10 @@ class Session {
   readonly transcript = new Transcript();
   /** 答えを待っている確認と、tako の再起動で答えられなくなった確認。 */
   readonly permissions = new Map<string, PendingPermission>();
+  /** 確認待ちの間に届いた、プラグインの画面の操作。答えが出そろったら送る。 */
+  readonly appQueue: { app: AppSource; text: string }[] = [];
+  /** 中断を待っている数。その間は、取っておいた画面の操作を送らない。 */
+  interrupting = 0;
   query: AgentQuery | null = null;
   inbox: Inbox<AgentUserMessage> | null = null;
   /** 利用者が止めた。プロセスの終わりを、落ちたものとして扱わない。 */
@@ -190,6 +201,8 @@ export interface SessionManagerOptions {
   queryTimeoutMs?: number;
   /** セッションを起動するときに渡すプラグインのディレクトリー。 */
   plugins?: () => SessionPlugin[];
+  /** MCP Apps の画面に渡した structuredContent を覚える。省くと覚えない。 */
+  appResults?: AppResultStore;
 }
 
 type ShellEntry = Extract<Entry, { kind: "shell" }>;
@@ -400,6 +413,9 @@ export class SessionManager {
     // 再開すると、前のプロセスで待っていた確認には答えられない
     for (const [id, pending] of session.permissions)
       if (pending.request.stale) session.permissions.delete(id);
+    // 前のプロセスの確認待ちの間に取っておいた画面の操作は、起動し直した会話に送らない
+    const dropped = this.#dropAppQueue(session, "the session started again");
+    if (dropped.length > 0) this.#emit(session, dropped);
     // SDK はないパスを黙って飛ばすので、渡す前に確かめる
     const plugins = (this.#options.plugins?.() ?? []).filter((plugin) => {
       if (existsSync(plugin.path)) return true;
@@ -455,6 +471,18 @@ export class SessionManager {
     try {
       for await (const message of query) {
         const update = session.transcript.apply(message);
+        // 画面を出せるのは tako のプラグインのツールだけ。ほかの MCP のサーバーの結果は残さない
+        for (const entry of update.entries)
+          if (
+            entry.kind === "tool" &&
+            entry.structuredContent &&
+            pluginToolOf(entry.name)
+          )
+            this.#options.appResults?.record(
+              session.id,
+              entry.id,
+              entry.structuredContent,
+            );
         let state = update.tasks !== null;
         if (
           update.reportedMode !== null &&
@@ -491,6 +519,7 @@ export class SessionManager {
       pending.resolve({ behavior: "deny", message: "The session stopped." });
       session.permissions.delete(id);
     }
+    entries.push(...this.#dropAppQueue(session, "the session stopped"));
     if (!session.closing && !session.problem) {
       const message =
         failure instanceof Error
@@ -610,6 +639,11 @@ export class SessionManager {
         resolve(decision);
         this.#emit(session, [], { state: true });
         void this.#save();
+        try {
+          this.#flushAppQueue(session);
+        } catch (error) {
+          this.#options.logError(error);
+        }
       };
       if (ask.signal.aborted) {
         resolve({ behavior: "deny", message: "Cancelled." });
@@ -668,6 +702,9 @@ export class SessionManager {
       .getSessionMessages(session.id, session.cwd)
       .then((messages) => {
         session.transcript.loadHistory(messages);
+        const results = this.#options.appResults;
+        if (results)
+          session.transcript.restoreStructured(results.forSession(session.id));
         session.historyLoaded = true;
       })
       .finally(() => {
@@ -782,7 +819,12 @@ export class SessionManager {
     return this.#snapshot(session);
   }
 
-  #sendTo(session: Session, text: string, images: Image[] = []): void {
+  #sendTo(
+    session: Session,
+    text: string,
+    images: Image[] = [],
+    app: AppSource | null = null,
+  ): void {
     if (!session.inbox)
       throw new CommandError(RPC_ERROR.conflict, "The session is stopped");
     // 終わった `!` の結果を、このメッセージの先頭に付けて送る。動いているものは次に回す
@@ -795,9 +837,13 @@ export class SessionManager {
     const sent = finished.map((entry) =>
       session.transcript.put({ ...entry, sent: true }),
     );
-    const entry = session.transcript.addUser(randomUUID(), text, images);
+    const entry = session.transcript.addUser(randomUUID(), text, images, app);
     session.inbox.push(
-      userMessage(formatShellResults(finished) + text, images),
+      userMessage(
+        formatShellResults(finished) +
+          (app ? formatAppMessage(app, text) : text),
+        images,
+      ),
     );
     if (!session.sent) {
       session.sent = true;
@@ -832,6 +878,51 @@ export class SessionManager {
     if (images.length > 0) this.#sendTo(session, "", images);
   }
 
+  /**
+   * プラグインの画面の操作を、利用者の発言として送る。
+   * 確認待ちの間は、確認を断らないよう、答えが出そろうまで取っておく。
+   */
+  sendFromApp(sessionId: string, app: AppSource, text: string): void {
+    if (!PLUGIN_NAME.test(app.plugin) || !TOOL_NAME.test(app.tool))
+      throw new CommandError(
+        RPC_ERROR.invalidParams,
+        "Invalid plugin or tool name",
+      );
+    const session = this.#get(sessionId);
+    if (!session.inbox)
+      throw new CommandError(RPC_ERROR.conflict, "The session is stopped");
+    if (this.#waiting(session)) {
+      session.appQueue.push({ app, text });
+      return;
+    }
+    this.#sendTo(session, text, [], app);
+  }
+
+  #waiting(session: Session): boolean {
+    return [...session.permissions.values()].some(
+      ({ request }) => !request.stale,
+    );
+  }
+
+  /** 取っておいた画面の操作を捨て、送らなかったことを会話に出す。 */
+  #dropAppQueue(session: Session, reason: string): Entry[] {
+    const dropped = session.appQueue.splice(0);
+    return dropped.map(({ app, text }) =>
+      session.transcript.notice(
+        "info",
+        `Not sent because ${reason}: "${text}" from the view of ${app.plugin} · ${app.tool}.`,
+      ),
+    );
+  }
+
+  /** 確認に答え終えたら、取っておいた画面の操作を送る。 */
+  #flushAppQueue(session: Session): void {
+    if (this.#waiting(session) || !session.inbox || session.interrupting > 0)
+      return;
+    const queued = session.appQueue.splice(0);
+    for (const { app, text } of queued) this.#sendTo(session, text, [], app);
+  }
+
   #live(sessionId: string): { session: Session; query: AgentQuery } {
     const session = this.#get(sessionId);
     if (!session.query)
@@ -841,8 +932,18 @@ export class SessionManager {
 
   async interrupt(sessionId: string): Promise<void> {
     const { session, query } = this.#live(sessionId);
-    await query.interrupt();
-    this.#emit(session, [session.transcript.notice("info", "Interrupted.")]);
+    // 中断で確認が断られても、取っておいた画面の操作を、止めたあとの会話に送らない。
+    // 中断を待つ間に届いた操作も取っておかれるので、終わってからもう一度捨てる
+    session.interrupting += 1;
+    try {
+      await query.interrupt();
+    } finally {
+      session.interrupting -= 1;
+    }
+    this.#emit(session, [
+      ...this.#dropAppQueue(session, "you interrupted Claude"),
+      session.transcript.notice("info", "Interrupted."),
+    ]);
   }
 
   /**
@@ -946,6 +1047,9 @@ export class SessionManager {
       messageId,
       source.title,
     );
+    // 枝は元のツールの呼び出しを同じ識別子で持つので、画面の結果も枝の識別子で残す。
+    // 元が枝でも、その枝を作ったときに写しているので、根までたどれる
+    this.#options.appResults?.copy(source.id, forkId);
     const history = await this.#options.sdk.getSessionMessages(
       forkId,
       source.cwd,
@@ -1216,6 +1320,9 @@ export class SessionManager {
         run.stop();
       }
       session.closing = true;
+      // 取っておいた画面の操作は記録に残らないので、開いている画面に送らなかったことを知らせる
+      const dropped = this.#dropAppQueue(session, "tako stopped");
+      if (dropped.length > 0) this.#emit(session, dropped);
       session.inbox?.end();
       session.query?.close();
     }

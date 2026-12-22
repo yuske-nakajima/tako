@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import type { FastifyInstance } from "fastify";
 import { type AgentSdk, createAgentSdk } from "./agent.js";
 import { createApp } from "./app.js";
+import { AppResultStore } from "./app-results.js";
+import { AppSandbox } from "./app-sandbox.js";
 import { createCommands } from "./commands.js";
 import { EventHub } from "./event-hub.js";
 import type { PluginProcessTimings } from "./plugin-process.js";
@@ -110,6 +112,10 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     onChange: () => events.publish({ type: "plugins" }),
     timings: options.pluginTimings,
   });
+  const appResults = await AppResultStore.create(
+    path.join(home, "app-results.json"),
+    (error) => console.error(error),
+  );
   const sessions = await SessionManager.create({
     sdk,
     // サーバーの記録と同じ場所に置き、開発中の起動を利用者の記録から分ける
@@ -117,6 +123,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     publish: (event) => events.publish(event),
     logError: (error) => console.error(error),
     plugins: () => plugins.sessionPlugins(),
+    appResults,
   });
   plugins.onAdd((plugin) => sessions.addPlugin(plugin));
   const terminals = new TerminalManager({
@@ -126,6 +133,8 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     terminals.closeForConnection(connectionId),
   );
   const pageToken = randomBytes(32).toString("base64url");
+  let takoPort: number | null = null;
+  const sandbox = new AppSandbox(() => takoPort);
   const schedules = await ScheduleManager.create({
     storeFile: path.join(path.dirname(options.runtimeFile), "schedules.json"),
     sessions,
@@ -148,6 +157,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
       terminals,
       isConnected: (connectionId) => events.has(connectionId),
       pageToken,
+      sandboxUrl: () => sandbox.url,
       shutdown: async () => {
         try {
           await close();
@@ -162,6 +172,8 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     terminals.closeAll();
     await sessions.shutdown();
     await plugins.stop();
+    await sandbox.close();
+    await appResults.flush();
     await app.close();
     await removeRuntimeRecord(options.runtimeFile, instanceId);
   }
@@ -174,6 +186,9 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
       await app.close();
       return { record: winner, close: null };
     }
+    // 起動情報を書く前に待ち受け、失敗したときに起動情報を残さない
+    takoPort = port;
+    await sandbox.listen();
     const record = { instanceId, pid: process.pid, port };
     const existing = await claim(options.runtimeFile, record);
     if (!existing) {
@@ -183,9 +198,11 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
       plugins.start();
       return { record, close };
     }
+    await sandbox.close();
     await app.close();
     return { record: existing, close: null };
   } catch (error) {
+    await sandbox.close();
     await app.close();
     throw error;
   }

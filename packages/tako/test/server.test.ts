@@ -93,6 +93,7 @@ beforeEach(async () => {
       }),
       isConnected: (connectionId) => events.has(connectionId),
       pageToken: PAGE_TOKEN,
+      sandboxUrl: () => "http://127.0.0.1:4200/sandbox.html",
     }),
   );
 });
@@ -285,7 +286,9 @@ describe("画面の配信", () => {
     "ほかのページの枠の中に読み込ませない: %s",
     async (pathname) => {
       const { headers } = await send({ path: pathname });
-      expect(headers["content-security-policy"]).toBe("frame-ancestors 'none'");
+      expect(headers["content-security-policy"]).toBe(
+        "frame-ancestors 'none'; frame-src http://127.0.0.1:* http://localhost:*",
+      );
       expect(headers["x-frame-options"]).toBe("DENY");
     },
   );
@@ -694,6 +697,53 @@ describe("プラグインの操作", () => {
       { endpoint: endpoint() },
     );
     expect(listed).toMatchObject([{ name: "minimal", path: fixture }]);
+    // 画面を持つツール、画面のリソース、画面から呼べるツールを、RPC で扱える
+    expect(
+      await rpcCall(
+        "plugin.appTool",
+        { plugin: "minimal", tool: "show_note" },
+        { endpoint: endpoint() },
+      ),
+    ).toEqual({
+      tool: {
+        resourceUri: "ui://minimal/note.html",
+        app: true,
+        confirm: false,
+      },
+    });
+    expect(
+      (
+        await rpcCall(
+          "plugin.readAppResource",
+          { plugin: "minimal", uri: "ui://minimal/note.html" },
+          { endpoint: endpoint() },
+        )
+      ).html,
+    ).toContain("ui/initialize");
+    expect(
+      await rpcCall(
+        "plugin.callAppTool",
+        {
+          plugin: "minimal",
+          tool: "echo",
+          arguments: { text: "hi" },
+          confirmed: false,
+        },
+        { endpoint: endpoint() },
+      ),
+    ).toMatchObject({
+      result: { content: [{ type: "text", text: "echo: hi" }] },
+    });
+    await expect(
+      rpcCall(
+        "plugin.readAppResource",
+        { plugin: "minimal", uri: "https://example.invalid/" },
+        { endpoint: endpoint() },
+      ),
+    ).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
+    expect(
+      await rpcCall("plugin.sandbox", {}, { endpoint: endpoint() }),
+    ).toEqual({ url: "http://127.0.0.1:4200/sandbox.html" });
     const removed = await rpcCall(
       "plugin.remove",
       { name: "minimal" },

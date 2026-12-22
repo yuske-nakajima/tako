@@ -16,6 +16,9 @@ catalog:
   "@biomejs/biome": 2.6.10
   "@resvg/resvg-js": 2.6.2
   "@fastify/websocket": 11.3.8
+  "@modelcontextprotocol/client": 2.5.0
+  "@modelcontextprotocol/core": 2.5.0
+  "@modelcontextprotocol/ext-apps": 2.1.0
   "@testing-library/react": 16.3.3
   "@types/node": 26.6.11
   "@types/react": 19.3.3

@@ -46,6 +46,7 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "catalog:",
     "@fastify/websocket": "catalog:",
+    "@modelcontextprotocol/client": "catalog:",
     "@yuske-nakajima/tako-plugin-kit": "workspace:*",
     "fastify": "catalog:",
     "zod": "catalog:"
@@ -54,6 +55,8 @@
     "node-pty": "catalog:"
   },
   "devDependencies": {
+    "@modelcontextprotocol/core": "catalog:",
+    "@modelcontextprotocol/ext-apps": "catalog:",
     "@testing-library/react": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",

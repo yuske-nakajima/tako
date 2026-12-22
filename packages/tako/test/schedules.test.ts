@@ -104,7 +104,13 @@ function snapshotOf(run: FakeRun): SessionSnapshot {
     },
     workspace: null,
     entries: [
-      { kind: "user", id: "u0", text: run.params.prompt, images: [] },
+      {
+        kind: "user",
+        id: "u0",
+        text: run.params.prompt,
+        images: [],
+        app: null,
+      },
       ...(run.reply
         ? [
             {
@@ -707,7 +713,7 @@ describe("ScheduleManager", () => {
     if (!joined) throw new Error("no run");
     joined.state = { status: "idle" };
     joined.extra = [
-      { kind: "user", id: "u1", text: "And the tests?", images: [] },
+      { kind: "user", id: "u1", text: "And the tests?", images: [], app: null },
     ];
     await manager.tick();
     expect(manager.list()[0]?.runs[0]?.status).toBe("done");

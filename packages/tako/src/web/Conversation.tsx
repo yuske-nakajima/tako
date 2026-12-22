@@ -1,4 +1,5 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { pluginToolOf } from "../shared/plugin-tool.js";
 import type {
   Entry,
   Image,
@@ -14,6 +15,7 @@ import { BranchSwitcher } from "./BranchSwitcher.js";
 import { Composer } from "./Composer.js";
 import { EntryView } from "./EntryView.js";
 import { type Translate, useT } from "./i18n.js";
+import { McpAppFrame } from "./McpAppFrame.js";
 import { type PermissionAnswer, PermissionPrompt } from "./PermissionPrompt.js";
 import { RenameField } from "./RenameField.js";
 import {
@@ -93,9 +95,11 @@ export function Conversation({
   const waitingTools = new Set(pending.map((request) => request.toolUseId));
   const [renaming, setRenaming] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
+  // プラグインのツールは画面を出しうる。まとめて閉じると画面が読み直されて消えるので、まとめない
   const rows = groupTurns(
     entries,
     state.status === "running" || pending.length > 0,
+    (entry) => entry.kind === "tool" && pluginToolOf(entry.name) !== null,
   );
   const send = (text: string, images: Image[]) => {
     if (text.trim() === STATUS_COMMAND && images.length === 0) {
@@ -124,6 +128,13 @@ export function Conversation({
         onStopShell={actions.onStopShell}
         waiting={waitingTools.has(entry.id)}
       />
+      {entry.kind === "tool" && (
+        <McpAppFrame
+          entry={entry}
+          sessionId={summary.id}
+          waiting={waitingTools.has(entry.id)}
+        />
+      )}
       {entry.kind === "assistant" &&
         entry.messageId &&
         branchAt.has(entry.messageId) && (
