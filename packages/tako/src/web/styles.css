@@ -1507,6 +1507,14 @@ pre {
   background: var(--tako-color-background);
 }
 
+.renderer-frame {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-md);
+  background: var(--tako-color-background);
+}
+
 .app-confirm {
   display: grid;
   gap: var(--tako-space-sm);
@@ -1821,5 +1829,10 @@ details.work-group > summary:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--tako-color-text-muted);
+}
+
+.shell-original-toggle {
+  cursor: pointer;
   color: var(--tako-color-text-muted);
 }

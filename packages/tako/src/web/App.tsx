@@ -21,6 +21,7 @@ import {
   usePlugins,
   useWindowWidth,
 } from "./PluginDock.js";
+import { PluginsContext } from "./RendererFrame.js";
 import { useRecentlyClosed } from "./recent.js";
 import {
   hrefFor,
@@ -397,22 +398,24 @@ function TakoApp() {
         </div>
       </aside>
       <main className="main">
-        {selected ? (
-          <SessionPane
-            key={`${selected}:${resumed}`}
-            sessionId={selected}
-            connection={connection}
-            sessions={lists.open}
-            terminal={terminal}
-            onNavigate={select}
-            onResume={() => resume(selected)}
-            onClosed={closed}
-          />
-        ) : route.view === "schedules" ? (
-          <SchedulesPane connection={connection} onOpenSession={resume} />
-        ) : (
-          <p className="muted">{t("main.empty")}</p>
-        )}
+        <PluginsContext.Provider value={plugins}>
+          {selected ? (
+            <SessionPane
+              key={`${selected}:${resumed}`}
+              sessionId={selected}
+              connection={connection}
+              sessions={lists.open}
+              terminal={terminal}
+              onNavigate={select}
+              onResume={() => resume(selected)}
+              onClosed={closed}
+            />
+          ) : route.view === "schedules" ? (
+            <SchedulesPane connection={connection} onOpenSession={resume} />
+          ) : (
+            <p className="muted">{t("main.empty")}</p>
+          )}
+        </PluginsContext.Provider>
       </main>
       <PluginDock
         plugins={plugins}

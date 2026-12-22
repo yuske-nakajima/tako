@@ -1,6 +1,9 @@
 import { readFile, rename } from "node:fs/promises";
 import { z } from "zod";
-import { pluginEventKindSchema } from "../shared/rpc-contract.js";
+import {
+  pluginEventKindSchema,
+  pluginRendererSchema,
+} from "../shared/rpc-contract.js";
 import { writeJsonFile } from "./session-store.js";
 
 /** 利用者が追加のときに確認した内容。宣言がこれより広がったら、改めて確認する。 */
@@ -9,6 +12,8 @@ export const pluginApprovalSchema = z.object({
   command: z.array(z.string()).nullable(),
   access: z.enum(["read", "write"]),
   events: z.array(pluginEventKindSchema),
+  /** 描く出力。記録のない設定は、何も描かないと確認したものとして読む。 */
+  renderers: z.array(pluginRendererSchema).default([]),
 });
 export type PluginApproval = z.infer<typeof pluginApprovalSchema>;
 

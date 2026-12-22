@@ -114,6 +114,8 @@ export const en = {
   "app.confirm": "The view of {plugin} wants to run {tool}. Run it?",
   "app.allow": "Run",
   "app.deny": "Don't run",
+  "renderer.title": "Output drawn by {plugin}",
+  "renderer.original": "Original output",
 
   "shell.running": "Running",
   "shell.exited": "Exited",

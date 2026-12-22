@@ -119,9 +119,12 @@ const SHELL_STATUS_LABEL = {
 export function ShellCard({
   entry,
   onStop,
+  rendered = false,
 }: {
   entry: Extract<Entry, { kind: "shell" }>;
   onStop?: (runId: string) => void;
+  /** 出力をプラグインの画面で描く。元の出力はたたんで残す。 */
+  rendered?: boolean;
 }) {
   const t = useT();
   const status =
@@ -150,8 +153,22 @@ export function ShellCard({
           </button>
         )}
       </p>
-      {entry.stdout && <pre>{entry.stdout}</pre>}
-      {entry.stderr && <pre className="shell-stderr">{entry.stderr}</pre>}
+      {rendered ? (
+        (entry.stdout || entry.stderr) && (
+          <details className="shell-original">
+            <summary className="shell-original-toggle">
+              {t("renderer.original")}
+            </summary>
+            {entry.stdout && <pre>{entry.stdout}</pre>}
+            {entry.stderr && <pre className="shell-stderr">{entry.stderr}</pre>}
+          </details>
+        )
+      ) : (
+        <>
+          {entry.stdout && <pre>{entry.stdout}</pre>}
+          {entry.stderr && <pre className="shell-stderr">{entry.stderr}</pre>}
+        </>
+      )}
     </div>
   );
 }
@@ -162,6 +179,7 @@ export const EntryView = memo(function EntryView({
   onFork,
   onStopShell,
   waiting = false,
+  rendered = false,
 }: {
   entry: Entry;
   /** 書き終えた返答から枝分かれする。 */
@@ -169,6 +187,8 @@ export const EntryView = memo(function EntryView({
   onStopShell?: (runId: string) => void;
   /** ツールの許可の確認に、答えを待っている。 */
   waiting?: boolean;
+  /** 出力をプラグインの画面で描く。 */
+  rendered?: boolean;
 }) {
   const t = useT();
   switch (entry.kind) {
@@ -200,7 +220,9 @@ export const EntryView = memo(function EntryView({
     case "tool":
       return <ToolCard entry={entry} waiting={waiting} />;
     case "shell":
-      return <ShellCard entry={entry} onStop={onStopShell} />;
+      return (
+        <ShellCard entry={entry} onStop={onStopShell} rendered={rendered} />
+      );
     case "notice":
       return (
         <p className="entry entry-notice" data-level={entry.level}>

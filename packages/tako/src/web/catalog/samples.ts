@@ -264,6 +264,7 @@ export function appHandlers({
           problem: null,
           views: [{ path: "/", title: "Notes" }],
           origin: null,
+          renderers: [],
         },
       ],
     }),

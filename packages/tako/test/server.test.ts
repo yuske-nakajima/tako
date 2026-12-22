@@ -677,6 +677,7 @@ describe("プラグインの操作", () => {
       command: ["node", "server.mjs"],
       access: "read",
       events: [],
+      renderers: [{ tool: "Bash", command: "echo", path: "/render" }],
     });
     await rpcCall(
       "plugin.link",
@@ -687,6 +688,7 @@ describe("プラグインの操作", () => {
           command: ["node", "server.mjs"],
           access: "read",
           events: [],
+          renderers: [{ tool: "Bash", command: "echo", path: "/render" }],
         },
       },
       { endpoint: endpoint() },
@@ -763,6 +765,7 @@ describe("プラグインの操作", () => {
             command: ["node", "server.mjs"],
             access: "write",
             events: [],
+            renderers: [{ tool: "Bash", command: "echo", path: "/render" }],
           },
         },
         { endpoint: endpoint() },

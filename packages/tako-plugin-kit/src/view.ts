@@ -109,3 +109,111 @@ export function listenTakoInit(
     window.parent.postMessage({ type: TAKO_READY }, "*");
   return () => window.removeEventListener("message", onMessage);
 }
+
+/** tako が、`renderers` で描く画面へ送る、ツールやコマンドの出力。 */
+export const TAKO_RENDER = "tako:render";
+/** `renderers` で描く画面が、tako へ知らせる自分の高さ。 */
+export const TAKO_SIZE = "tako:size";
+
+export interface TakoRenderMessage {
+  type: typeof TAKO_RENDER;
+  version: 1;
+  /** 出力を出したツールの名前。利用者が `!` で打ったコマンドは `Bash`。 */
+  tool: string;
+  /** `claude` は Claude のツールの呼び出し、`user` は利用者が `!` で打ったコマンド。 */
+  source: "claude" | "user";
+  /** ツールの入力。`!` では `{ command }`。 */
+  input: unknown;
+  /** Bash で動かしたコマンド。ほかのツールでは null。 */
+  command: string | null;
+  /**
+   * 動いている間は running。出力は届いた分だけで、続きは同じ形でまた届く。
+   * done は終わったが成否がわからないもの。会話を開き直した `!` は終了コードが残らないので done になる。
+   */
+  status: "running" | "success" | "error" | "done";
+  /** ツールの出力か、コマンドの標準出力。 */
+  output: string;
+  /** `!` の標準エラー。ツールの呼び出しでは空。 */
+  stderr: string;
+  /** `!` の終了コード。ツールの呼び出しと、終わっていないコマンドでは null。 */
+  exitCode: number | null;
+}
+
+/** 受け取ったメッセージが tako:render の形かを確かめる。 */
+export function isTakoRenderMessage(
+  value: unknown,
+): value is TakoRenderMessage {
+  if (typeof value !== "object" || value === null) return false;
+  const message = value as Record<string, unknown>;
+  return (
+    message.type === TAKO_RENDER &&
+    message.version === 1 &&
+    typeof message.tool === "string" &&
+    (message.source === "claude" || message.source === "user") &&
+    (message.command === null || typeof message.command === "string") &&
+    (message.status === "running" ||
+      message.status === "success" ||
+      message.status === "error" ||
+      message.status === "done") &&
+    typeof message.output === "string" &&
+    typeof message.stderr === "string" &&
+    (message.exitCode === null || Number.isInteger(message.exitCode))
+  );
+}
+
+/**
+ * `renderers` で描く画面で、tako からの tako:render を受け取る。
+ * 受け取る条件と tako:ready の知らせは listenTakoInit と同じ。両方を使ってよい。
+ * 返す関数を呼ぶと受け取りをやめる。
+ */
+export function listenTakoRender(
+  callback: (message: TakoRenderMessage) => void,
+): () => void {
+  const onMessage = (event: MessageEvent) => {
+    if (
+      event.source !== window.parent ||
+      !isTakoOrigin(event.origin) ||
+      !isTakoRenderMessage(event.data)
+    )
+      return;
+    callback(event.data);
+  };
+  window.addEventListener("message", onMessage);
+  if (window.parent !== window)
+    window.parent.postMessage({ type: TAKO_READY }, "*");
+  return () => window.removeEventListener("message", onMessage);
+}
+
+/**
+ * `renderers` で描く画面の高さを、変わるたびに tako へ知らせる。tako は会話の中の枠をこの高さにする。
+ * 返す関数を呼ぶと知らせるのをやめる。
+ */
+export function reportTakoSize(): () => void {
+  if (window.parent === window) return () => {};
+  const send = () =>
+    // 送るのは高さだけなので、送り先を絞らない
+    window.parent.postMessage(
+      {
+        type: TAKO_SIZE,
+        // scrollHeight は枠の高さより小さくならないので、中身の高さを測る
+        height: Math.ceil(
+          document.documentElement.getBoundingClientRect().height,
+        ),
+      },
+      "*",
+    );
+  const observer = new ResizeObserver(send);
+  observer.observe(document.documentElement);
+  // <head> のスクリプトから呼ぶと、body はまだない
+  const observeBody = () => {
+    if (document.body) observer.observe(document.body);
+  };
+  if (document.body) observeBody();
+  else
+    document.addEventListener("DOMContentLoaded", observeBody, { once: true });
+  send();
+  return () => {
+    document.removeEventListener("DOMContentLoaded", observeBody);
+    observer.disconnect();
+  };
+}

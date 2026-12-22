@@ -2,5 +2,6 @@
   "contract": 1,
   "access": "read",
   "server": { "command": "node", "args": ["server.mjs"] },
-  "views": [{ "path": "/view", "title": "Minimal" }]
+  "views": [{ "path": "/view", "title": "Minimal" }],
+  "renderers": [{ "tool": "Bash", "command": "echo", "path": "/render" }]
 }

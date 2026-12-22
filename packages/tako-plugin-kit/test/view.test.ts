@@ -2,9 +2,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   isTakoInitMessage,
+  isTakoRenderMessage,
   listenTakoInit,
+  listenTakoRender,
   motion,
   TAKO_INIT,
+  TAKO_RENDER,
+  type TakoRenderMessage,
   takoInitMessage,
   themes,
 } from "../src/index.js";
@@ -82,6 +86,47 @@ describe("listenTakoInit", () => {
         "--tako-color-background",
       ),
     ).toBe(themes.dark.color.background);
+    stop();
+    send(window.parent, "http://localhost:6200");
+    expect(callback).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("tako:render", () => {
+  const message: TakoRenderMessage = {
+    type: TAKO_RENDER,
+    version: 1,
+    tool: "Bash",
+    source: "user",
+    input: { command: "git log" },
+    command: "git log",
+    status: "success",
+    output: "commit 1",
+    stderr: "",
+    exitCode: 0,
+  };
+
+  it("形の違うものを tako:render と認めない", () => {
+    expect(isTakoRenderMessage(message)).toBe(true);
+    expect(isTakoRenderMessage({ ...message, status: "denied" })).toBe(false);
+    expect(isTakoRenderMessage({ ...message, status: "done" })).toBe(true);
+    expect(isTakoRenderMessage({ ...message, exitCode: 1.5 })).toBe(false);
+    expect(isTakoRenderMessage({ ...message, source: "app" })).toBe(false);
+    expect(isTakoRenderMessage({ ...message, version: 2 })).toBe(false);
+  });
+
+  it("親の窓から tako のオリジンで届いたものだけを受ける", () => {
+    const callback = vi.fn();
+    const stop = listenTakoRender(callback);
+    const send = (source: Window | null, origin: string) =>
+      window.dispatchEvent(
+        new MessageEvent("message", { data: message, source, origin }),
+      );
+    send(null, "http://127.0.0.1:6200");
+    send(window.parent, "https://evil.example");
+    expect(callback).not.toHaveBeenCalled();
+    send(window.parent, "http://localhost:6200");
+    expect(callback).toHaveBeenCalledWith(message);
     stop();
     send(window.parent, "http://localhost:6200");
     expect(callback).toHaveBeenCalledTimes(1);

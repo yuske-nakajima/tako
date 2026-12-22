@@ -313,6 +313,14 @@ export const pluginEventKindSchema = z.enum([
   "message",
 ]);
 
+/** 宣言の renderers の 1 つ。command を書いていないものは null。 */
+export const pluginRendererSchema = z.object({
+  tool: z.string(),
+  command: z.string().nullable(),
+  path: z.string(),
+});
+export type PluginRenderer = z.infer<typeof pluginRendererSchema>;
+
 /** 追加の前に利用者へ示す、プラグインが行うこと。 */
 export const pluginDisclosureSchema = z.object({
   name: z.string(),
@@ -322,6 +330,8 @@ export const pluginDisclosureSchema = z.object({
   command: z.array(z.string()).nullable(),
   access: z.enum(["read", "write"]),
   events: z.array(pluginEventKindSchema),
+  /** 出力を描くツールとコマンド。当てはまった出力は、プラグインの画面に渡る。返さない版のサーバーには空とみなす。 */
+  renderers: z.array(pluginRendererSchema).default([]),
 });
 export type PluginDisclosure = z.infer<typeof pluginDisclosureSchema>;
 
@@ -602,6 +612,7 @@ export const rpcMethods = {
         command: z.array(z.string()).nullable(),
         access: z.enum(["read", "write"]),
         events: z.array(pluginEventKindSchema),
+        renderers: z.array(pluginRendererSchema).default([]),
       }),
     }),
     result: z.object({ name: z.string() }),
