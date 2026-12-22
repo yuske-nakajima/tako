@@ -48,6 +48,17 @@ export function describeDisclosure(disclosure: PluginDisclosure): string[] {
     `  起動するコマンド: ${disclosure.command ? disclosure.command.map(quote).join(" ") : "なし"}`,
     `  書き込み: ${disclosure.access === "write" ? "する（書き込みのツールは許可の確認を通る）" : "しない"}`,
     `  受け取るイベント: ${disclosure.events.length > 0 ? disclosure.events.join("、") : "なし"}`,
+    `  描く出力（入力と出力がプラグインの画面に渡る）: ${
+      disclosure.renderers.length > 0
+        ? disclosure.renderers
+            .map(({ tool, command }) =>
+              command === null
+                ? quote(tool)
+                : `${quote(tool)} の ${quote(command)}`,
+            )
+            .join("、")
+        : "なし"
+    }`,
   ];
 }
 
@@ -113,6 +124,7 @@ export async function runPlugin(
           command: disclosure.command,
           access: disclosure.access,
           events: disclosure.events,
+          renderers: disclosure.renderers,
         },
       });
       io.print(`プラグイン ${name} を追加しました`);

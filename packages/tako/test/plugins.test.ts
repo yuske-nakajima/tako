@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readRuntimeInfo } from "@yuske-nakajima/tako-plugin-kit/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { describeDisclosure } from "../src/cli/plugin.js";
 import { CommandError } from "../src/server/command-error.js";
 import { normalizeToolName } from "../src/server/plugin-mcp.js";
 import {
@@ -43,6 +44,9 @@ async function temporary(): Promise<string> {
 }
 
 /** fixtures の例を写し、宣言とサーバーを書き換えられるようにする。 */
+/** 例のプラグインの宣言の renderers。 */
+const RENDERERS = [{ tool: "Bash", command: "echo", path: "/render" }];
+
 async function copyPlugin(
   overrides: { manifest?: unknown; server?: string; name?: string } = {},
 ): Promise<string> {
@@ -91,7 +95,27 @@ describe("inspectPlugin", () => {
       command: ["node", "server.mjs"],
       access: "read",
       events: [],
+      renderers: RENDERERS,
     });
+  });
+
+  it("追加の前の確認に、描く出力を示す", async () => {
+    const { disclosure } = await inspectPlugin(await copyPlugin());
+    expect(describeDisclosure(disclosure).at(-1)).toBe(
+      "  描く出力（入力と出力がプラグインの画面に渡る）: Bash の echo",
+    );
+    expect(
+      describeDisclosure({
+        ...disclosure,
+        renderers: [
+          { tool: "Read", command: null, path: "/read" },
+          { tool: "my tool", command: null, path: "/x" },
+          { tool: "Bash", command: "git", path: "/git" },
+        ],
+      }).at(-1),
+    ).toBe(
+      '  描く出力（入力と出力がプラグインの画面に渡る）: Read、"my tool"、Bash の git',
+    );
   });
 
   it("片方の宣言がない、名前が使えない、宣言が誤っているときは理由を返す", async () => {
@@ -258,6 +282,7 @@ describe("PluginManager", () => {
         command: ["node", "server.mjs"],
         access: "read",
         events: [],
+        renderers: RENDERERS,
       }),
     ).toBe("minimal");
     expect(added).toHaveBeenCalledWith({ name: "minimal", path: directory });
@@ -288,6 +313,7 @@ describe("PluginManager", () => {
             command: ["node", "server.mjs"],
             access: "read",
             events: [],
+            renderers: RENDERERS,
           },
         },
       ],
@@ -309,11 +335,13 @@ describe("PluginManager", () => {
       command: ["node", "server.mjs"],
       access: "read",
       events: [],
+      renderers: RENDERERS,
     });
     expect(manager.list()[0]).toMatchObject({
       server: "starting",
       origin: null,
       views: [{ path: "/view", title: "Minimal" }],
+      renderers: [{ tool: "Bash", command: "echo", path: "/render" }],
     });
   });
 
@@ -347,6 +375,37 @@ describe("PluginManager", () => {
     expect(manager.list()).toEqual([]);
   });
 
+  it("描く出力を確認していない link を断り、確認より増えた描く出力は読み込まない", async () => {
+    const home = await temporary();
+    const directory = await copyPlugin();
+    const first = await managerFor(home);
+    const approval = {
+      name: "minimal",
+      command: ["node", "server.mjs"],
+      access: "read" as const,
+      events: [],
+    };
+    await expect(first.manager.link(directory, approval)).rejects.toMatchObject(
+      { code: RPC_ERROR.conflict },
+    );
+    await first.manager.link(directory, {
+      ...approval,
+      renderers: RENDERERS,
+    });
+    await writeFile(
+      path.join(directory, ".tako-plugin", "plugin.json"),
+      JSON.stringify({
+        contract: 1,
+        access: "read",
+        server: { command: "node", args: ["server.mjs"] },
+        renderers: [...RENDERERS, { tool: "Read", path: "/read" }],
+      }),
+    );
+    const { manager } = await managerFor(home);
+    expect(manager.sessionPlugins()).toEqual([]);
+    expect(manager.list()[0]?.problem).toContain("描く出力");
+  });
+
   it("起動し直したとき、宣言が確認より広がったプラグインは読み込まない", async () => {
     const home = await temporary();
     const directory = await copyPlugin();
@@ -356,6 +415,7 @@ describe("PluginManager", () => {
       command: ["node", "server.mjs"],
       access: "read",
       events: [],
+      renderers: RENDERERS,
     });
     await writeFile(
       path.join(directory, ".tako-plugin", "plugin.json"),
@@ -407,6 +467,7 @@ describe("レビューで見つけた抜け", () => {
     command: ["node", "server.mjs"],
     access: "read" as const,
     events: [],
+    renderers: RENDERERS,
   };
 
   it("確認したコマンドと違う link を断り、起動し直したときにコマンドが変わっていれば読み込まない", async () => {
@@ -497,6 +558,7 @@ describe("3 回目のレビューで見つけた抜け", () => {
     command: ["node", "server.mjs"],
     access: "read" as const,
     events: [],
+    renderers: RENDERERS,
   };
 
   it("sh で包んだサーバーも、止めるとグループごと止まる", async () => {
@@ -676,6 +738,7 @@ describe("MCP Apps のツール", () => {
       command: ["node", "server.mjs"],
       access,
       events: [],
+      renderers: access === "read" ? RENDERERS : [],
     });
     return Object.assign(manager, { directory });
   }

@@ -8,6 +8,7 @@ import { PLUGIN_HOST } from "@yuske-nakajima/tako-plugin-kit/runtime";
 import {
   type AppTool,
   type PluginDisclosure,
+  type PluginRenderer,
   type PluginSummary,
   RPC_ERROR,
 } from "../shared/rpc-contract.js";
@@ -128,12 +129,30 @@ export async function inspectPlugin(directory: string): Promise<{
         : null,
       access: manifest.access,
       events: manifest.events ?? [],
+      renderers: (manifest.renderers ?? []).map(({ tool, command, path }) => ({
+        tool,
+        command: command ?? null,
+        path,
+      })),
     },
   };
 }
 
 function sameCommand(a: string[] | null, b: string[] | null): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function rendererKey(renderer: PluginRenderer): string {
+  return JSON.stringify([renderer.tool, renderer.command, renderer.path]);
+}
+
+/** a の renderers が、すべて b にあるか。 */
+function rendersWithin(
+  a: readonly PluginRenderer[],
+  b: readonly PluginRenderer[],
+): boolean {
+  const known = new Set(b.map(rendererKey));
+  return a.every((renderer) => known.has(rendererKey(renderer)));
 }
 
 /** 確認した内容が、宣言の内容を覆っているか。コマンドは同じでなければならない。 */
@@ -144,7 +163,10 @@ function covers(
   if (!sameCommand(approved.command, disclosure.command)) return false;
   if (disclosure.access === "write" && approved.access !== "write")
     return false;
-  return disclosure.events.every((kind) => approved.events.includes(kind));
+  return (
+    disclosure.events.every((kind) => approved.events.includes(kind)) &&
+    rendersWithin(disclosure.renderers, approved.renderers)
+  );
 }
 
 /** `~/.tako/config.json` のプラグインを読み、サーバーを起動し、セッションに渡すパスを持つ。 */
@@ -190,7 +212,7 @@ export class PluginManager {
           process: null,
           mcp: null,
           problem:
-            "宣言の起動するコマンド、書き込み、イベントの種類のどれかが、確認した内容から変わりました。tako plugin link で確認し直してください",
+            "宣言の起動するコマンド、書き込み、イベントの種類、描く出力のどれかが、確認した内容から変わりました。tako plugin link で確認し直してください",
         };
       return {
         configured,
@@ -343,6 +365,8 @@ export class PluginManager {
         title,
       })),
       origin: originOf(plugin.process?.info ?? null),
+      renderers:
+        plugin.disclosure?.renderers ?? plugin.configured.approved.renderers,
     }));
   }
 
@@ -365,19 +389,29 @@ export class PluginManager {
     return (await inspectPlugin(directory)).disclosure;
   }
 
+  /** approved.renderers を省くと、何も描かないと確認したものとして扱う。 */
   link(
     directory: string,
-    approved: PluginApproval & { name: string },
+    confirmed: Omit<PluginApproval, "renderers"> & {
+      name: string;
+      renderers?: PluginRenderer[];
+    },
   ): Promise<string> {
+    const approved = { ...confirmed, renderers: confirmed.renderers ?? [] };
     return this.#enqueue(async () => {
       const { disclosure, manifest } = await inspectPlugin(directory);
       const sameEvents =
         approved.events.length === disclosure.events.length &&
         disclosure.events.every((kind) => approved.events.includes(kind));
+      const sameRenderers =
+        approved.renderers.length === disclosure.renderers.length &&
+        rendersWithin(disclosure.renderers, approved.renderers) &&
+        rendersWithin(approved.renderers, disclosure.renderers);
       if (
         !sameCommand(approved.command, disclosure.command) ||
         approved.access !== disclosure.access ||
-        !sameEvents
+        !sameEvents ||
+        !sameRenderers
       )
         throw new CommandError(
           RPC_ERROR.conflict,
@@ -402,6 +436,7 @@ export class PluginManager {
           command: approved.command,
           access: approved.access,
           events: approved.events,
+          renderers: approved.renderers,
         },
       };
       // 書けなかったときに、動いているものと設定が食い違わないよう、先に書く

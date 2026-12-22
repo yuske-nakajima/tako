@@ -110,6 +110,45 @@ describe("validateManifest", () => {
     }
   });
 
+  it("renderers のツールとコマンドに、制御文字と向きを変える文字を許さない", () => {
+    const result = validateManifest({
+      contract: 1,
+      access: "read",
+      renderers: [
+        { tool: "X\r\u001b[2K", path: "/a" },
+        { tool: "Bash", command: "git\u202e", path: "/b" },
+      ],
+    });
+    expect(result).toEqual({
+      ok: false,
+      errors: [
+        "renderers[0].tool に制御文字を含めないでください",
+        "renderers[1].command に制御文字を含めないでください",
+      ],
+    });
+  });
+
+  it("renderers の command は、Bash のプログラムの名前だけを受け付ける", () => {
+    const result = validateManifest({
+      contract: 1,
+      access: "read",
+      renderers: [
+        { tool: "Bash", command: "git", path: "/a" },
+        { tool: "Bash", command: "git log", path: "/b" },
+        { tool: "Bash", command: "/usr/bin/git", path: "/c" },
+        { tool: "Read", command: "git", path: "/d" },
+      ],
+    });
+    expect(result).toEqual({
+      ok: false,
+      errors: [
+        "renderers[1].command はプログラムの名前だけにしてください。空白、/、記号は含めません",
+        "renderers[2].command はプログラムの名前だけにしてください。空白、/、記号は含めません",
+        "renderers[3].command は tool が Bash のときだけ書けます",
+      ],
+    });
+  });
+
   it("コマンドと引数に、制御文字と向きを変える文字を許さない", () => {
     const result = validateManifest({
       contract: 1,

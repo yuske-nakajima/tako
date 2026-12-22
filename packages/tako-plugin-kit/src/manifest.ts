@@ -59,7 +59,10 @@ export interface PluginSchedule {
 export interface PluginRenderer {
   /** 出力を描くツールの名前。 */
   tool: string;
-  /** Bash などのツールで、対象をこのコマンドの出力に絞る。 */
+  /**
+   * tool が Bash のときだけ書ける。対象を、最初の語がこの名前のコマンドに絞る。
+   * パスと引数を含めず、`git` のようにプログラムの名前だけを書く。
+   */
   command?: string;
   /** 描画に使う、プラグインのサーバーの中のパス。 */
   path: string;
@@ -218,8 +221,20 @@ export function validateManifest(value: unknown): ManifestValidation {
   });
   checkList(value.renderers, "renderers", errors, (renderer, at) => {
     if (!isText(renderer.tool)) errors.push(`${at}.tool を書いてください`);
+    else if (hasHiddenCharacters(renderer.tool))
+      errors.push(`${at}.tool に制御文字を含めないでください`);
     if (renderer.command !== undefined && !isText(renderer.command))
       errors.push(`${at}.command は文字列にしてください`);
+    else if (typeof renderer.command === "string") {
+      if (renderer.tool !== "Bash")
+        errors.push(`${at}.command は tool が Bash のときだけ書けます`);
+      if (hasHiddenCharacters(renderer.command))
+        errors.push(`${at}.command に制御文字を含めないでください`);
+      else if (!/^[A-Za-z0-9._+-]+$/.test(renderer.command))
+        errors.push(
+          `${at}.command はプログラムの名前だけにしてください。空白、/、記号は含めません`,
+        );
+    }
     if (!isPath(renderer.path))
       errors.push(`${at}.path は / から始め、// にしないでください`);
   });

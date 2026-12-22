@@ -77,6 +77,36 @@ tako reads the tools of the stdio server named `tako-<name>` in the plugin's `.m
 - tako sends the view the tool input and result, the theme, and the standard MCP Apps CSS variables (`--color-background-primary` and others)
 - A `ui/message` from the view reaches Claude as `<tako-app plugin="<name>" tool="<tool>">` followed by the text
 
+## Drawing tool and command output
+
+With `renderers` in the declaration, a page of the plugin server can draw the output of Claude's tools and of commands the user runs with `!`. tako shows the page in an iframe below that call in the conversation.
+
+```json
+{ "renderers": [{ "tool": "Bash", "command": "git", "path": "/render/git" }] }
+```
+
+- `tool` is the tool name. tako treats `!` commands as `Bash`
+- `command` is allowed only when `tool` is `Bash`, and holds just a program name such as `git`. With it, the page draws only commands whose first word has that name. Leading `NAME=value` words are skipped, and `/usr/bin/git` is compared as `git`. A command line containing `;`, `&`, `|`, a newline, `` ` ``, `$(`, `<(`, or `>(`, or with quotes or `\` before the program name, is not drawn by a declaration with `command`
+- When several plugins match, tako uses the one that comes first in its plugin list. When the server is not running, or the tool call was denied or is waiting for permission, tako shows its usual output
+- On the page, `listenTakoRender()` receives `tako:render`: the tool name, whether Claude or the user ran it (`source`), the input, the command, the status (`running`, `success`, `error`, or `done` when the result is unknown, as for a `!` command in a reopened conversation), the output, the standard error, and the exit code. tako sends it again in the same form whenever the output grows. It accepts messages and sends `tako:ready` the same way as `listenTakoInit()`, and you can use both
+- `reportTakoSize()` tells tako the page height whenever it changes, and tako sizes the frame to it between 48 and 720 px. Without it, the frame is 160 px tall
+- The original tool output is still shown when you open the tool row. tako keeps the original `!` output collapsed
+- tako shows the tools and commands in `renderers` in the confirmation before adding a plugin. If you add more after confirming, tako does not load the plugin until you confirm again
+
+```ts
+import {
+  listenTakoInit,
+  listenTakoRender,
+  reportTakoSize,
+} from "@yuske-nakajima/tako-plugin-kit";
+
+listenTakoInit(() => {});
+listenTakoRender(({ output, status }) => {
+  document.querySelector("#log")!.textContent = `${status}: ${output}`;
+});
+reportTakoSize();
+```
+
 ## Theme
 
 `themes`, `typography`, `space`, `radius`, and `motion` hold the values tako uses for its screens.

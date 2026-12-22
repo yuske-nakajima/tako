@@ -1,4 +1,10 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { pluginToolOf } from "../shared/plugin-tool.js";
 import type {
   Entry,
@@ -18,6 +24,7 @@ import { type Translate, useT } from "./i18n.js";
 import { McpAppFrame } from "./McpAppFrame.js";
 import { type PermissionAnswer, PermissionPrompt } from "./PermissionPrompt.js";
 import { RenameField } from "./RenameField.js";
+import { PluginsContext, RendererFrame, rendererFor } from "./RendererFrame.js";
 import {
   CopyButton,
   resumeCommand,
@@ -95,11 +102,16 @@ export function Conversation({
   const waitingTools = new Set(pending.map((request) => request.toolUseId));
   const [renaming, setRenaming] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
-  // プラグインのツールは画面を出しうる。まとめて閉じると画面が読み直されて消えるので、まとめない
+  const plugins = useContext(PluginsContext);
+  const rendererOf = (entry: Entry) =>
+    rendererFor(plugins, entry, waitingTools.has(entry.id));
+  // プラグインのツールと、プラグインが描く出力は画面を出す。まとめて閉じると画面が読み直されて消えるので、まとめない
   const rows = groupTurns(
     entries,
     state.status === "running" || pending.length > 0,
-    (entry) => entry.kind === "tool" && pluginToolOf(entry.name) !== null,
+    (entry) =>
+      (entry.kind === "tool" && pluginToolOf(entry.name) !== null) ||
+      rendererOf(entry) !== null,
   );
   const send = (text: string, images: Image[]) => {
     if (text.trim() === STATUS_COMMAND && images.length === 0) {
@@ -120,32 +132,44 @@ export function Conversation({
   const branchAt = new Map(
     branches.map((point) => [point.messageId, point.sessionIds]),
   );
-  const entryRow = (entry: Entry) => (
-    <div key={entry.id} className="entry-row">
-      <EntryView
-        entry={entry}
-        onFork={actions.onFork}
-        onStopShell={actions.onStopShell}
-        waiting={waitingTools.has(entry.id)}
-      />
-      {entry.kind === "tool" && (
-        <McpAppFrame
+  const entryRow = (entry: Entry) => {
+    const renderer = rendererOf(entry);
+    return (
+      <div key={entry.id} className="entry-row">
+        <EntryView
           entry={entry}
-          sessionId={summary.id}
+          onFork={actions.onFork}
+          onStopShell={actions.onStopShell}
           waiting={waitingTools.has(entry.id)}
+          rendered={renderer !== null}
         />
-      )}
-      {entry.kind === "assistant" &&
-        entry.messageId &&
-        branchAt.has(entry.messageId) && (
-          <BranchSwitcher
-            sessionIds={branchAt.get(entry.messageId) ?? []}
-            current={summary.id}
-            onSwitch={actions.onSwitch}
+        {entry.kind === "tool" && (
+          <McpAppFrame
+            entry={entry}
+            sessionId={summary.id}
+            waiting={waitingTools.has(entry.id)}
           />
         )}
-    </div>
-  );
+        {renderer && (entry.kind === "tool" || entry.kind === "shell") && (
+          <RendererFrame
+            key={`${renderer.plugin}${renderer.path}`}
+            entry={entry}
+            target={renderer}
+            sessionId={summary.id}
+          />
+        )}
+        {entry.kind === "assistant" &&
+          entry.messageId &&
+          branchAt.has(entry.messageId) && (
+            <BranchSwitcher
+              sessionIds={branchAt.get(entry.messageId) ?? []}
+              current={summary.id}
+              onSwitch={actions.onSwitch}
+            />
+          )}
+      </div>
+    );
+  };
   const title = summary.title || t("session.untitled");
 
   return (

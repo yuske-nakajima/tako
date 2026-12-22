@@ -77,6 +77,36 @@ tako は、プラグインの `.mcp.json` の `tako-<name>` という名前の s
 - tako は画面に、ツールの入力と結果、明暗、MCP Apps の標準の CSS 変数（`--color-background-primary` など）を渡します
 - 画面の `ui/message` は、`<tako-app plugin="<name>" tool="<tool>">` に続けた文として Claude に届きます
 
+## ツールとコマンドの出力の描画
+
+宣言の `renderers` に書くと、Claude のツールの出力と、利用者が `!` で打ったコマンドの出力を、プラグインのサーバーのページで描けます。tako は、会話のその呼び出しの下に、ページを iframe で出します。
+
+```json
+{ "renderers": [{ "tool": "Bash", "command": "git", "path": "/render/git" }] }
+```
+
+- `tool` はツールの名前です。`!` のコマンドは `Bash` として扱います
+- `command` は `tool` が `Bash` のときだけ書け、`git` のようにプログラムの名前だけを書きます。書くと、コマンドの最初の語の名前が同じときだけ描きます。前に置いた `NAME=value` は飛ばし、`/usr/bin/git` は `git` として比べます。`;`、`&`、`|`、改行、`` ` ``、`$(`、`<(`、`>(` を含むコマンドと、名前までに引用符か `\` があるコマンドは、`command` を書いた宣言では描きません
+- 当てはまるプラグインが複数あるときは、tako のプラグインの一覧で先のものを使います。サーバーが動いていないとき、ツールが拒まれたときと許可を待っているときは、tako がいつもの表示で出します
+- ページでは `listenTakoRender()` で、`tako:render` を受け取ります。ツールの名前、Claude か利用者か（`source`）、入力、コマンド、状態（`running`、`success`、`error`。会話を開き直した `!` のように成否がわからないものは `done`）、出力、標準エラー、終了コードが届きます。出力が増えるたびに、同じ形で送り直します。受け取る条件と `tako:ready` の知らせは `listenTakoInit()` と同じで、両方を使えます
+- `reportTakoSize()` を呼ぶと、ページの高さを変わるたびに tako へ知らせ、tako は枠を 48 から 720 px の間でその高さにします。呼ばないときは 160 px です
+- ツールの元の出力は、ツールの行を開くと見られます。`!` の元の出力は、tako がたたんで残します
+- tako は、追加の前の確認で `renderers` のツールとコマンドを示します。確認したあとに増やすと、確認し直すまでプラグインを読み込みません
+
+```ts
+import {
+  listenTakoInit,
+  listenTakoRender,
+  reportTakoSize,
+} from "@yuske-nakajima/tako-plugin-kit";
+
+listenTakoInit(() => {});
+listenTakoRender(({ output, status }) => {
+  document.querySelector("#log")!.textContent = `${status}: ${output}`;
+});
+reportTakoSize();
+```
+
 ## テーマ
 
 `themes`、`typography`、`space`、`radius`、`motion` は、tako の画面が使う値です。

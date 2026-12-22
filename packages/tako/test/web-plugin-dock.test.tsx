@@ -38,6 +38,7 @@ function plugin(overrides: Partial<PluginSummary> = {}): PluginSummary {
       { path: "/edit", title: "Edit" },
     ],
     origin: ORIGIN,
+    renderers: [],
     ...overrides,
   };
 }

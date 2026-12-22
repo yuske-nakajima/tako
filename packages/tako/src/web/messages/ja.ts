@@ -118,6 +118,8 @@ export const ja: Dictionary = {
     "{plugin} の画面が {tool} を実行しようとしています。実行しますか？",
   "app.allow": "実行する",
   "app.deny": "実行しない",
+  "renderer.title": "{plugin} が描いた出力",
+  "renderer.original": "元の出力",
 
   "shell.running": "実行中",
   "shell.exited": "終了",
