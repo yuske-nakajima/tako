@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   SIDEBAR_WIDTH,
   SidebarResizer,
@@ -22,6 +22,8 @@ const separator = () =>
   screen.getByRole("separator", { name: "Resize sidebar" });
 
 beforeEach(() => {
+  // jsdom 31.3 は実在しないポインターの捕捉で例外を投げる。ここでは捕捉の動きを見ない
+  vi.spyOn(Element.prototype, "setPointerCapture").mockImplementation(() => {});
   window.localStorage.clear();
   window.innerWidth = 1600;
 });
