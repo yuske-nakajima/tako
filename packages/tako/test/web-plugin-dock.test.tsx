@@ -75,6 +75,8 @@ const tabs = () =>
   screen.queryAllByRole("tab").map((tab) => tab.textContent ?? "");
 
 beforeEach(() => {
+  // jsdom 31.3 は実在しないポインターの捕捉で例外を投げる。ここでは捕捉の動きを見ない
+  vi.spyOn(Element.prototype, "setPointerCapture").mockImplementation(() => {});
   window.localStorage.clear();
   window.innerWidth = 1600;
 });
