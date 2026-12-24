@@ -107,6 +107,41 @@ listenTakoRender(({ output, status }) => {
 reportTakoSize();
 ```
 
+## Pointing
+
+Claude can point the user at something in a plugin's view with tako's `mcp__tako__point` tool. It passes the plugin name, a target, a style (`pulse`, `trace`, or `zoom`), and an optional explanation. Document the form of your targets in the plugin's skills or tool descriptions so that Claude knows what to pass.
+
+```json
+{
+  "navigate": { "method": "notes.navigate", "styles": ["pulse"] },
+  "highlight": { "method": "notes.highlight", "styles": ["pulse", "trace", "zoom"] }
+}
+```
+
+- tako opens the plugin's view in the pane if it is closed. It uses the view already in front, then the first view in `views`
+- tako sends `tako:point` to the view for `navigate` and then for `highlight`, skipping the one you do not declare. `method` is the name of the handler that receives it
+- tako sends only styles you declare in `highlight.styles` (`navigate.styles` without `highlight`). When Claude asks for another style, or for none, tako sends `pulse`, or your first style when you do not declare `pulse`
+- On the page, `listenTakoPoint()` calls the handler for the `method` with the kind, the target, the style, and the explanation. Return `true` when you found the target and `false` when you did not. It answers to the origin the request came from, and accepts requests and sends `tako:ready` the same way as `listenTakoInit()`
+- `showTakoHighlight()` draws a glowing frame around an element, with the explanation in a bubble, scrolls it into view, and removes both after 4 seconds. `pulse` blinks, `trace` draws the outline, and `zoom` grows in. With reduce motion on, it shows them without moving
+- Claude gets back whether the target was shown, was not found, or the view could not be shown: when no tako page has the session open, when the plugin's server is not running, or when the view does not answer within 6 seconds for each step
+
+```ts
+import {
+  listenTakoPoint,
+  showTakoHighlight,
+} from "@yuske-nakajima/tako-plugin-kit";
+
+listenTakoPoint({
+  "notes.navigate": ({ target }) => openNote(target),
+  "notes.highlight": ({ target, style, message }) => {
+    const element = document.getElementById(target);
+    if (!element) return false;
+    showTakoHighlight(element, { style, message });
+    return true;
+  },
+});
+```
+
 ## Theme
 
 `themes`, `typography`, `space`, `radius`, and `motion` hold the values tako uses for its screens.

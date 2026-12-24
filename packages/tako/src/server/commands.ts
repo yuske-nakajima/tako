@@ -14,6 +14,7 @@ import {
 import type { AgentSdk } from "./agent.js";
 import { CommandError } from "./command-error.js";
 import type { PluginManager } from "./plugins.js";
+import type { PointingHub } from "./pointing.js";
 import type { ScheduleManager } from "./schedules.js";
 import { DEFAULT_SETTING_SOURCES, type SessionManager } from "./sessions.js";
 import type { TerminalManager } from "./terminal.js";
@@ -30,6 +31,7 @@ export interface CommandContext {
   sessions: SessionManager;
   schedules: ScheduleManager;
   plugins: PluginManager;
+  pointing: PointingHub;
   sdk: AgentSdk;
   terminals: TerminalManager;
   /** 画面の /ws の接続が開いているか。 */
@@ -257,6 +259,10 @@ export function createCommands(context: CommandContext): Commands {
     },
     "session.appMessage": ({ sessionId, plugin, tool, text }) => {
       sessions.sendFromApp(sessionId, { plugin, tool }, text);
+      return { ok: true };
+    },
+    "plugin.pointed": ({ requestId, connectionId, result, reason }) => {
+      context.pointing.answer(requestId, connectionId, { result, reason });
       return { ok: true };
     },
     "plugin.remove": async ({ name }) => ({

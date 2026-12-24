@@ -1,12 +1,15 @@
 import { access, constants } from "node:fs/promises";
 import path from "node:path";
+import { z } from "zod";
 import {
   type Image,
   type PermissionMode,
   permissionModeSchema,
+  pointingStyleSchema,
   type SettingSource,
   type SlashCommand,
 } from "../shared/rpc-contract.js";
+import type { PointRequest } from "./pointing.js";
 
 /** SDK のメッセージ。形はサーバーの組み立てで確かめながら読む。 */
 export type AgentMessage = { type: string } & Record<string, unknown>;
@@ -76,7 +79,21 @@ export interface AgentQueryOptions {
   canUseTool: (ask: PermissionAsk) => Promise<PermissionDecision>;
   /** ツールを実行する直前に、自動で許可したものも含めて呼ぶ。 */
   onToolStart: (toolUseId: string, toolName: string, input: unknown) => void;
+  /** 共通のツール point の処理。Claude に返す文を返す。 */
+  point: (request: PointRequest) => Promise<string>;
 }
+
+/** tako が Claude に渡す共通のツールの、MCP のサーバーの名前。 */
+export const TAKO_MCP_SERVER = "tako";
+/** 指し示しのツールの、Claude Code での名前。 */
+export const POINT_TOOL = `mcp__${TAKO_MCP_SERVER}__point`;
+
+const POINT_DESCRIPTION = [
+  "Point the user at something in a tako plugin's view.",
+  "tako opens the plugin's pane if it is closed, moves to the target, and highlights it with an optional explanation bubble.",
+  "Use the plugin's name as it appears in its MCP tool names, and a target in the form the plugin documents.",
+  "The result says whether the target was shown, was not found, or the view could not be shown.",
+].join(" ");
 
 export interface AgentAccount {
   email: string | null;
@@ -210,6 +227,45 @@ export function createAgentSdk(): AgentSdk {
               path: directory,
             })),
             env: { ...process.env, [TAKO_SESSION_ENV]: options.takoSessionId },
+            mcpServers: {
+              [TAKO_MCP_SERVER]: module.createSdkMcpServer({
+                name: TAKO_MCP_SERVER,
+                tools: [
+                  module.tool(
+                    "point",
+                    POINT_DESCRIPTION,
+                    {
+                      plugin: z.string().describe("The plugin's name."),
+                      target: z
+                        .string()
+                        .describe(
+                          "What to point at, as the plugin defines it.",
+                        ),
+                      style: pointingStyleSchema
+                        .optional()
+                        .describe(
+                          "pulse (default) blinks, trace draws the outline, zoom grows in.",
+                        ),
+                      message: z
+                        .string()
+                        .max(500)
+                        .optional()
+                        .describe(
+                          "A short explanation shown next to the target.",
+                        ),
+                    },
+                    async (args) => ({
+                      content: [
+                        { type: "text", text: await options.point(args) },
+                      ],
+                    }),
+                    { annotations: { readOnlyHint: true } },
+                  ),
+                ],
+              }),
+            },
+            // 画面を動かすだけで、手元のファイルにもコマンドにも触れないので、確認を求めない
+            allowedTools: [POINT_TOOL],
             includePartialMessages: true,
             ...(options.sessionId ? { sessionId: options.sessionId } : {}),
             ...(options.resume ? { resume: options.resume } : {}),

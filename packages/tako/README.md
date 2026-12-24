@@ -91,6 +91,7 @@ What you do in the view goes back to Claude as your message, labeled with the vi
 If the view asks to run a tool of a plugin that writes, tako asks you first. Your Claude Code permission settings do not apply to tools a view runs.
 tako keeps the data a view shows in `~/.tako/app-results.json`, so the view shows it again when you reopen the conversation.
 Output of tools and commands that a plugin declares in `renderers` is drawn by the plugin's view below that call in the conversation. The original output of a `!` command stays collapsed.
+Claude can point you at something in a plugin's view that declares `navigate` or `highlight`. tako opens the plugin's pane in the browser tab that has the session open, and the view highlights the target with an explanation.
 
 tako is not an official Anthropic product and is not affiliated with Anthropic.
 

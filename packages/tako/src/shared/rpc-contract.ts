@@ -313,6 +313,26 @@ export const pluginEventKindSchema = z.enum([
   "message",
 ]);
 
+/** 指し示しの見せ方。tako-plugin-kit の POINTING_STYLES と同じ。 */
+export const pointingStyleSchema = z.enum(["pulse", "trace", "zoom"]);
+export type PointingStyleName = z.infer<typeof pointingStyleSchema>;
+
+/**
+ * 指し示しの結果。shown は対象を示せた。not-found はプラグインの画面に対象がない。
+ * unavailable はペインを出せないか、画面が答えなかった。
+ */
+export const pointResultSchema = z.enum(["shown", "not-found", "unavailable"]);
+export type PointResult = z.infer<typeof pointResultSchema>;
+
+/** 画面の答え。not-open は、その画面がセッションを開いていない。 */
+export const pointAnswerSchema = z.enum([
+  "shown",
+  "not-found",
+  "unavailable",
+  "not-open",
+]);
+export type PointAnswerResult = z.infer<typeof pointAnswerSchema>;
+
 /** 宣言の renderers の 1 つ。command を書いていないものは null。 */
 export const pluginRendererSchema = z.object({
   tool: z.string(),
@@ -655,6 +675,20 @@ export const rpcMethods = {
     }),
     result: z.object({ result: callToolResultSchema }),
   },
+  /**
+   * サーバーのイベント point に、画面がそれぞれ 1 度だけ答える。connectionId は答える画面の接続の識別子。
+   * 届いていない依頼、答えの済んだ依頼、依頼を送っていない接続からの答えは捨てる。
+   * reason は unavailable と not-found の理由で、Claude に返す。
+   */
+  "plugin.pointed": {
+    params: z.strictObject({
+      requestId: z.string().min(1),
+      connectionId: z.string().min(1),
+      result: pointAnswerSchema,
+      reason: z.string().max(500).nullable(),
+    }),
+    result: ok,
+  },
   /** サーバーを止めて外す。データは消さず、その場所を返す。 */
   "plugin.remove": {
     params: z.strictObject({ name: z.string().min(1) }),
@@ -707,6 +741,22 @@ export const serverEventSchema = z.discriminatedUnion("type", [
     state: sessionStateSchema.nullable(),
     /** 履歴を読み直したので、画面の項目をすべて捨てる。 */
     reset: z.boolean(),
+  }),
+  /**
+   * Claude がプラグインの画面の対象を指し示す。sessionId のセッションを開いている画面が、
+   * プラグインのペインを開き、navigate と highlight の順に画面へ頼んで、plugin.pointed で答える。
+   * セッションを開いていない画面も not-open と答える。method が null のものは宣言されていないので飛ばす。
+   */
+  z.object({
+    type: z.literal("point"),
+    requestId: z.string(),
+    sessionId: z.string(),
+    plugin: z.string(),
+    target: z.string(),
+    style: pointingStyleSchema,
+    message: z.string().nullable(),
+    navigate: z.string().nullable(),
+    highlight: z.string().nullable(),
   }),
   /** ターミナルの出力。exitCode が null でなければ、ターミナルは終わった。 */
   z.object({

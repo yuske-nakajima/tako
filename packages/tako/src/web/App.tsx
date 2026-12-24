@@ -37,6 +37,7 @@ import { SessionPane } from "./SessionPane.js";
 import { SetupNotice } from "./SetupNotice.js";
 import { SidebarResizer, useSidebarWidth } from "./SidebarResizer.js";
 import { TakoMark } from "./TakoMark.js";
+import { usePointing } from "./usePointing.js";
 import { type ServerStatus, useServerStatus } from "./useServerStatus.js";
 import { useSessionLists } from "./useSessions.js";
 
@@ -258,6 +259,12 @@ function TakoApp() {
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
   const plugins = usePlugins(connection);
   const [dock, dockActions] = useDockLayout();
+  const pointing = usePointing({
+    sessionId: selected,
+    plugins,
+    layout: dock,
+    actions: dockActions,
+  });
   const docked = dock.open.length > 0;
   const windowWidth = useWindowWidth();
   const space = dockSpace(windowWidth, sidebarWidth);
@@ -423,6 +430,8 @@ function TakoApp() {
         actions={dockActions}
         sessionId={selected}
         space={space}
+        point={pointing.pending}
+        onPointed={pointing.finish}
       />
     </div>
   );

@@ -107,6 +107,41 @@ listenTakoRender(({ output, status }) => {
 reportTakoSize();
 ```
 
+## 指し示し
+
+Claude は、tako の `mcp__tako__point` のツールで、プラグインの画面の中のものを利用者に指し示せます。プラグインの名前、対象、見せ方（`pulse`、`trace`、`zoom`）と、添える説明を渡します。Claude が何を渡せばよいかわかるよう、対象の形をプラグインのスキルかツールの説明に書いてください。
+
+```json
+{
+  "navigate": { "method": "notes.navigate", "styles": ["pulse"] },
+  "highlight": { "method": "notes.highlight", "styles": ["pulse", "trace", "zoom"] }
+}
+```
+
+- tako は、プラグインの画面のペインが閉じていれば開きます。前に出している画面、なければ `views` の最初の画面を使います
+- tako は画面に、`navigate`、`highlight` の順に `tako:point` を送ります。宣言していないほうは飛ばします。`method` は、受け取る処理の名前です
+- tako は、`highlight.styles`（`highlight` がなければ `navigate.styles`）に宣言した見せ方だけを送ります。Claude がほかの見せ方を求めたときと、見せ方を省いたときは `pulse`、`pulse` を宣言していなければ最初の見せ方を送ります
+- ページでは `listenTakoPoint()` が、`method` の処理を、種類、対象、見せ方、説明を渡して呼びます。対象が見つかれば `true`、見つからなければ `false` を返します。答えは依頼が届いたオリジンにだけ返し、受け取る条件と `tako:ready` の知らせは `listenTakoInit()` と同じです
+- `showTakoHighlight()` は、要素を光る枠で囲み、説明を吹き出しに添え、要素が見えるところまでスクロールし、4 秒で消します。`pulse` は明滅し、`trace` は枠をなぞって描き、`zoom` は大きいところから縮んで現れます。動きを減らす設定では、動かさずに出します
+- Claude には、対象を示せたか、見つからなかったか、画面を出せなかったかが返ります。画面を出せないのは、tako の画面でそのセッションを開いていないとき、プラグインのサーバーが動いていないとき、画面が 1 つの依頼に 6 秒以内に答えないときです
+
+```ts
+import {
+  listenTakoPoint,
+  showTakoHighlight,
+} from "@yuske-nakajima/tako-plugin-kit";
+
+listenTakoPoint({
+  "notes.navigate": ({ target }) => openNote(target),
+  "notes.highlight": ({ target, style, message }) => {
+    const element = document.getElementById(target);
+    if (!element) return false;
+    showTakoHighlight(element, { style, message });
+    return true;
+  },
+});
+```
+
 ## テーマ
 
 `themes`、`typography`、`space`、`radius`、`motion` は、tako の画面が使う値です。
