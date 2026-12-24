@@ -98,6 +98,7 @@ describe("inspectPlugin", () => {
       access: "read",
       events: [],
       mcp: MCP,
+      automatic: [],
       renderers: RENDERERS,
     });
   });
@@ -287,6 +288,7 @@ describe("PluginManager", () => {
         access: "read",
         events: [],
         mcp: MCP,
+        automatic: [],
         renderers: RENDERERS,
       }),
     ).toBe("minimal");
@@ -319,6 +321,7 @@ describe("PluginManager", () => {
             access: "read",
             events: [],
             mcp: MCP,
+            automatic: [],
             renderers: RENDERERS,
           },
         },
@@ -343,6 +346,7 @@ describe("PluginManager", () => {
       access: "read",
       events: [],
       mcp: MCP,
+      automatic: [],
       renderers: RENDERERS,
     });
     expect(manager.list()[0]).toMatchObject({
@@ -410,6 +414,7 @@ describe("PluginManager", () => {
     await first.manager.link(directory, {
       ...approval,
       mcp: MCP,
+      automatic: [],
       renderers: RENDERERS,
     });
     await writeFile(
@@ -436,6 +441,7 @@ describe("PluginManager", () => {
       access: "read",
       events: [],
       mcp: MCP,
+      automatic: [],
       renderers: RENDERERS,
     });
     await writeFile(
@@ -490,6 +496,7 @@ describe("レビューで見つけた抜け", () => {
     access: "read" as const,
     events: [],
     mcp: MCP,
+    automatic: [],
     renderers: RENDERERS,
   };
 
@@ -582,6 +589,7 @@ describe("3 回目のレビューで見つけた抜け", () => {
     access: "read" as const,
     events: [],
     mcp: MCP,
+    automatic: [],
     renderers: RENDERERS,
   };
 
@@ -766,6 +774,7 @@ describe("MCP Apps のツール", () => {
       access,
       events: [],
       mcp: MCP,
+      automatic: [],
       renderers: access === "read" ? RENDERERS : [],
     });
     return Object.assign(manager, { directory });

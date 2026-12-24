@@ -28,6 +28,7 @@ function plugin(overrides: Partial<PluginSummary> = {}): PluginSummary {
   return {
     source: { kind: "link" },
     mcp: [],
+    automatic: [],
     name: "notes",
     path: "/srv/plugins/notes",
     command: ["node", "server.mjs"],

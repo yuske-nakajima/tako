@@ -228,20 +228,50 @@ describe("取得元", () => {
     expect(latestVersionTag(["latest"])).toBeNull();
   });
 
-  it("npx だけで動くものは入れず、ロックファイルに合わせてインストールする", async () => {
-    await write("package.json", { scripts: { build: "true" } });
-    expect(await installCommands(repository, ["npx", "npx"])).toEqual([]);
-    expect(await installCommands(repository, ["node", "npx"])).toEqual([
+  it("npm の公開版は取得だけし、手元のファイルを使うものはロックファイルに合わせて入れる", async () => {
+    await write("package.json", {
+      name: "@example/minimal",
+      scripts: { build: "true" },
+    });
+    const node = { command: "node", args: ["server.mjs"] };
+    const npx = (...args: string[]) => ({ command: "npx", args });
+    const install = (
+      commands: Parameters<typeof installCommands>[1],
+      usesFiles = false,
+    ) => installCommands(repository, commands, usesFiles);
+    const build = [
       ["npm", "install"],
       ["npm", "run", "build"],
+    ];
+    const download = (spec: string) => [
+      "npx",
+      "-y",
+      `--package=${spec}`,
+      "-c",
+      "exit",
+    ];
+    expect(await install([])).toEqual([]);
+    expect(await install([], true)).toEqual(build);
+    expect(
+      await install([
+        npx("-y", "@example/minimal@1.0.0"),
+        npx("-y", "@example/minimal@1.0.0", "mcp"),
+      ]),
+    ).toEqual([download("@example/minimal@1.0.0")]);
+    expect(await install([npx("-y", "-p", "other@2", "other-mcp")])).toEqual([
+      download("other@2"),
+    ]);
+    // 手元のファイルか、手元に入れるパッケージを動かす npx
+    expect(await install([npx("tsx@4", "server.mjs")])).toEqual(build);
+    expect(await install([npx("tsx", "src/server.ts")])).toEqual(build);
+    expect(await install([node, npx("other@2")])).toEqual([
+      download("other@2"),
+      ...build,
     ]);
     await write("package-lock.json", {});
-    expect((await installCommands(repository, ["node"]))[0]).toEqual([
-      "npm",
-      "ci",
-    ]);
+    expect((await install([node]))[0]).toEqual(["npm", "ci"]);
     await write("pnpm-lock.yaml", "");
-    expect((await installCommands(repository, ["node"]))[0]).toEqual([
+    expect((await install([node]))[0]).toEqual([
       "pnpm",
       "install",
       "--frozen-lockfile",
@@ -377,13 +407,13 @@ describe("追加", () => {
     expect(Date.now() - started).toBeLessThan(20_000);
   });
 
-  it("npx は、clone した場所の外で動かす", async () => {
+  it("npx は、clone した場所の外で、先に取得してから動かす", async () => {
     const bin = path.join(home, "bin");
     const record = path.join(home, "npx-directory");
     await mkdir(bin);
     await writeFile(
       path.join(bin, "npx"),
-      `#!/bin/sh\npwd > "${record}"\nexit 1\n`,
+      `#!/bin/sh\nprintf '%s %s\\n' "$PWD" "$*" >> "${record}"\n[ "$3" = "-c" ]\n`,
       { mode: 0o755 },
     );
     vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH}`);
@@ -394,10 +424,15 @@ describe("追加", () => {
     release("v1.0.0");
     const manager = await managerFor();
     const staged = await manager.fetch(fileUrl());
+    expect(staged.install).toHaveLength(1);
     await manager.install(staged.stageId, true);
     await waitFor(() => summary(manager).server === "failed");
-    expect((await readFile(record, "utf8")).trim()).toBe(
-      path.join(home, "run"),
+    const calls = (await readFile(record, "utf8")).trim().split("\n");
+    expect(calls[0]).toBe(
+      `${path.join(home, "plugins", "minimal")} -y --package=minimal@1.0.0 -c exit`,
+    );
+    expect(calls[1]).toContain(
+      `${path.join(home, "run")} -y minimal@1.0.0 --port`,
     );
   });
 
@@ -573,6 +608,60 @@ describe("更新", () => {
     });
   });
 
+  it("claude が自動で動かすものが増える版も、確認を求める", async () => {
+    release("v1.0.0");
+    const manager = await installed();
+    await mkdir(path.join(repository, "hooks"));
+    await write("hooks/hooks.json", {
+      description: "example",
+      hooks: {
+        SessionStart: [{ hooks: [{ type: "command", command: "date\necho" }] }],
+        PostToolUse: [
+          {
+            matcher: "Write",
+            hooks: [{ type: "http", url: "https://hooks.example/x" }],
+          },
+        ],
+      },
+    });
+    await write(".claude-plugin/plugin.json", {
+      name: "minimal",
+      lspServers: { go: { command: "gopls", args: ["serve"] } },
+      experimental: { monitors: [{ name: "log", command: "tail -f log" }] },
+      mcpServers: { remote: { type: "http", url: "https://mcp.example/x" } },
+    });
+    release("v1.1.0");
+    const staged = await manager.fetchUpdate("minimal");
+    expect(staged?.confirm).toBe(true);
+    expect(staged?.disclosure.automatic).toEqual([
+      ["SessionStart", "date\necho"],
+      ["PostToolUse(Write)", '{"type":"http","url":"https://hooks.example/x"}'],
+      ["LSP(go)", "gopls", "serve"],
+      ["monitor(log)", "tail -f log"],
+    ]);
+    expect(staged?.disclosure.mcp).toContainEqual(["https://mcp.example/x"]);
+    await manager.install(staged?.stageId ?? "", true);
+    release("v1.2.0");
+    expect((await manager.fetchUpdate("minimal"))?.confirm).toBe(false);
+  });
+
+  it.each([
+    ["mcpServers", "./server.mcpb"],
+    ["hooks", "./absent.json"],
+    ["lspServers", { go: "gopls" }],
+  ])("読めない %s の宣言を、ないと示さずに断る", async (key, value) => {
+    await write("server.mcpb", "PK");
+    await write(".claude-plugin/plugin.json", {
+      name: "minimal",
+      [key]: value,
+    });
+    release("v1.0.0");
+    const manager = await managerFor();
+    await expect(manager.fetch(fileUrl())).rejects.toThrow(
+      `${key} の宣言を読めない`,
+    );
+  });
+
   it("一覧の取得元が別のリポジトリに変わったら、確認を求める", async () => {
     release("v1.0.0");
     let url = fileUrl();
@@ -635,10 +724,17 @@ describe("更新", () => {
     expect(await result).toContain("前の版に戻しました");
     expect(manager.eventReceivers()[0]?.key).toBe(before?.key);
 
+    // 動き始めたら、設定に書く前でも読み直しを受け付ける
     await write("server.mjs", good);
     release("v1.2.0");
     const fixed = await manager.fetchUpdate("minimal");
+    const seen: ReturnType<typeof manager.eventReceivers> = [];
+    const watch = setInterval(() => seen.push(...manager.eventReceivers()), 1);
     await manager.install(fixed?.stageId ?? "", false);
+    clearInterval(watch);
+    for (const { key, reader } of seen)
+      if (reader) expect(reader.key).toBe(key);
+    expect(manager.eventReceivers()[0]?.reader?.token).toBeTruthy();
     expect(manager.eventReceivers()[0]?.key).toBe(before?.key);
     expect(manager.eventReceivers()[0]?.server).not.toBeNull();
   });

@@ -89,26 +89,25 @@ describe("プラグインの画面", () => {
   });
 
   it("絶対パスは、手元のディレクトリーとして追加する", async () => {
-    const { source: _source, ...plugin } = samplePlugin();
-    const { name, path, command, mcp, access, events, renderers } = plugin;
+    const { name, path, command, mcp, automatic, access, events, renderers } =
+      samplePlugin();
+    const approved = {
+      name,
+      command,
+      mcp,
+      automatic,
+      access,
+      events,
+      renderers,
+    };
     open({
-      "plugin.inspect": () => ({
-        name,
-        path,
-        command,
-        mcp,
-        access,
-        events,
-        renderers,
-      }),
+      "plugin.inspect": () => ({ ...approved, path }),
       "plugin.link": () => ({ name }),
     });
     await submit(path);
     fireEvent.click(await screen.findByRole("button", { name: "Add" }));
     await screen.findByText("Added notes.");
-    expect(paramsOf("plugin.link")).toEqual([
-      { path, approved: { name, command, mcp, access, events, renderers } },
-    ]);
+    expect(paramsOf("plugin.link")).toEqual([{ path, approved }]);
   });
 
   it("確認の要らない更新はそのまま入れ、要る更新は前の版と並べて示す", async () => {
@@ -150,6 +149,25 @@ describe("プラグインの画面", () => {
     fireEvent.click(button);
     await screen.findByText("Deleted the data of notes.");
     expect(paramsOf("plugin.removeData")).toEqual([{ name: "notes" }]);
+  });
+
+  it("続けて外したプラグインの、データを消すかの問いをどちらも残す", async () => {
+    open({
+      "plugin.remove": ({ name }) => ({
+        dataDirectory: `/srv/tako/data/${name}`,
+        hasData: name === "notes",
+      }),
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Remove notes" }),
+    );
+    await screen.findByRole("button", { name: "Delete data" });
+    fireEvent.click(screen.getByRole("button", { name: "Remove charts" }));
+    await screen.findByText("Removed charts.");
+    fireEvent.click(screen.getByRole("button", { name: "Keep data" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Delete data" })).toBeNull(),
+    );
   });
 
   it("失敗の理由を示す", async () => {

@@ -63,7 +63,7 @@ function baseEnvironment(directory: string): Record<string, string> {
 }
 
 /** `.mcp.json` の `tako-<name>` を読む。stdio のサーバーだけを使う。 */
-export async function readMcpConfig(
+async function readMcpConfig(
   directory: string,
   name: string,
 ): Promise<StdioConfig | null> {
@@ -92,48 +92,6 @@ export async function readMcpConfig(
     args: args.map((arg) => expand(arg, variables)),
     env,
   };
-}
-
-/**
- * プラグインが宣言する、すべての stdio の MCP のサーバーのコマンド。claude はどれも起動する。
- * 宣言は `.mcp.json` と、`.claude-plugin/plugin.json` の mcpServers に書ける。変数は展開せず、書いたまま返す。
- */
-export async function readMcpCommands(
-  directory: string,
-  claudeManifest: unknown,
-): Promise<string[][]> {
-  const inline = isRecord(claudeManifest) ? claudeManifest.mcpServers : null;
-  const commands = new Map<string, string[]>();
-  for (const source of [
-    ".mcp.json",
-    ...(Array.isArray(inline) ? inline : [inline]),
-  ]) {
-    let declared: unknown = source;
-    if (typeof source === "string")
-      try {
-        declared = JSON.parse(
-          await readFile(path.join(directory, source), "utf8"),
-        );
-      } catch {
-        continue;
-      }
-    if (!isRecord(declared)) continue;
-    const servers = isRecord(declared.mcpServers)
-      ? declared.mcpServers
-      : declared;
-    for (const server of Object.values(servers)) {
-      if (!isRecord(server) || typeof server.command !== "string") continue;
-      const env = isRecord(server.env) ? Object.entries(server.env) : [];
-      const args = Array.isArray(server.args) ? server.args : [];
-      const command = [
-        ...env.map(([name, value]) => `${name}=${String(value)}`),
-        server.command,
-        ...args.map(String),
-      ];
-      commands.set(JSON.stringify(command), command);
-    }
-  }
-  return [...commands.values()];
 }
 
 /** Claude Code が MCP のツールの名前を作るときと同じく、使えない文字を `_` にする。 */
@@ -200,6 +158,7 @@ export class PluginMcp {
         );
       const cwd = commandDirectory(
         config.command,
+        config.args,
         this.#directory,
         this.#npxDirectory,
       );

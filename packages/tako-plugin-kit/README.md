@@ -29,7 +29,8 @@ const manifest: PluginManifest = {
 `tako plugin add <git URL>` fetches the repository, shows what the declaration asks for, and installs it after the user confirms.
 
 - Tag releases as `1.2.0` or `v1.2.0`. tako installs and updates to the newest one, skips prereleases, and uses the default branch if there is no such tag
-- If `server.command` and the command of `tako-<name>` in `.mcp.json` are both `npx`, tako installs nothing. Write the exact version, as in `npx -y <package>@1.2.0`. The user confirms the command again when it changes. tako runs `npx` outside the plugin's directory
+- If the server and every MCP server run a published package with `npx`, tako only downloads the package before the first start. Write the exact version, as in `npx -y <package>@1.2.0`. The user confirms the command again when it changes. tako runs a published package outside the plugin's directory. An `npx` command that uses a file in the plugin runs inside it, after an install
+- tako also shows the hooks, LSP servers, and monitors that Claude Code runs automatically. It refuses declarations it cannot read, such as `.mcpb` bundles
 - Otherwise, if there is a `package.json`, tako runs `pnpm install --frozen-lockfile` when `pnpm-lock.yaml` exists, `npm ci` when `package-lock.json` or `npm-shrinkwrap.json` exists, and `npm install` in other cases. Then it runs the `build` script if there is one
 - The build must not change what the declaration asks for
 

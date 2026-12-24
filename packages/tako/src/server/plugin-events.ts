@@ -275,8 +275,8 @@ export class PluginEventHub {
     after,
   }: RpcParams<"plugin.events">): RpcResult<"plugin.events"> {
     const given = Buffer.from(token);
-    const receiver = this.#sync().find(({ server }) => {
-      const expected = Buffer.from(server?.token ?? "");
+    const receiver = this.#sync().find(({ reader }) => {
+      const expected = Buffer.from(reader?.token ?? "");
       return (
         expected.length > 0 &&
         given.length === expected.length &&
@@ -286,7 +286,11 @@ export class PluginEventHub {
     if (!receiver)
       throw new CommandError(RPC_ERROR.unauthorized, "Invalid plugin token");
     // tako の外で動くプラグインは、前の起動の番号で読み直しを求めることがある
-    if (takoInstanceId !== this.#options.takoInstanceId)
+    // 入れ替えの途中のサーバーには、前の宣言で渡したイベントを見せない
+    if (
+      takoInstanceId !== this.#options.takoInstanceId ||
+      receiver.reader?.key !== receiver.key
+    )
       return { events: [], missed: true };
     const stream = this.#channels.get(receiver.name)?.streams.get(sessionId);
     if (!stream) return { events: [], missed: false };

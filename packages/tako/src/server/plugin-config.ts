@@ -14,6 +14,8 @@ export const pluginApprovalSchema = z.object({
   command: z.array(z.string()).nullable(),
   /** MCP のサーバーのコマンド。記録のない設定では照合しない。 */
   mcp: z.array(z.array(z.string())).optional(),
+  /** claude が自動で動かすもの。記録のない設定では照合しない。 */
+  automatic: z.array(z.array(z.string())).optional(),
   access: z.enum(["read", "write"]),
   events: z.array(pluginEventKindSchema),
   /** 描く出力。記録のない設定は、何も描かないと確認したものとして読む。 */

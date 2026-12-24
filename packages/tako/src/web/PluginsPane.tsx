@@ -42,7 +42,8 @@ export function PluginConfirm({
   const update = pending.kind === "staged" && pending.update;
   const disclosure =
     pending.kind === "staged" ? pending.staged.disclosure : pending.disclosure;
-  const { name, command, mcp, access, events, renderers } = disclosure;
+  const { name, command, mcp, automatic, access, events, renderers } =
+    disclosure;
   const none = t("pluginAdmin.none");
   const replaced = staged?.replaces;
   return (
@@ -88,6 +89,8 @@ export function PluginConfirm({
         <dd>{command ? commandText(command) : none}</dd>
         <dt>{t("pluginAdmin.mcp")}</dt>
         <dd>{mcp.map(commandText).join(", ") || none}</dd>
+        <dt>{t("pluginAdmin.automatic")}</dt>
+        <dd>{automatic.map(commandText).join(", ") || none}</dd>
         <dt>{t("pluginAdmin.access")}</dt>
         <dd>
           {t(access === "write" ? "pluginAdmin.writes" : "pluginAdmin.reads")}
@@ -194,10 +197,11 @@ export function PluginsPane({
   const [failure, setFailure] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingPlugin | null>(null);
   /** データを消すかを尋ねている、外したプラグイン。 */
-  const [leftData, setLeftData] = useState<{
-    name: string;
-    directory: string;
-  } | null>(null);
+  const [leftData, setLeftData] = useState<
+    Array<{ name: string; directory: string }>
+  >([]);
+  const answerData = (name: string) =>
+    setLeftData((left) => left.filter((item) => item.name !== name));
   const disabled = !connected || busy !== null;
 
   // 画面を離れたら、答えていない取得を捨てる
@@ -249,11 +253,11 @@ export function PluginsPane({
     void run(t("pluginAdmin.installing"), async () => {
       setPending(null);
       if (pending.kind === "link") {
-        const { path, name, command, mcp, access, events, renderers } =
-          pending.disclosure;
+        const { path, ...approved } = pending.disclosure;
+        const { name } = approved;
         await rpcCall("plugin.link", {
           path,
-          approved: { name, command, mcp, access, events, renderers },
+          approved,
         });
         setNotice(t("pluginAdmin.added", { name }));
       } else {
@@ -301,7 +305,11 @@ export function PluginsPane({
         name,
       });
       setNotice(t("pluginAdmin.removed", { name }));
-      setLeftData(hasData ? { name, directory: dataDirectory } : null);
+      if (hasData)
+        setLeftData((left) => [
+          ...left.filter((item) => item.name !== name),
+          { name, directory: dataDirectory },
+        ]);
     });
 
   return (
@@ -340,20 +348,18 @@ export function PluginsPane({
           onCancel={cancel}
         />
       )}
-      {leftData && (
-        <section className="schedule-form" aria-label={leftData.directory}>
-          <p>{t("pluginAdmin.dataLeft", { directory: leftData.directory })}</p>
+      {leftData.map(({ name, directory }) => (
+        <section key={name} className="schedule-form" aria-label={directory}>
+          <p>{t("pluginAdmin.dataLeft", { directory })}</p>
           <div className="plugin-actions">
             <button
               type="button"
               disabled={disabled}
               onClick={() =>
                 void run(t("pluginAdmin.removing"), async () => {
-                  await rpcCall("plugin.removeData", { name: leftData.name });
-                  setLeftData(null);
-                  setNotice(
-                    t("pluginAdmin.dataRemoved", { name: leftData.name }),
-                  );
+                  await rpcCall("plugin.removeData", { name });
+                  answerData(name);
+                  setNotice(t("pluginAdmin.dataRemoved", { name }));
                 })
               }
             >
@@ -362,13 +368,13 @@ export function PluginsPane({
             <button
               type="button"
               disabled={disabled}
-              onClick={() => setLeftData(null)}
+              onClick={() => answerData(name)}
             >
               {t("pluginAdmin.keepData")}
             </button>
           </div>
         </section>
-      )}
+      ))}
       {plugins === null ? (
         <p className="muted">{t("main.loading")}</p>
       ) : (

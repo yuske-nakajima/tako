@@ -54,6 +54,7 @@ export const ja: Dictionary = {
   "pluginAdmin.install": "入れるときに動かすコマンド",
   "pluginAdmin.command": "起動するコマンド",
   "pluginAdmin.mcp": "起動する MCP のサーバー",
+  "pluginAdmin.automatic": "自動で動く hooks など",
   "pluginAdmin.access": "書き込み",
   "pluginAdmin.writes": "する（書き込みのツールは許可の確認を通ります）",
   "pluginAdmin.reads": "しない",

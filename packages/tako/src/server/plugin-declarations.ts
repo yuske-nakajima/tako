@@ -1,0 +1,194 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { RPC_ERROR } from "../shared/rpc-contract.js";
+import { CommandError } from "./command-error.js";
+
+/** claude が MCP のサーバーとして起動するもの。 */
+interface McpDeclaration {
+  /** 確認に示す形。環境変数は `NAME=value` として前に置く。 */
+  line: string[];
+  /** stdio のサーバーのコマンド。URL につなぐサーバーは null。 */
+  command: string | null;
+  args: string[];
+}
+
+export interface ClaudeDeclarations {
+  mcp: McpDeclaration[];
+  /** hooks、LSP のサーバー、監視のコマンド。先頭に、何として動くかを置く。 */
+  automatic: string[][];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** 読めない宣言を「なし」と示すと、確認していないものを claude が動かすので、断る。 */
+function unreadable(label: string): CommandError {
+  return new CommandError(
+    RPC_ERROR.invalidParams,
+    `${label} の宣言を読めないか、対応していない形です。何が動くかを示せないので追加できません`,
+  );
+}
+
+function strings(value: unknown, label: string): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw unreadable(label);
+  return value.map(String);
+}
+
+function environment(value: unknown, label: string): string[] {
+  if (value === undefined) return [];
+  if (!isRecord(value)) throw unreadable(label);
+  return Object.entries(value).map(([name, item]) => `${name}=${String(item)}`);
+}
+
+/** 既定のファイルと、plugin.json のキーの宣言を集める。キーには、パス、中身、その配列を書ける。 */
+async function sources(
+  directory: string,
+  defaultFile: string,
+  declared: unknown,
+  label: string,
+): Promise<unknown[]> {
+  const read = async (file: string, optional: boolean): Promise<unknown[]> => {
+    let text: string;
+    try {
+      text = await readFile(path.resolve(directory, file), "utf8");
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (optional && (code === "ENOENT" || code === "ENOTDIR")) return [];
+      throw unreadable(label);
+    }
+    try {
+      return [JSON.parse(text)];
+    } catch {
+      throw unreadable(label);
+    }
+  };
+  const found = await read(defaultFile, true);
+  if (declared === undefined || declared === null) return found;
+  for (const item of Array.isArray(declared) ? declared : [declared])
+    if (typeof item === "string") found.push(...(await read(item, false)));
+    else found.push(item);
+  return found;
+}
+
+/** `{ [key]: 名前ごとの宣言 }` か、名前ごとの宣言そのものを読む。 */
+function entries(
+  value: unknown,
+  key: string,
+  label: string,
+): Array<[string, Record<string, unknown>]> {
+  const map = isRecord(value) && key in value ? value[key] : value;
+  if (!isRecord(map)) throw unreadable(label);
+  return Object.entries(map).map(([name, item]) => {
+    if (!isRecord(item)) throw unreadable(label);
+    return [name, item];
+  });
+}
+
+function hookCommands(value: unknown): string[][] {
+  const label = "hooks";
+  const events = isRecord(value) && "hooks" in value ? value.hooks : value;
+  if (!isRecord(events)) throw unreadable(label);
+  return Object.entries(events).flatMap(([event, groups]) => {
+    // hooks のファイルには説明も書ける
+    if (!Array.isArray(groups)) {
+      if (typeof groups === "string") return [];
+      throw unreadable(label);
+    }
+    return groups.flatMap((group: unknown) => {
+      if (!isRecord(group) || !Array.isArray(group.hooks))
+        throw unreadable(label);
+      const name =
+        typeof group.matcher === "string" && group.matcher !== ""
+          ? `${event}(${group.matcher})`
+          : event;
+      return group.hooks.map((hook: unknown) => {
+        if (!isRecord(hook)) throw unreadable(label);
+        return hook.type === "command" && typeof hook.command === "string"
+          ? [name, hook.command, ...strings(hook.args, label)]
+          : [name, JSON.stringify(hook)];
+      });
+    });
+  });
+}
+
+/** `.claude-plugin/plugin.json` と既定のファイルから、claude が自動で動かすものを集める。変数は展開しない。 */
+export async function readClaudeDeclarations(
+  directory: string,
+  claudeManifest: unknown,
+): Promise<ClaudeDeclarations> {
+  const manifest = isRecord(claudeManifest) ? claudeManifest : {};
+  const experimental = isRecord(manifest.experimental)
+    ? manifest.experimental
+    : {};
+
+  const mcp: McpDeclaration[] = [];
+  for (const source of await sources(
+    directory,
+    ".mcp.json",
+    manifest.mcpServers,
+    "mcpServers",
+  ))
+    for (const [, server] of entries(source, "mcpServers", "mcpServers")) {
+      const args = strings(server.args, "mcpServers");
+      if (typeof server.command === "string")
+        mcp.push({
+          line: [
+            ...environment(server.env, "mcpServers"),
+            server.command,
+            ...args,
+          ],
+          command: server.command,
+          args,
+        });
+      else if (typeof server.url === "string")
+        mcp.push({
+          line: [
+            server.url,
+            ...(typeof server.headersHelper === "string"
+              ? [`headersHelper=${server.headersHelper}`]
+              : []),
+          ],
+          command: null,
+          args: [],
+        });
+      else throw unreadable("mcpServers");
+    }
+
+  const automatic: string[][] = [];
+  for (const source of await sources(
+    directory,
+    "hooks/hooks.json",
+    manifest.hooks,
+    "hooks",
+  ))
+    automatic.push(...hookCommands(source));
+  for (const source of await sources(
+    directory,
+    ".lsp.json",
+    manifest.lspServers,
+    "lspServers",
+  ))
+    for (const [name, server] of entries(source, "lspServers", "lspServers")) {
+      if (typeof server.command !== "string") throw unreadable("lspServers");
+      automatic.push([
+        `LSP(${name})`,
+        ...environment(server.env, "lspServers"),
+        server.command,
+        ...strings(server.args, "lspServers"),
+      ]);
+    }
+  for (const source of await sources(
+    directory,
+    "monitors/monitors.json",
+    experimental.monitors ?? manifest.monitors,
+    "monitors",
+  ))
+    for (const monitor of Array.isArray(source) ? source : [source]) {
+      if (!isRecord(monitor) || typeof monitor.command !== "string")
+        throw unreadable("monitors");
+      automatic.push([`monitor(${String(monitor.name)})`, monitor.command]);
+    }
+  return { mcp, automatic };
+}

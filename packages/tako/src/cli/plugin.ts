@@ -1,4 +1,5 @@
 import { createInterface } from "node:readline/promises";
+import { APP_VERSION } from "../meta.js";
 import { callServer } from "../server/probe.js";
 import { versionLabel } from "../shared/plugin-version.js";
 import type {
@@ -75,6 +76,7 @@ export function describeDisclosure(
       : [`  取得元: ${JSON.stringify(disclosure.path)}`]),
     `  起動するコマンド: ${disclosure.command ? disclosure.command.map(quote).join(" ") : "なし"}`,
     `  起動する MCP のサーバー: ${disclosure.mcp.length > 0 ? disclosure.mcp.map((command) => command.map(quote).join(" ")).join("、") : "なし"}`,
+    `  自動で動く hooks など: ${disclosure.automatic.length > 0 ? disclosure.automatic.map((command) => command.map(quote).join(" ")).join("、") : "なし"}`,
     `  書き込み: ${disclosure.access === "write" ? "する（書き込みのツールは許可の確認を通る）" : "しない"}`,
     `  受け取るイベント: ${disclosure.events.length > 0 ? disclosure.events.join("、") : "なし"}`,
     `  描く出力（入力と出力がプラグインの画面に渡る）: ${
@@ -143,7 +145,16 @@ export async function runPlugin(
   action: PluginAction,
   io: PluginIo,
 ): Promise<void> {
-  const { record } = await connectOrStart(null);
+  const { record, version } = await connectOrStart(null);
+  // 版が違うサーバーは、CLI が送る内容か操作を知らないことがある
+  if (
+    version !== APP_VERSION &&
+    action.kind !== "plugin-list" &&
+    action.kind !== "plugin-remove"
+  )
+    throw new Error(
+      `動いている tako サーバーの版は ${version} で、この CLI の ${APP_VERSION} と違います。tako --stop で止めてからやり直してください`,
+    );
   const call = <M extends RpcMethod>(
     method: M,
     params: RpcParams<M>,
@@ -238,6 +249,7 @@ export async function runPlugin(
           name: disclosure.name,
           command: disclosure.command,
           mcp: disclosure.mcp,
+          automatic: disclosure.automatic,
           access: disclosure.access,
           events: disclosure.events,
           renderers: disclosure.renderers,

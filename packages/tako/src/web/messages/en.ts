@@ -51,6 +51,7 @@ export const en = {
   "pluginAdmin.install": "Commands run to install it",
   "pluginAdmin.command": "Command it runs",
   "pluginAdmin.mcp": "MCP servers it runs",
+  "pluginAdmin.automatic": "Hooks and others that run automatically",
   "pluginAdmin.access": "Writing",
   "pluginAdmin.writes": "Writes. Its write tools ask for permission",
   "pluginAdmin.reads": "Does not write",

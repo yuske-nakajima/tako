@@ -27,12 +27,8 @@ import {
   readPluginConfig,
   writePluginConfig,
 } from "./plugin-config.js";
-import {
-  type AppResource,
-  PluginMcp,
-  readMcpCommands,
-  readMcpConfig,
-} from "./plugin-mcp.js";
+import { readClaudeDeclarations } from "./plugin-declarations.js";
+import { type AppResource, PluginMcp } from "./plugin-mcp.js";
 import { PluginProcess, type PluginProcessTimings } from "./plugin-process.js";
 import {
   commandDirectory,
@@ -95,6 +91,8 @@ export interface PluginEventReceiver {
   kinds: readonly PluginEventBody["kind"][];
   /** 動いているサーバー。動いていなければ null。 */
   server: { port: number; token: string } | null;
+  /** 読み直しを求めてよいサーバーのトークンと、その鍵。入れ替えの途中では、送る相手と違う。 */
+  reader: { token: string; key: object } | null;
 }
 
 interface LoadedPlugin {
@@ -148,8 +146,8 @@ function commandsWithin(
 
 /** 示した内容をそのまま確認したものとして残す。 */
 function approvalOf(disclosure: PluginDisclosure): PluginApproval {
-  const { command, mcp, access, events, renderers } = disclosure;
-  return { command, mcp, access, events, renderers };
+  const { command, mcp, automatic, access, events, renderers } = disclosure;
+  return { command, mcp, automatic, access, events, renderers };
 }
 
 /** プラグインのサーバーは 127.0.0.1 だけで待ち受ける。 */
@@ -181,6 +179,11 @@ async function readJson(file: string, label: string): Promise<unknown> {
 export async function inspectPlugin(directory: string): Promise<{
   disclosure: PluginDisclosure;
   manifest: PluginManifest;
+  /** 起動の前にインストールかビルドが要るかを決める、起動するもの。 */
+  runs: {
+    commands: Array<{ command: string; args: string[] }>;
+    usesFiles: boolean;
+  };
 }> {
   if (!path.isAbsolute(directory))
     throw invalid("プラグインのパスは絶対パスにしてください");
@@ -213,13 +216,38 @@ export async function inspectPlugin(directory: string): Promise<{
       `.tako-plugin/plugin.json が正しくありません: ${validation.errors.join("、")}`,
     );
   const { manifest } = validation;
-  const mcp = await readMcpCommands(root, claude);
-  if (mcp.flat().some((part) => /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(part)))
+  const declared = await readClaudeDeclarations(root, claude);
+  const mcp = declared.mcp.map(({ line }) => line);
+  const { automatic } = declared;
+  if (
+    [...mcp.flat(), ...automatic.flat()].some((part) =>
+      // hooks のコマンドには、改行とタブを書ける。示すときは \n と \t にする
+      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(part.replace(/[\n\t]/g, "")),
+    )
+  )
     throw invalid(
-      "MCP のサーバーのコマンドに、制御文字か、見えない文字があります",
+      "MCP のサーバーか hooks などのコマンドに、制御文字か、見えない文字があります",
     );
   return {
     manifest,
+    runs: {
+      commands: [
+        ...(manifest.server
+          ? [
+              {
+                command: manifest.server.command,
+                args: manifest.server.args ?? [],
+              },
+            ]
+          : []),
+        ...declared.mcp.flatMap(({ command, args }) =>
+          command === null ? [] : [{ command, args }],
+        ),
+      ],
+      usesFiles: automatic
+        .flat()
+        .some((part) => part.includes("CLAUDE_PLUGIN_ROOT")),
+    },
     disclosure: {
       name,
       path: root,
@@ -227,6 +255,7 @@ export async function inspectPlugin(directory: string): Promise<{
         ? [manifest.server.command, ...(manifest.server.args ?? [])]
         : null,
       mcp,
+      automatic,
       access: manifest.access,
       events: manifest.events ?? [],
       renderers: (manifest.renderers ?? []).map(({ tool, command, path }) => ({
@@ -262,6 +291,11 @@ function covers(
 ): boolean {
   if (!sameCommand(approved.command, disclosure.command)) return false;
   if (approved.mcp && !commandsWithin(disclosure.mcp, approved.mcp))
+    return false;
+  if (
+    approved.automatic &&
+    !commandsWithin(disclosure.automatic, approved.automatic)
+  )
     return false;
   if (disclosure.access === "write" && approved.access !== "write")
     return false;
@@ -322,7 +356,7 @@ export class PluginManager {
           manifest: null,
           process: null,
           mcp: null,
-          problem: `宣言の起動するコマンド、MCP のサーバー、書き込み、イベントの種類、描く出力のどれかが、確認した内容から変わりました。${addCommand(configured.source)} で確認し直してください`,
+          problem: `宣言の起動するコマンド、MCP のサーバー、hooks など自動で動くもの、書き込み、イベントの種類、描く出力のどれかが、確認した内容から変わりました。${addCommand(configured.source)} で確認し直してください`,
           eventKey: {},
         };
       return {
@@ -358,6 +392,7 @@ export class PluginManager {
       name,
       directory: commandDirectory(
         manifest.server.command,
+        manifest.server.args ?? [],
         disclosure.path,
         this.#options.runDirectory,
       ),
@@ -484,6 +519,10 @@ export class PluginManager {
       source: publicSource(plugin.configured.source),
       command: plugin.disclosure?.command ?? null,
       mcp: plugin.disclosure?.mcp ?? plugin.configured.approved.mcp ?? [],
+      automatic:
+        plugin.disclosure?.automatic ??
+        plugin.configured.approved.automatic ??
+        [],
       access: plugin.disclosure?.access ?? plugin.configured.approved.access,
       events: plugin.disclosure?.events ?? plugin.configured.approved.events,
       server:
@@ -519,22 +558,28 @@ export class PluginManager {
 
   /** 宣言して利用者が確認したイベントの種類を持つ、読み込めたプラグイン。 */
   eventReceivers(): PluginEventReceiver[] {
+    const receives = (plugin: LoadedPlugin) =>
+      plugin.problem === null &&
+      plugin.process !== null &&
+      (plugin.manifest?.events ?? []).length > 0;
     return [...this.#plugins.values()].flatMap((current) => {
       const verifying = this.#verifying;
       const plugin =
-        verifying?.configured.name === current.configured.name
+        verifying?.configured.name === current.configured.name &&
+        receives(verifying)
           ? verifying
           : current;
+      if (!receives(plugin)) return [];
       const kinds = plugin.manifest?.events ?? [];
-      if (plugin.problem !== null || !plugin.process || kinds.length === 0)
-        return [];
-      const info = plugin.process.info;
+      const info = plugin.process?.info;
+      const token = current.process?.info?.token;
       return [
         {
           name: plugin.configured.name,
           key: plugin.eventKey,
           kinds,
           server: info ? { port: info.port, token: info.token } : null,
+          reader: token ? { token, key: current.eventKey } : null,
         },
       ];
     });
@@ -559,7 +604,7 @@ export class PluginManager {
     return (await inspectPlugin(directory)).disclosure;
   }
 
-  /** 確認した内容の renderers と mcp を省くと、どちらもないと確認したものとして扱う。 */
+  /** 確認した内容の renderers、mcp、automatic を省くと、ないと確認したものとして扱う。 */
   link(
     directory: string,
     confirmed: Omit<PluginApproval, "renderers"> & {
@@ -580,6 +625,8 @@ export class PluginManager {
       if (
         !sameCommand(approved.command, disclosure.command) ||
         JSON.stringify(approved.mcp ?? []) !== JSON.stringify(disclosure.mcp) ||
+        JSON.stringify(approved.automatic ?? []) !==
+          JSON.stringify(disclosure.automatic) ||
         approved.access !== disclosure.access ||
         !sameEvents ||
         !sameRenderers
@@ -808,13 +855,11 @@ export class PluginManager {
         await this.discard(id).catch(this.#options.logError);
     const { directory, checkout } = await this.#store.fetch(source);
     try {
-      const { disclosure, manifest } = await inspectPlugin(directory);
-      const mcp = await readMcpConfig(directory, disclosure.name);
+      const { disclosure, runs } = await inspectPlugin(directory);
       const install = await installCommands(
         directory,
-        [manifest.server?.command, mcp?.command].filter(
-          (command) => command !== undefined,
-        ),
+        runs.commands,
+        runs.usesFiles,
       );
       const stage: Stage = {
         id: randomUUID(),

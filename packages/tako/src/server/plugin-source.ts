@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { access, readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -30,16 +31,66 @@ export interface GitSource {
   marketplace: boolean;
 }
 
+/** npx の引数から、動かすパッケージの指定を読む。 */
+function npxPackages(args: readonly string[]): string[] {
+  const packages: string[] = [];
+  for (const [index, arg] of args.entries()) {
+    const inline = /^(?:--package|-p)=(.+)$/.exec(arg)?.[1];
+    const next = args[index + 1];
+    if (inline) packages.push(inline);
+    else if ((arg === "--package" || arg === "-p") && next) packages.push(next);
+  }
+  const first = args.find((arg) => !arg.startsWith("-"));
+  return packages.length > 0 ? packages : first ? [first] : [];
+}
+
+/**
+ * コマンドが npx で npm の公開版を動かすなら、そのパッケージを返す。
+ * プラグイン自身のパッケージか、版を決めたパッケージで、手元のファイルを渡さないものを、公開版とみなす。
+ */
+export function publishedPackages(
+  directory: string,
+  command: string,
+  args: readonly string[],
+): string[] | null {
+  if (command !== "npx") return null;
+  const packages = npxPackages(args);
+  if (packages.length === 0) return null;
+  let own: unknown;
+  try {
+    own = JSON.parse(
+      readFileSync(path.join(directory, "package.json"), "utf8"),
+    )?.name;
+  } catch {
+    own = undefined;
+  }
+  if (
+    typeof own === "string" &&
+    packages.some((spec) => spec === own || spec.startsWith(`${own}@`))
+  )
+    return packages;
+  const local = args.some(
+    (arg) =>
+      arg.includes("CLAUDE_PLUGIN_ROOT") ||
+      (arg !== "" && existsSync(path.resolve(directory, arg))),
+  );
+  return !local &&
+    packages.every((spec) => /^(?:@[^@/]+\/)?[^@/]+@.+$/.test(spec))
+    ? packages
+    : null;
+}
+
 /**
  * プラグインのコマンドを動かす場所。
  * npx は、動かす場所の package.json が同じ名前と版だと、公開版でなく手元のパッケージを使って失敗する。
  */
 export function commandDirectory(
   command: string,
+  args: readonly string[],
   directory: string,
   npxDirectory: string,
 ): string {
-  return command === "npx" ? npxDirectory : directory;
+  return publishedPackages(directory, command, args) ? npxDirectory : directory;
 }
 
 export interface GitCheckout {
@@ -368,15 +419,42 @@ async function exists(file: string): Promise<boolean> {
   }
 }
 
+/** Windows では shell に渡すので、取得しておくパッケージの指定を、記号のないものに限る。 */
+const PACKAGE_PATTERN = /^(?:@[\w.-]+\/)?[\w.-]+(?:@[\w.-]+)?$/;
+
 /**
- * clone したものを動かす前に要る、インストールとビルドのコマンド。
- * commands はプラグインが起動するコマンドで、どれも npx なら、npm の公開版を動かすので何も要らない。
+ * clone したものを動かす前に要る、取得、インストール、ビルドのコマンド。
+ * npm の公開版は、最初の起動がダウンロードを待って時間切れにならないよう、動かさずに取得だけしておく。
+ * @param commands - プラグインのサーバーと MCP のサーバーのコマンド
+ * @param usesFiles - ほかに、clone したファイルを使うものがあるか
  */
 export async function installCommands(
   directory: string,
-  commands: readonly string[],
+  commands: ReadonlyArray<{ command: string; args: readonly string[] }>,
+  usesFiles: boolean,
 ): Promise<string[][]> {
-  if (commands.every((command) => command === "npx")) return [];
+  const published = commands.map(({ command, args }) =>
+    publishedPackages(directory, command, args),
+  );
+  const downloads = new Map<string, string[]>();
+  for (const packages of published)
+    if (packages?.every((spec) => PACKAGE_PATTERN.test(spec)))
+      downloads.set(packages.join(" "), [
+        "npx",
+        "-y",
+        ...packages.map((spec) => `--package=${spec}`),
+        "-c",
+        "exit",
+      ]);
+  return [
+    ...downloads.values(),
+    ...(usesFiles || published.includes(null)
+      ? await buildCommands(directory)
+      : []),
+  ];
+}
+
+async function buildCommands(directory: string): Promise<string[][]> {
   let manifest: { scripts?: { build?: unknown } } | null;
   try {
     manifest = JSON.parse(
@@ -409,7 +487,8 @@ export async function runInstall(
   for (const [command, ...args] of commands) {
     if (command === undefined) continue;
     await run(command, args, {
-      cwd: directory,
+      // 取得は、同じ名前の package.json のない場所で行う
+      cwd: command === "npx" ? path.dirname(directory) : directory,
       label: `${[command, ...args].join(" ")} `,
       timeoutMs: INSTALL_TIMEOUT_MS,
       signal,

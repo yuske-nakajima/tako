@@ -70,11 +70,14 @@ async function plugin(answer: () => number | null = () => 204, port = 0) {
 function receiver(
   overrides: Partial<PluginEventReceiver> = {},
 ): PluginEventReceiver {
+  const key = overrides.key ?? {};
+  const token = overrides.server?.token;
   return {
     name: "sample",
-    key: {},
+    key,
     kinds: ["session", "turn", "message"],
     server: null,
+    reader: token ? { token, key } : null,
     ...overrides,
   };
 }
@@ -291,6 +294,16 @@ describe("読み直し", () => {
       events: [],
       missed: true,
     });
+  });
+
+  it("入れ替えの途中のサーバーには、同じ記録を引き継ぐときだけ見せる", () => {
+    const key = {};
+    let target = receiver({ key, reader: { token: TOKEN, key } });
+    const hub = hubFor(() => [target]);
+    hub.publish("s1", TURN);
+    expect(read(hub, TOKEN, "s1", 0).events).toHaveLength(1);
+    target = receiver({ key, reader: { token: TOKEN, key: {} } });
+    expect(read(hub, TOKEN, "s1", 0)).toEqual({ events: [], missed: true });
   });
 
   it("残していない分を求められたら、抜けたことを示して残りを返す", () => {
