@@ -13,7 +13,7 @@ import type { CliAction } from "./args.js";
 import { connectOrStart } from "./server-control.js";
 
 const TIMEOUT_MS = 30_000;
-/** 取得、インストール、ビルドを待つ上限。それぞれの時間切れはサーバーが決める。 */
+/** 取得、インストール、ビルドと、進んでいる入れ替えの終わりを待つ操作の上限。それぞれの時間切れはサーバーが決める。 */
 const INSTALL_TIMEOUT_MS = 60 * 60_000;
 
 export interface PluginIo {
@@ -243,7 +243,7 @@ export async function runPlugin(
       const disclosure = await call("plugin.inspect", { path: action.path });
       for (const line of describeDisclosure(disclosure)) io.print(line);
       await requireConsent(action.yes, io, "追加");
-      const { name } = await call("plugin.link", {
+      const link = {
         path: action.path,
         approved: {
           name: disclosure.name,
@@ -254,20 +254,25 @@ export async function runPlugin(
           events: disclosure.events,
           renderers: disclosure.renderers,
         },
-      });
+      };
+      const { name } = await call("plugin.link", link, INSTALL_TIMEOUT_MS);
       io.print(`プラグイン ${name} を追加しました`);
       return;
     }
     case "plugin-remove": {
       const { name } = action;
-      const { dataDirectory, hasData } = await call("plugin.remove", { name });
+      const { dataDirectory, hasData } = await call(
+        "plugin.remove",
+        { name },
+        INSTALL_TIMEOUT_MS,
+      );
       io.print(`プラグイン ${name} を外しました`);
       if (!hasData) return;
       const remove = await io.confirm?.(
         `データ（${dataDirectory}）も消しますか? 元に戻せません [y/N] `,
       );
       if (remove) {
-        await call("plugin.removeData", { name });
+        await call("plugin.removeData", { name }, INSTALL_TIMEOUT_MS);
         io.print("データを消しました");
       } else io.print(`データは ${dataDirectory} に残しています`);
     }

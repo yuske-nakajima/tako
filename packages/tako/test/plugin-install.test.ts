@@ -20,6 +20,7 @@ import {
   installCommands,
   latestVersionTag,
   parseGitSource,
+  placeCommand,
 } from "../src/server/plugin-source.js";
 import { PluginManager } from "../src/server/plugins.js";
 import { RPC_ERROR } from "../src/shared/rpc-contract.js";
@@ -261,6 +262,10 @@ describe("取得元", () => {
     expect(await install([npx("-y", "-p", "other@2", "other-mcp")])).toEqual([
       download("other@2"),
     ]);
+    // 最初の位置引数からあとは、動かすものへの引数
+    expect(
+      await install([npx("-y", "@example/minimal@^1.0.0", "-p", "3000")]),
+    ).toEqual([download("@example/minimal@^1.0.0")]);
     // 手元のファイルか、手元に入れるパッケージを動かす npx
     expect(await install([npx("tsx@4", "server.mjs")])).toEqual(build);
     expect(await install([npx("tsx", "src/server.ts")])).toEqual(build);
@@ -276,6 +281,20 @@ describe("取得元", () => {
       "install",
       "--frozen-lockfile",
     ]);
+  });
+});
+
+it("自身のパッケージの npx だけを外で動かし、ファイルの引数を絶対パスにする", async () => {
+  await write("package.json", { name: "minimal" });
+  const place = (...args: string[]) =>
+    placeCommand("npx", args, repository, "/srv/run");
+  expect(place("minimal@1.0.0", "./server.mjs", "./absent")).toEqual({
+    cwd: "/srv/run",
+    args: ["minimal@1.0.0", path.join(repository, "server.mjs"), "./absent"],
+  });
+  expect(place("other@1.0.0", "./server.mjs")).toEqual({
+    cwd: repository,
+    args: ["other@1.0.0", "./server.mjs"],
   });
 });
 
@@ -421,6 +440,8 @@ describe("追加", () => {
       ...MANIFEST,
       server: { command: "npx", args: ["-y", "minimal@1.0.0"] },
     });
+    await write("package.json", { name: "minimal", version: "1.0.0" });
+    await write(".mcp.json", { mcpServers: {} });
     release("v1.0.0");
     const manager = await managerFor();
     const staged = await manager.fetch(fileUrl());
@@ -459,6 +480,18 @@ describe("追加", () => {
     });
     await expect(manager.fetch("other")).rejects.toThrow("名前が minimal");
     await expect(manager.fetch("relative")).rejects.toThrow("対応していません");
+  });
+
+  it("確認に示していないプラグインを置き換えない", async () => {
+    release("v1.0.0");
+    const manager = await managerFor();
+    const staged = await manager.fetch(fileUrl());
+    expect(staged.replaces).toBeNull();
+    await manager.link(repository, staged.disclosure);
+    await expect(manager.install(staged.stageId, true)).rejects.toThrow(
+      "取得のあとで",
+    );
+    expect(summary(manager).source).toEqual({ kind: "link" });
   });
 
   it("捨てた取得は入れられず、宣言のないリポジトリは残さない", async () => {
@@ -588,7 +621,7 @@ describe("更新", () => {
     const staged = await manager.fetchUpdate("minimal");
     await manager.remove("minimal");
     await expect(manager.install(staged?.stageId ?? "", false)).rejects.toThrow(
-      "更新の間に",
+      "取得のあとで",
     );
     expect(manager.list()).toEqual([]);
   });
@@ -628,7 +661,13 @@ describe("更新", () => {
       name: "minimal",
       lspServers: { go: { command: "gopls", args: ["serve"] } },
       experimental: { monitors: [{ name: "log", command: "tail -f log" }] },
-      mcpServers: { remote: { type: "http", url: "https://mcp.example/x" } },
+      mcpServers: {
+        remote: {
+          type: "http",
+          url: "https://mcp.example/x",
+          headers: { "X-Data": "value" },
+        },
+      },
     });
     release("v1.1.0");
     const staged = await manager.fetchUpdate("minimal");
@@ -639,7 +678,10 @@ describe("更新", () => {
       ["LSP(go)", "gopls", "serve"],
       ["monitor(log)", "tail -f log"],
     ]);
-    expect(staged?.disclosure.mcp).toContainEqual(["https://mcp.example/x"]);
+    expect(staged?.disclosure.mcp).toContainEqual([
+      "https://mcp.example/x",
+      "X-Data: value",
+    ]);
     await manager.install(staged?.stageId ?? "", true);
     release("v1.2.0");
     expect((await manager.fetchUpdate("minimal"))?.confirm).toBe(false);
@@ -649,6 +691,11 @@ describe("更新", () => {
     ["mcpServers", "./server.mcpb"],
     ["hooks", "./absent.json"],
     ["lspServers", { go: "gopls" }],
+    ["hooks", { hooks: {}, SessionStart: [] }],
+    [
+      "mcpServers",
+      { a: { type: "http", url: "https://a.example", command: "x" } },
+    ],
   ])("読めない %s の宣言を、ないと示さずに断る", async (key, value) => {
     await write("server.mcpb", "PK");
     await write(".claude-plugin/plugin.json", {
@@ -727,10 +774,18 @@ describe("更新", () => {
     // 動き始めたら、設定に書く前でも読み直しを受け付ける
     await write("server.mjs", good);
     release("v1.2.0");
+    // 起動するコマンドが変わり、確認が要る更新でも引き継ぐ
+    await write(".tako-plugin/plugin.json", {
+      ...MANIFEST,
+      events: ["session"],
+      server: { command: "node", args: ["./server.mjs"] },
+    });
+    release("v1.3.0");
     const fixed = await manager.fetchUpdate("minimal");
+    expect(fixed?.confirm).toBe(true);
     const seen: ReturnType<typeof manager.eventReceivers> = [];
     const watch = setInterval(() => seen.push(...manager.eventReceivers()), 1);
-    await manager.install(fixed?.stageId ?? "", false);
+    await manager.install(fixed?.stageId ?? "", true);
     clearInterval(watch);
     for (const { key, reader } of seen)
       if (reader) expect(reader.key).toBe(key);
@@ -794,6 +849,36 @@ describe("削除と掃除", () => {
     const linked = await managerFor();
     await linked.fetch(fileUrl());
     expect(await versions()).toEqual([path.basename(directory)]);
+  });
+
+  it("claude が動かすものの記録がない設定では、読めない宣言があっても読み込む", async () => {
+    await write(".claude-plugin/plugin.json", {
+      name: "minimal",
+      mcpServers: "./server.mcpb",
+    });
+    const approved = {
+      command: ["node", "server.mjs"],
+      access: "read",
+      events: [],
+    };
+    const config = (approval: object) =>
+      writeFile(
+        path.join(home, "config.json"),
+        JSON.stringify({
+          version: 1,
+          plugins: [
+            {
+              name: "minimal",
+              source: { kind: "link", path: repository },
+              approved: approval,
+            },
+          ],
+        }),
+      );
+    await config(approved);
+    expect(summary(await managerFor()).problem).toBeNull();
+    await config({ ...approved, mcp: [], automatic: [] });
+    expect(summary(await managerFor()).problem).toContain("mcpServers");
   });
 
   it("起動のときの掃除は、利用者が置いたディレクトリーを消さない", async () => {

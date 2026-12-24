@@ -31,12 +31,12 @@ import { readClaudeDeclarations } from "./plugin-declarations.js";
 import { type AppResource, PluginMcp } from "./plugin-mcp.js";
 import { PluginProcess, type PluginProcessTimings } from "./plugin-process.js";
 import {
-  commandDirectory,
   type GitSource,
   installCommands,
   MARKETPLACE_URL,
   PLUGIN_NAME_PATTERN,
   parseGitSource,
+  placeCommand,
   readMarketplaceSource,
 } from "./plugin-source.js";
 import { PluginStore } from "./plugin-store.js";
@@ -117,9 +117,9 @@ interface Stage {
   at: number;
   source: Extract<ConfiguredSource, { kind: "git" }>;
   disclosure: PluginDisclosure;
-  /** 更新では、更新の元。 */
-  base: LoadedPlugin | null;
   confirm: boolean;
+  /** 取得したときに入っていた、同じ名前のプラグイン。確認に示す。 */
+  replaces: LoadedPlugin | null;
 }
 
 function publicSource(source: Stage["source"]): PluginGitSource;
@@ -175,8 +175,14 @@ async function readJson(file: string, label: string): Promise<unknown> {
   }
 }
 
-/** プラグインのディレクトリーから、2 つの宣言を読んで確かめる。 */
-export async function inspectPlugin(directory: string): Promise<{
+/**
+ * プラグインのディレクトリーから、2 つの宣言を読んで確かめる。
+ * requireDeclarations が false なら、claude が動かすものの宣言を読めなくても断らず、ないものとして返す。
+ */
+export async function inspectPlugin(
+  directory: string,
+  { requireDeclarations = true } = {},
+): Promise<{
   disclosure: PluginDisclosure;
   manifest: PluginManifest;
   /** 起動の前にインストールかビルドが要るかを決める、起動するもの。 */
@@ -216,7 +222,10 @@ export async function inspectPlugin(directory: string): Promise<{
       `.tako-plugin/plugin.json が正しくありません: ${validation.errors.join("、")}`,
     );
   const { manifest } = validation;
-  const declared = await readClaudeDeclarations(root, claude);
+  const declared = await readClaudeDeclarations(root, claude).catch((error) => {
+    if (requireDeclarations) throw error;
+    return { mcp: [], automatic: [] };
+  });
   const mcp = declared.mcp.map(({ line }) => line);
   const { automatic } = declared;
   if (
@@ -338,6 +347,12 @@ export class PluginManager {
     try {
       const { disclosure, manifest } = await inspectPlugin(
         configured.source.path,
+        {
+          // 照合する記録のない設定では、読めない宣言でプラグインを止めない
+          requireDeclarations:
+            configured.approved.mcp !== undefined ||
+            configured.approved.automatic !== undefined,
+        },
       );
       if (disclosure.name !== configured.name)
         return {
@@ -388,16 +403,18 @@ export class PluginManager {
     { reuseRunning = true } = {},
   ): PluginProcess | null {
     if (!manifest.server) return null;
+    const { cwd, args } = placeCommand(
+      manifest.server.command,
+      manifest.server.args ?? [],
+      disclosure.path,
+      this.#options.runDirectory,
+    );
     return new PluginProcess({
       name,
-      directory: commandDirectory(
-        manifest.server.command,
-        manifest.server.args ?? [],
-        disclosure.path,
-        this.#options.runDirectory,
-      ),
+      directory: cwd,
+      pluginRoot: disclosure.path,
       command: manifest.server.command,
-      args: manifest.server.args ?? [],
+      args,
       runtimeFile: path.join(this.#options.runDirectory, `${name}.json`),
       dataDirectory: this.#dataDirectory(name, manifest),
       timings: this.#options.timings,
@@ -875,7 +892,7 @@ export class PluginManager {
           path: directory,
         },
         disclosure,
-        base,
+        replaces: base ?? this.#plugins.get(disclosure.name) ?? null,
         confirm:
           base === null ||
           base.configured.source.kind !== "git" ||
@@ -892,7 +909,7 @@ export class PluginManager {
   }
 
   #describeStage(stage: Stage): StagedPlugin {
-    const current = this.#plugins.get(stage.disclosure.name);
+    const current = stage.replaces;
     return {
       stageId: stage.id,
       source: publicSource(stage.source),
@@ -940,14 +957,12 @@ export class PluginManager {
             RPC_ERROR.conflict,
             "ビルドで宣言が変わり、確認した内容と違います",
           );
-        // 更新の間に外したか入れ直したプラグインを、元に戻さない
-        if (
-          stage.base &&
-          this.#plugins.get(name)?.configured !== stage.base.configured
-        )
+        // 確認に示していないプラグインを置き換えず、外したプラグインを元に戻さない
+        const base = stage.replaces?.configured;
+        if (this.#plugins.get(name)?.configured !== base)
           throw new CommandError(
             RPC_ERROR.conflict,
-            `更新の間に ${name} が変わりました。もう一度やり直してください`,
+            `取得のあとで ${name} が変わりました。もう一度やり直してください`,
           );
         await this.#replace(
           {
@@ -957,7 +972,12 @@ export class PluginManager {
           },
           disclosure,
           manifest,
-          { restore: true, keepEvents: !stage.confirm },
+          {
+            restore: true,
+            keepEvents:
+              base?.source.kind === "git" &&
+              base.source.url === stage.source.url,
+          },
         );
         return name;
       } catch (error) {

@@ -31,17 +31,44 @@ export interface GitSource {
   marketplace: boolean;
 }
 
-/** npx の引数から、動かすパッケージの指定を読む。 */
+/** npx の引数から、動かすパッケージの指定を読む。最初の位置引数からあとは、動かすものへの引数。 */
 function npxPackages(args: readonly string[]): string[] {
   const packages: string[] = [];
-  for (const [index, arg] of args.entries()) {
-    const inline = /^(?:--package|-p)=(.+)$/.exec(arg)?.[1];
+  let first: string | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? "";
     const next = args[index + 1];
+    const inline = /^(?:--package|-p)=(.+)$/.exec(arg)?.[1];
     if (inline) packages.push(inline);
-    else if ((arg === "--package" || arg === "-p") && next) packages.push(next);
+    else if (arg === "--package" || arg === "-p") {
+      if (next) packages.push(next);
+      index += 1;
+    } else if (arg === "--call" || arg === "-c") index += 1;
+    else if (arg === "--" || !arg.startsWith("-")) {
+      first = arg === "--" ? next : arg;
+      break;
+    }
   }
-  const first = args.find((arg) => !arg.startsWith("-"));
   return packages.length > 0 ? packages : first ? [first] : [];
+}
+
+/** packages に、プラグイン自身のパッケージがあるか。 */
+function includesOwnPackage(
+  directory: string,
+  packages: readonly string[],
+): boolean {
+  let own: unknown;
+  try {
+    own = JSON.parse(
+      readFileSync(path.join(directory, "package.json"), "utf8"),
+    )?.name;
+  } catch {
+    return false;
+  }
+  return (
+    typeof own === "string" &&
+    packages.some((spec) => spec === own || spec.startsWith(`${own}@`))
+  );
 }
 
 /**
@@ -56,19 +83,7 @@ export function publishedPackages(
   if (command !== "npx") return null;
   const packages = npxPackages(args);
   if (packages.length === 0) return null;
-  let own: unknown;
-  try {
-    own = JSON.parse(
-      readFileSync(path.join(directory, "package.json"), "utf8"),
-    )?.name;
-  } catch {
-    own = undefined;
-  }
-  if (
-    typeof own === "string" &&
-    packages.some((spec) => spec === own || spec.startsWith(`${own}@`))
-  )
-    return packages;
+  if (includesOwnPackage(directory, packages)) return packages;
   const local = args.some(
     (arg) =>
       arg.includes("CLAUDE_PLUGIN_ROOT") ||
@@ -81,16 +96,25 @@ export function publishedPackages(
 }
 
 /**
- * プラグインのコマンドを動かす場所。
+ * プラグインのコマンドを動かす場所と引数。
  * npx は、動かす場所の package.json が同じ名前と版だと、公開版でなく手元のパッケージを使って失敗する。
+ * そのため、プラグイン自身のパッケージは外で動かし、プラグインのファイルを指す `./` の引数を絶対パスにする。
  */
-export function commandDirectory(
+export function placeCommand(
   command: string,
   args: readonly string[],
   directory: string,
   npxDirectory: string,
-): string {
-  return publishedPackages(directory, command, args) ? npxDirectory : directory;
+): { cwd: string; args: string[] } {
+  if (command !== "npx" || !includesOwnPackage(directory, npxPackages(args)))
+    return { cwd: directory, args: [...args] };
+  return {
+    cwd: npxDirectory,
+    args: args.map((arg) => {
+      const file = path.resolve(directory, arg);
+      return /^\.{1,2}[\\/]/.test(arg) && existsSync(file) ? file : arg;
+    }),
+  };
 }
 
 export interface GitCheckout {
@@ -438,7 +462,14 @@ export async function installCommands(
   );
   const downloads = new Map<string, string[]>();
   for (const packages of published)
-    if (packages?.every((spec) => PACKAGE_PATTERN.test(spec)))
+    if (packages) {
+      if (
+        process.platform === "win32" &&
+        !packages.every((spec) => PACKAGE_PATTERN.test(spec))
+      )
+        throw invalid(
+          `npx のパッケージの版を 1 つに決めてください: ${packages.join(" ")}`,
+        );
       downloads.set(packages.join(" "), [
         "npx",
         "-y",
@@ -446,6 +477,7 @@ export async function installCommands(
         "-c",
         "exit",
       ]);
+    }
   return [
     ...downloads.values(),
     ...(usesFiles || published.includes(null)

@@ -42,6 +42,14 @@ function environment(value: unknown, label: string): string[] {
   return Object.entries(value).map(([name, item]) => `${name}=${String(item)}`);
 }
 
+function headers(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!isRecord(value)) throw unreadable("mcpServers");
+  return Object.entries(value).map(
+    ([name, item]) => `${name}: ${String(item)}`,
+  );
+}
+
 /** 既定のファイルと、plugin.json のキーの宣言を集める。キーには、パス、中身、その配列を書ける。 */
 async function sources(
   directory: string,
@@ -67,9 +75,27 @@ async function sources(
   const found = await read(defaultFile, true);
   if (declared === undefined || declared === null) return found;
   for (const item of Array.isArray(declared) ? declared : [declared])
-    if (typeof item === "string") found.push(...(await read(item, false)));
+    if (item === undefined || item === null) continue;
+    else if (typeof item === "string") found.push(...(await read(item, false)));
     else found.push(item);
   return found;
+}
+
+/** 包みの中身を取り出す。包みの隣に別の宣言があれば、見落とさないよう断る。 */
+function unwrap(
+  value: unknown,
+  key: string,
+  label: string,
+): Record<string, unknown> {
+  if (!isRecord(value)) throw unreadable(label);
+  if (!(key in value)) return value;
+  const { [key]: inner, ...rest } = value;
+  if (
+    !isRecord(inner) ||
+    Object.values(rest).some((item) => typeof item === "object")
+  )
+    throw unreadable(label);
+  return inner;
 }
 
 /** `{ [key]: 名前ごとの宣言 }` か、名前ごとの宣言そのものを読む。 */
@@ -78,9 +104,7 @@ function entries(
   key: string,
   label: string,
 ): Array<[string, Record<string, unknown>]> {
-  const map = isRecord(value) && key in value ? value[key] : value;
-  if (!isRecord(map)) throw unreadable(label);
-  return Object.entries(map).map(([name, item]) => {
+  return Object.entries(unwrap(value, key, label)).map(([name, item]) => {
     if (!isRecord(item)) throw unreadable(label);
     return [name, item];
   });
@@ -88,29 +112,29 @@ function entries(
 
 function hookCommands(value: unknown): string[][] {
   const label = "hooks";
-  const events = isRecord(value) && "hooks" in value ? value.hooks : value;
-  if (!isRecord(events)) throw unreadable(label);
-  return Object.entries(events).flatMap(([event, groups]) => {
-    // hooks のファイルには説明も書ける
-    if (!Array.isArray(groups)) {
-      if (typeof groups === "string") return [];
-      throw unreadable(label);
-    }
-    return groups.flatMap((group: unknown) => {
-      if (!isRecord(group) || !Array.isArray(group.hooks))
+  return Object.entries(unwrap(value, "hooks", label)).flatMap(
+    ([event, groups]) => {
+      // hooks のファイルには説明も書ける
+      if (!Array.isArray(groups)) {
+        if (typeof groups === "string") return [];
         throw unreadable(label);
-      const name =
-        typeof group.matcher === "string" && group.matcher !== ""
-          ? `${event}(${group.matcher})`
-          : event;
-      return group.hooks.map((hook: unknown) => {
-        if (!isRecord(hook)) throw unreadable(label);
-        return hook.type === "command" && typeof hook.command === "string"
-          ? [name, hook.command, ...strings(hook.args, label)]
-          : [name, JSON.stringify(hook)];
+      }
+      return groups.flatMap((group: unknown) => {
+        if (!isRecord(group) || !Array.isArray(group.hooks))
+          throw unreadable(label);
+        const name =
+          typeof group.matcher === "string" && group.matcher !== ""
+            ? `${event}(${group.matcher})`
+            : event;
+        return group.hooks.map((hook: unknown) => {
+          if (!isRecord(hook)) throw unreadable(label);
+          return hook.type === "command" && typeof hook.command === "string"
+            ? [name, hook.command, ...strings(hook.args, label)]
+            : [name, JSON.stringify(hook)];
+        });
       });
-    });
-  });
+    },
+  );
 }
 
 /** `.claude-plugin/plugin.json` と既定のファイルから、claude が自動で動かすものを集める。変数は展開しない。 */
@@ -132,6 +156,10 @@ export async function readClaudeDeclarations(
   ))
     for (const [, server] of entries(source, "mcpServers", "mcpServers")) {
       const args = strings(server.args, "mcpServers");
+      const remote = server.type !== undefined && server.type !== "stdio";
+      // どちらで動くかを決められない宣言は、片方だけを示さずに断る
+      if (server.command !== undefined && (remote || server.url !== undefined))
+        throw unreadable("mcpServers");
       if (typeof server.command === "string")
         mcp.push({
           line: [
@@ -146,6 +174,7 @@ export async function readClaudeDeclarations(
         mcp.push({
           line: [
             server.url,
+            ...headers(server.headers),
             ...(typeof server.headersHelper === "string"
               ? [`headersHelper=${server.headersHelper}`]
               : []),
@@ -182,7 +211,7 @@ export async function readClaudeDeclarations(
   for (const source of await sources(
     directory,
     "monitors/monitors.json",
-    experimental.monitors ?? manifest.monitors,
+    [manifest.monitors, experimental.monitors].flat(),
     "monitors",
   ))
     for (const monitor of Array.isArray(source) ? source : [source]) {

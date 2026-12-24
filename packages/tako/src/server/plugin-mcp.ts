@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { RPC_ERROR } from "../shared/rpc-contract.js";
 import { CommandError } from "./command-error.js";
-import { commandDirectory } from "./plugin-source.js";
+import { placeCommand } from "./plugin-source.js";
 
 /** MCP Apps の画面の HTML の MIME。 */
 export const APP_MIME_TYPE = "text/html;profile=mcp-app";
@@ -156,7 +156,7 @@ export class PluginMcp {
         throw unavailable(
           `.mcp.json に stdio の tako-${this.#name} がありません`,
         );
-      const cwd = commandDirectory(
+      const { cwd, args } = placeCommand(
         config.command,
         config.args,
         this.#directory,
@@ -166,7 +166,7 @@ export class PluginMcp {
       const client = new Client({ name: "tako", version: "1" });
       const transport = new StdioClientTransport({
         command: config.command,
-        args: config.args,
+        args,
         cwd,
         env: {
           ...baseEnvironment(this.#directory),

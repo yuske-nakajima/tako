@@ -152,6 +152,7 @@ describe("PluginProcess", () => {
   function processFor(directory: string, home: string, timings = FAST) {
     const log = vi.fn();
     const plugin = new PluginProcess({
+      pluginRoot: "/srv/plugin",
       name: "minimal",
       directory,
       command: "node",
@@ -565,6 +566,7 @@ describe("レビューで見つけた抜け", () => {
     await mkdir(path.join(home, "data"), { recursive: true });
     await writeFile(path.join(home, "data", "minimal"), "not a directory");
     const plugin = new PluginProcess({
+      pluginRoot: "/srv/plugin",
       name: "minimal",
       directory: await copyPlugin(),
       command: "node",
@@ -598,6 +600,7 @@ describe("3 回目のレビューで見つけた抜け", () => {
     const home = await temporary();
     const directory = await copyPlugin();
     const plugin = new PluginProcess({
+      pluginRoot: "/srv/plugin",
       name: "minimal",
       directory,
       command: "sh",
@@ -621,6 +624,7 @@ describe("3 回目のレビューで見つけた抜け", () => {
     const home = await temporary();
     const directory = await copyPlugin();
     const plugin = new PluginProcess({
+      pluginRoot: "/srv/plugin",
       name: "minimal",
       directory,
       command: "sh",
@@ -646,6 +650,7 @@ describe("3 回目のレビューで見つけた抜け", () => {
     const home = await temporary();
     const directory = await copyPlugin();
     const plugin = new PluginProcess({
+      pluginRoot: "/srv/plugin",
       name: "minimal",
       directory,
       command: "sh",
