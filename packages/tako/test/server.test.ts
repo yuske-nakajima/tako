@@ -691,6 +691,7 @@ describe("プラグインの操作", () => {
       command: ["node", "server.mjs"],
       access: "read",
       events: [],
+      mcp: [["node", ["$", "{CLAUDE_PLUGIN_ROOT}/mcp.mjs"].join("")]],
       renderers: [{ tool: "Bash", command: "echo", path: "/render" }],
     });
     await rpcCall(
@@ -702,6 +703,7 @@ describe("プラグインの操作", () => {
           command: ["node", "server.mjs"],
           access: "read",
           events: [],
+          mcp: [["node", ["$", "{CLAUDE_PLUGIN_ROOT}/mcp.mjs"].join("")]],
           renderers: [{ tool: "Bash", command: "echo", path: "/render" }],
         },
       },
@@ -831,6 +833,7 @@ describe("プラグインの操作", () => {
             command: ["node", "server.mjs"],
             access: "write",
             events: [],
+            mcp: [["node", ["$", "{CLAUDE_PLUGIN_ROOT}/mcp.mjs"].join("")]],
             renderers: [{ tool: "Bash", command: "echo", path: "/render" }],
           },
         },

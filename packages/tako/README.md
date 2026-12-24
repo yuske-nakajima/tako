@@ -74,10 +74,10 @@ tako passes the plugins you add to every session it starts, and runs each plugin
 
 | Command | Description |
 | --- | --- |
-| `tako plugin add <url>` | Fetch a plugin with `git clone` and add it. tako first shows where it comes from, the commands it will run to install and start it, whether the plugin writes, the session events it receives, and the tool and command output it draws, and asks you to confirm. Without a version, tako picks the newest tag such as `v1.2.0`, or the default branch if there is none. Add `#<tag, branch, or commit>` to the URL to choose one. Outside a terminal, add `--yes` after checking what it shows |
+| `tako plugin add <url>` | Fetch a plugin with `git clone` and add it. tako first shows where it comes from, the commands it will run to install it, start it, and run its MCP servers, whether the plugin writes, the session events it receives, and the tool and command output it draws, and asks you to confirm. Without a version, tako picks the newest tag such as `v1.2.0`, or the default branch if there is none. Add `#<tag, branch, or commit>` to the URL to choose one. Outside a terminal, add `--yes` after checking what it shows |
 | `tako plugin add <name>` | Add a plugin from [tako's list](https://github.com/yuske-nakajima/tako/blob/main/.claude-plugin/marketplace.json) by name |
-| `tako plugin update [<name>]` | Update one plugin added from git, or all of them. If the new version runs other commands, starts to write, or receives or draws more, tako asks you first |
-| `tako plugin link <path>` | Add the plugin in a local directory. tako first shows the command it will run, whether the plugin writes, the session events it receives, and the tool and command output it draws, and asks you to confirm. Outside a terminal, add `--yes` after checking them |
+| `tako plugin update [<name>]` | Update one plugin added from git, or all of them. If the new version comes from another repository, runs other commands, starts to write, or receives or draws more, tako asks you first |
+| `tako plugin link <path>` | Add the plugin in a local directory. tako first shows the commands it will run, whether the plugin writes, the session events it receives, and the tool and command output it draws, and asks you to confirm. Outside a terminal, add `--yes` after checking them |
 | `tako plugin list` | Show the plugins you added and the state of their servers |
 | `tako plugin remove <name>` | Remove a plugin. In a terminal, tako then asks whether to delete its data in `~/.tako/data/<name>/` too; otherwise the data stays |
 
@@ -87,7 +87,7 @@ To fetch a private repository, tako uses your git credentials. It does not accep
 A plugin that does not run from npm with `npx` is installed and built on your computer, with pnpm if it has a `pnpm-lock.yaml` and with npm otherwise.
 The version you have keeps running until the new one is built. If the build fails, or the new version's server does not start, tako keeps or goes back to the version you had.
 A plugin added while sessions are running is added to them too. A removed plugin, or one added again from another directory, keeps its old copy in running sessions until you close or resume them.
-If the command, writing, events, or drawn output in a plugin's declaration change after you confirmed them, tako does not load it until you add it again.
+If the commands, writing, events, or drawn output in a plugin's declaration change after you confirmed them, tako does not load it until you add it again.
 If a plugin's server stops within 30 seconds of starting, tako starts it again up to 3 times and then stops it; `tako plugin list` shows why.
 
 The pages a plugin declares in `views` are listed under "Plugin views" in the sidebar. Choose one to open it in the pane on the right. You can open several as tabs, reorder them, and change the pane's width; the browser keeps the layout. In a narrow window, the pane goes below the conversation.

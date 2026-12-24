@@ -1,4 +1,5 @@
-import { readFile, rename } from "node:fs/promises";
+import { readdir, readFile, rename } from "node:fs/promises";
+import path from "node:path";
 import { z } from "zod";
 import {
   pluginEventKindSchema,
@@ -11,6 +12,8 @@ import { writeJsonFile } from "./session-store.js";
 export const pluginApprovalSchema = z.object({
   /** 起動するコマンドと引数。サーバーを持たないプラグインは null。 */
   command: z.array(z.string()).nullable(),
+  /** MCP のサーバーのコマンド。記録のない設定では照合しない。 */
+  mcp: z.array(z.array(z.string())).optional(),
   access: z.enum(["read", "write"]),
   events: z.array(pluginEventKindSchema),
   /** 描く出力。記録のない設定は、何も描かないと確認したものとして読む。 */
@@ -72,6 +75,13 @@ export async function readPluginConfig(
   await rename(file, broken);
   logError(new Error(`プラグインの設定を読めないので、${broken} に移しました`));
   return { plugins: [] };
+}
+
+/** 読めずに移した設定が残っているか。利用者が戻すかもしれない。 */
+export async function hasBrokenConfig(file: string): Promise<boolean> {
+  const names = await readdir(path.dirname(file)).catch(() => []);
+  const prefix = `${path.basename(file)}.broken-`;
+  return names.some((name) => name.startsWith(prefix));
 }
 
 export function writePluginConfig(

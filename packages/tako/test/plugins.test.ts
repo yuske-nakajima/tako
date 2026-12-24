@@ -45,6 +45,8 @@ async function temporary(): Promise<string> {
 
 /** fixtures の例を写し、宣言とサーバーを書き換えられるようにする。 */
 /** 例のプラグインの宣言の renderers。 */
+/** 例のプラグインの MCP のサーバー。 */
+const MCP = [["node", ["$", "{CLAUDE_PLUGIN_ROOT}/mcp.mjs"].join("")]];
 const RENDERERS = [{ tool: "Bash", command: "echo", path: "/render" }];
 
 async function copyPlugin(
@@ -95,6 +97,7 @@ describe("inspectPlugin", () => {
       command: ["node", "server.mjs"],
       access: "read",
       events: [],
+      mcp: MCP,
       renderers: RENDERERS,
     });
   });
@@ -283,6 +286,7 @@ describe("PluginManager", () => {
         command: ["node", "server.mjs"],
         access: "read",
         events: [],
+        mcp: MCP,
         renderers: RENDERERS,
       }),
     ).toBe("minimal");
@@ -314,6 +318,7 @@ describe("PluginManager", () => {
             command: ["node", "server.mjs"],
             access: "read",
             events: [],
+            mcp: MCP,
             renderers: RENDERERS,
           },
         },
@@ -337,6 +342,7 @@ describe("PluginManager", () => {
       command: ["node", "server.mjs"],
       access: "read",
       events: [],
+      mcp: MCP,
       renderers: RENDERERS,
     });
     expect(manager.list()[0]).toMatchObject({
@@ -403,6 +409,7 @@ describe("PluginManager", () => {
     );
     await first.manager.link(directory, {
       ...approval,
+      mcp: MCP,
       renderers: RENDERERS,
     });
     await writeFile(
@@ -428,6 +435,7 @@ describe("PluginManager", () => {
       command: ["node", "server.mjs"],
       access: "read",
       events: [],
+      mcp: MCP,
       renderers: RENDERERS,
     });
     await writeFile(
@@ -481,6 +489,7 @@ describe("レビューで見つけた抜け", () => {
     command: ["node", "server.mjs"],
     access: "read" as const,
     events: [],
+    mcp: MCP,
     renderers: RENDERERS,
   };
 
@@ -572,6 +581,7 @@ describe("3 回目のレビューで見つけた抜け", () => {
     command: ["node", "server.mjs"],
     access: "read" as const,
     events: [],
+    mcp: MCP,
     renderers: RENDERERS,
   };
 
@@ -755,6 +765,7 @@ describe("MCP Apps のツール", () => {
       command: ["node", "server.mjs"],
       access,
       events: [],
+      mcp: MCP,
       renderers: access === "read" ? RENDERERS : [],
     });
     return Object.assign(manager, { directory });

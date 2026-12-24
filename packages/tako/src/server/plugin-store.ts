@@ -38,16 +38,23 @@ export class PluginStore {
     this.#abort.abort();
   }
 
-  /** 確認を待っていた取得と、used にない版を消す。終わるまで、新しい取得を待たせる。 */
+  /**
+   * 確認を待っていた取得と、used にない版を消す。終わるまで、新しい取得を待たせる。
+   * keepVersions が true になれば、版は消さない。
+   */
   sweep(
     used: readonly string[],
+    keepVersions: Promise<boolean>,
     logError: (error: unknown) => void,
   ): Promise<void> {
-    this.#ready = this.#sweep(new Set(used)).catch(logError);
+    this.#ready = this.#sweep(used, keepVersions).catch(logError);
     return this.#ready;
   }
 
-  async #sweep(used: ReadonlySet<string>): Promise<void> {
+  async #sweep(
+    paths: readonly string[],
+    keepVersions: Promise<boolean>,
+  ): Promise<void> {
     let root: string;
     try {
       root = await realpath(this.#directory);
@@ -55,6 +62,11 @@ export class PluginStore {
       return;
     }
     await removeTree(path.join(root, STAGING));
+    if (await keepVersions) return;
+    // 置き場所を移してリンクにしたときも、同じ場所とわかるようにする
+    const used = new Set(
+      await Promise.all(paths.map((item) => realpath(item).catch(() => item))),
+    );
     for (const plugin of await readdir(root, { withFileTypes: true })) {
       if (!plugin.isDirectory()) continue;
       const parent = path.join(root, plugin.name);

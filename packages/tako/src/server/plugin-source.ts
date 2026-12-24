@@ -15,6 +15,8 @@ export const MARKETPLACE_URL =
 const MARKETPLACE_TIMEOUT_MS = 15_000;
 const GIT_TIMEOUT_MS = 120_000;
 const INSTALL_TIMEOUT_MS = 600_000;
+/** コマンドが終わってから、残りの出力を待つ時間。 */
+const OUTPUT_GRACE_MS = 1_000;
 const STDOUT_LIMIT = 4 * 1024 * 1024;
 /** 失敗の理由に添える出力の行数。 */
 const ERROR_LINES = 10;
@@ -26,6 +28,18 @@ export interface GitSource {
   ref: string | null;
   /** 一覧から名前で選んだ。更新のたびに一覧を読み直す。 */
   marketplace: boolean;
+}
+
+/**
+ * プラグインのコマンドを動かす場所。
+ * npx は、動かす場所の package.json が同じ名前と版だと、公開版でなく手元のパッケージを使って失敗する。
+ */
+export function commandDirectory(
+  command: string,
+  directory: string,
+  npxDirectory: string,
+): string {
+  return command === "npx" ? npxDirectory : directory;
 }
 
 export interface GitCheckout {
@@ -91,9 +105,11 @@ export function parseGitSource(text: string): GitSource {
   return { url, ref, marketplace: false };
 }
 
+const FULL_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 const remoteSchema = {
   ref: z.string().optional(),
-  sha: z.string().optional(),
+  sha: z.string().regex(FULL_COMMIT).optional(),
 };
 const marketplaceSourceSchema = z.discriminatedUnion("source", [
   z.object({
@@ -201,15 +217,24 @@ function run(
     let stdout = "";
     let tail = "";
     let stopped: string | null = null;
-    const stop = (reason: string) => {
-      stopped ??= reason;
-      if (windows || child.pid === undefined) child.kill("SIGKILL");
+    const killTree = () => {
+      if (child.pid === undefined) return;
+      if (windows)
+        // shell を通すと cmd.exe の下で動くので、木ごと止める
+        spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+          stdio: "ignore",
+          windowsHide: true,
+        }).once("error", () => child.kill("SIGKILL"));
       else
         try {
           process.kill(-child.pid, "SIGKILL");
         } catch {
           // グループが空になっていれば送る相手がない
         }
+    };
+    const stop = (reason: string) => {
+      stopped ??= reason;
+      killTree();
     };
     const onAbort = () => stop("をやめました");
     options.signal.addEventListener("abort", onAbort, { once: true });
@@ -225,15 +250,20 @@ function run(
       remember(chunk);
     });
     child.stderr.setEncoding("utf8").on("data", remember);
+    let grace: NodeJS.Timeout | undefined;
     const finish = () => {
       clearTimeout(timer);
+      clearTimeout(grace);
       options.signal.removeEventListener("abort", onAbort);
     };
     child.once("error", (error) => {
       finish();
       reject(failed(`${command} を起動できません: ${error.message}`));
     });
-    child.once("close", (code) => {
+    let settled = false;
+    const settle = (code: number | null) => {
+      if (settled) return;
+      settled = true;
       finish();
       if (stopped !== null) reject(failed(`${options.label}${stopped}`));
       else if (code === 0) resolve(stdout);
@@ -241,6 +271,16 @@ function run(
         const lines = plain(tail).trim().split("\n").slice(-ERROR_LINES);
         reject(failed(`${options.label}に失敗しました\n${lines.join("\n")}`));
       }
+    };
+    child.once("close", settle);
+    // 裏に残ったプロセスが出力を開いたままだと close が来ないので、残りを止めて終える
+    child.once("exit", (code) => {
+      grace = setTimeout(() => {
+        killTree();
+        child.stdout.destroy();
+        child.stderr.destroy();
+        settle(code);
+      }, OUTPUT_GRACE_MS);
     });
   });
 }
@@ -276,7 +316,17 @@ export async function cloneSource(
       signal,
     });
   await git(
-    ["clone", "--quiet", "--no-checkout", "--", source.url, directory],
+    // 利用者の設定で remote の名前が変わると、ブランチを引けない
+    [
+      "clone",
+      "--quiet",
+      "--no-checkout",
+      "--origin",
+      "origin",
+      "--",
+      source.url,
+      directory,
+    ],
     path.dirname(directory),
   );
   const lines = async (args: string[]) =>
@@ -291,13 +341,17 @@ export async function cloneSource(
         .map((name) => name.slice("refs/tags/".length)),
     );
     target = tag === null ? "HEAD" : `refs/tags/${tag}`;
+  } else if (FULL_COMMIT.test(ref)) {
+    // 同じ名前のタグやブランチがあっても、コミットを選ぶ
+    target = ref;
   } else if (refs.has(`refs/tags/${ref}`)) target = `refs/tags/${ref}`;
   else if (refs.has(`refs/remotes/origin/${ref}`))
     target = `refs/remotes/origin/${ref}`;
   else if (/^[0-9a-f]{7,64}$/.test(ref)) target = ref;
   else throw invalid(`${source.url} に ${ref} がありません`);
   const [commit] = await lines(["rev-parse", "--verify", `${target}^{commit}`]);
-  if (!commit) throw failed(`${source.url} のコミットを読めません`);
+  if (!commit || (ref !== null && FULL_COMMIT.test(ref) && commit !== ref))
+    throw failed(`${source.url} のコミットを読めません`);
   await git(["checkout", "--quiet", "--detach", commit]);
   return {
     commit,

@@ -1,9 +1,10 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { RPC_ERROR } from "../shared/rpc-contract.js";
 import { CommandError } from "./command-error.js";
+import { commandDirectory } from "./plugin-source.js";
 
 /** MCP Apps の画面の HTML の MIME。 */
 export const APP_MIME_TYPE = "text/html;profile=mcp-app";
@@ -93,6 +94,48 @@ export async function readMcpConfig(
   };
 }
 
+/**
+ * プラグインが宣言する、すべての stdio の MCP のサーバーのコマンド。claude はどれも起動する。
+ * 宣言は `.mcp.json` と、`.claude-plugin/plugin.json` の mcpServers に書ける。変数は展開せず、書いたまま返す。
+ */
+export async function readMcpCommands(
+  directory: string,
+  claudeManifest: unknown,
+): Promise<string[][]> {
+  const inline = isRecord(claudeManifest) ? claudeManifest.mcpServers : null;
+  const commands = new Map<string, string[]>();
+  for (const source of [
+    ".mcp.json",
+    ...(Array.isArray(inline) ? inline : [inline]),
+  ]) {
+    let declared: unknown = source;
+    if (typeof source === "string")
+      try {
+        declared = JSON.parse(
+          await readFile(path.join(directory, source), "utf8"),
+        );
+      } catch {
+        continue;
+      }
+    if (!isRecord(declared)) continue;
+    const servers = isRecord(declared.mcpServers)
+      ? declared.mcpServers
+      : declared;
+    for (const server of Object.values(servers)) {
+      if (!isRecord(server) || typeof server.command !== "string") continue;
+      const env = isRecord(server.env) ? Object.entries(server.env) : [];
+      const args = Array.isArray(server.args) ? server.args : [];
+      const command = [
+        ...env.map(([name, value]) => `${name}=${String(value)}`),
+        server.command,
+        ...args.map(String),
+      ];
+      commands.set(JSON.stringify(command), command);
+    }
+  }
+  return [...commands.values()];
+}
+
 /** Claude Code が MCP のツールの名前を作るときと同じく、使えない文字を `_` にする。 */
 export function normalizeToolName(name: string): string {
   return name.replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -127,6 +170,7 @@ function appToolOf(tool: Record<string, unknown>): AppTool {
 export class PluginMcp {
   readonly #name: string;
   readonly #directory: string;
+  readonly #npxDirectory: string;
   readonly #logError: (error: unknown) => void;
   #client: Promise<Client> | null = null;
   #tools: Promise<Map<string, AppTool>> | null = null;
@@ -135,10 +179,13 @@ export class PluginMcp {
   constructor(options: {
     name: string;
     directory: string;
+    /** npx を動かす場所。 */
+    npxDirectory: string;
     logError: (error: unknown) => void;
   }) {
     this.#name = options.name;
     this.#directory = options.directory;
+    this.#npxDirectory = options.npxDirectory;
     this.#logError = options.logError;
   }
 
@@ -151,11 +198,17 @@ export class PluginMcp {
         throw unavailable(
           `.mcp.json に stdio の tako-${this.#name} がありません`,
         );
+      const cwd = commandDirectory(
+        config.command,
+        this.#directory,
+        this.#npxDirectory,
+      );
+      await mkdir(cwd, { recursive: true });
       const client = new Client({ name: "tako", version: "1" });
       const transport = new StdioClientTransport({
         command: config.command,
         args: config.args,
-        cwd: this.#directory,
+        cwd,
         env: {
           ...baseEnvironment(this.#directory),
           ...config.env,

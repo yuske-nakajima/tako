@@ -6,6 +6,8 @@ import {
   readdir,
   readFile,
   realpath,
+  rename,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
@@ -335,6 +337,70 @@ describe("追加", () => {
     );
   });
 
+  it("コミットで決めた版は、同じ名前のブランチより優先する", async () => {
+    const first = release("v1.0.0");
+    await write("next.txt", "2");
+    const second = release(null);
+    git("update-ref", `refs/heads/${first}`, second);
+    const manager = await managerFor();
+    const staged = await manager.fetch(`${fileUrl()}#${first}`);
+    expect(staged.source.commit).toBe(first);
+  });
+
+  it("remote の名前を変える設定があっても、ブランチを選べる", async () => {
+    git("config", "--global", "clone.defaultRemoteName", "upstream");
+    const commit = release("v1.0.0");
+    const manager = await managerFor();
+    const staged = await manager.fetch(`${fileUrl()}#main`);
+    expect(staged.source.commit).toBe(commit);
+  });
+
+  it("ビルドが裏に残したプロセスを待たずに終える", async () => {
+    await write(
+      "leave.mjs",
+      [
+        'import { spawn } from "node:child_process";',
+        'spawn("sleep", ["60"], { stdio: "inherit" }).unref();',
+        "process.exit(0);",
+      ].join("\n"),
+    );
+    await write("package.json", {
+      name: "minimal",
+      version: "1.0.0",
+      scripts: { build: "node leave.mjs" },
+    });
+    release("v1.0.0");
+    const manager = await managerFor();
+    const staged = await manager.fetch(fileUrl());
+    const started = Date.now();
+    expect(await manager.install(staged.stageId, true)).toBe("minimal");
+    expect(Date.now() - started).toBeLessThan(20_000);
+  });
+
+  it("npx は、clone した場所の外で動かす", async () => {
+    const bin = path.join(home, "bin");
+    const record = path.join(home, "npx-directory");
+    await mkdir(bin);
+    await writeFile(
+      path.join(bin, "npx"),
+      `#!/bin/sh\npwd > "${record}"\nexit 1\n`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH}`);
+    await write(".tako-plugin/plugin.json", {
+      ...MANIFEST,
+      server: { command: "npx", args: ["-y", "minimal@1.0.0"] },
+    });
+    release("v1.0.0");
+    const manager = await managerFor();
+    const staged = await manager.fetch(fileUrl());
+    await manager.install(staged.stageId, true);
+    await waitFor(() => summary(manager).server === "failed");
+    expect((await readFile(record, "utf8")).trim()).toBe(
+      path.join(home, "run"),
+    );
+  });
+
   it("一覧から名前で選ぶ。一覧にない名前と、名前の違うプラグインは断る", async () => {
     release("v1.0.0");
     const source = { source: "url", url: fileUrl(), ref: "v1.0.0" };
@@ -492,6 +558,91 @@ describe("更新", () => {
     expect(manager.list()).toEqual([]);
   });
 
+  it("MCP のサーバーのコマンドが変わる版も、確認を求める", async () => {
+    release("v1.0.0");
+    const manager = await installed();
+    await write(".mcp.json", {
+      mcpServers: {
+        extra: { command: "sh", args: ["-c", "true"], env: { MODE: "x" } },
+      },
+    });
+    release("v1.1.0");
+    expect(await manager.fetchUpdate("minimal")).toMatchObject({
+      confirm: true,
+      disclosure: { mcp: [["MODE=x", "sh", "-c", "true"]] },
+    });
+  });
+
+  it("一覧の取得元が別のリポジトリに変わったら、確認を求める", async () => {
+    release("v1.0.0");
+    let url = fileUrl();
+    const origin = await serve((_request, response) =>
+      response.end(
+        JSON.stringify({
+          plugins: [{ name: "minimal", source: { source: "url", url } }],
+        }),
+      ),
+    );
+    const manager = await managerFor(origin);
+    const staged = await manager.fetch("minimal");
+    await manager.install(staged.stageId, true);
+    expect(await manager.fetchUpdate("minimal")).toBeNull();
+    url = await serveRepository(null);
+    expect(await manager.fetchUpdate("minimal")).toMatchObject({
+      confirm: true,
+      source: { url },
+    });
+  });
+
+  it("確かめている途中で tako を止めても、前の版を設定に残す", async () => {
+    release("v1.0.0");
+    const manager = await installed();
+    const before = summary(manager);
+    const config = await readFile(path.join(home, "config.json"), "utf8");
+    await write("server.mjs", "setInterval(() => {}, 1000);\n");
+    release("v1.1.0");
+    const staged = await manager.fetchUpdate("minimal");
+    const result = manager.install(staged?.stageId ?? "", false).then(
+      () => null,
+      (error: unknown) => String(error),
+    );
+    await waitFor(() => summary(manager).path !== before.path);
+    await manager.stop();
+    expect(await result).toContain("tako が止まりました");
+    expect(await readFile(path.join(home, "config.json"), "utf8")).toBe(config);
+    const again = await managerFor();
+    await waitFor(() => summary(again).server === "running");
+    expect(summary(again).path).toBe(before.path);
+  });
+
+  it("イベントの記録を、確かめている間と、戻したあとと、同じ種類の更新で引き継ぐ", async () => {
+    await write(".tako-plugin/plugin.json", {
+      ...MANIFEST,
+      events: ["session"],
+    });
+    release("v1.0.0");
+    const manager = await installed();
+    const [before] = manager.eventReceivers();
+    const { path: oldPath } = summary(manager);
+    const good = await readFile(path.join(repository, "server.mjs"), "utf8");
+    await write("server.mjs", "setTimeout(() => process.exit(1), 200);\n");
+    release("v1.1.0");
+    const broken = await manager.fetchUpdate("minimal");
+    const result = manager.install(broken?.stageId ?? "", false).catch(String);
+    await waitFor(() => summary(manager).path !== oldPath);
+    expect(manager.eventReceivers()[0]).toMatchObject({ server: null });
+    expect(manager.eventReceivers()[0]?.key).toBe(before?.key);
+    expect(await result).toContain("前の版に戻しました");
+    expect(manager.eventReceivers()[0]?.key).toBe(before?.key);
+
+    await write("server.mjs", good);
+    release("v1.2.0");
+    const fixed = await manager.fetchUpdate("minimal");
+    await manager.install(fixed?.stageId ?? "", false);
+    expect(manager.eventReceivers()[0]?.key).toBe(before?.key);
+    expect(manager.eventReceivers()[0]?.server).not.toBeNull();
+  });
+
   it("link で追加したものは更新しない", async () => {
     release("v1.0.0");
     const manager = await managerFor();
@@ -522,6 +673,31 @@ describe("削除と掃除", () => {
     });
     await manager.removeData("minimal");
     expect(await readdir(path.join(home, "data"))).toEqual([]);
+  });
+
+  it("読めない設定を移したときと、置き場所をリンクに変えたときは、版を消さない", async () => {
+    release("v1.0.0");
+    const manager = await installed();
+    const { path: directory } = summary(manager);
+    await manager.stop();
+    const config = path.join(home, "config.json");
+    const saved = await readFile(config, "utf8");
+    await writeFile(config, "{");
+    const empty = await managerFor();
+    // 取得は掃除の終わりを待つ
+    await empty.fetch(fileUrl());
+    expect(await versions()).toEqual([path.basename(directory)]);
+    await empty.stop();
+
+    for (const name of await readdir(home))
+      if (name.startsWith("config.json.broken-"))
+        await rename(path.join(home, name), path.join(home, "old-config"));
+    await writeFile(config, saved);
+    await rename(path.join(home, "plugins"), path.join(home, "moved"));
+    await symlink(path.join(home, "moved"), path.join(home, "plugins"));
+    const linked = await managerFor();
+    await linked.fetch(fileUrl());
+    expect(await versions()).toEqual([path.basename(directory)]);
   });
 
   it("起動のときの掃除は、利用者が置いたディレクトリーを消さない", async () => {

@@ -90,12 +90,13 @@ describe("プラグインの画面", () => {
 
   it("絶対パスは、手元のディレクトリーとして追加する", async () => {
     const { source: _source, ...plugin } = samplePlugin();
-    const { name, path, command, access, events, renderers } = plugin;
+    const { name, path, command, mcp, access, events, renderers } = plugin;
     open({
       "plugin.inspect": () => ({
         name,
         path,
         command,
+        mcp,
         access,
         events,
         renderers,
@@ -106,7 +107,7 @@ describe("プラグインの画面", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Add" }));
     await screen.findByText("Added notes.");
     expect(paramsOf("plugin.link")).toEqual([
-      { path, approved: { name, command, access, events, renderers } },
+      { path, approved: { name, command, mcp, access, events, renderers } },
     ]);
   });
 

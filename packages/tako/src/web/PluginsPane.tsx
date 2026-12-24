@@ -42,7 +42,7 @@ export function PluginConfirm({
   const update = pending.kind === "staged" && pending.update;
   const disclosure =
     pending.kind === "staged" ? pending.staged.disclosure : pending.disclosure;
-  const { name, command, access, events, renderers } = disclosure;
+  const { name, command, mcp, access, events, renderers } = disclosure;
   const none = t("pluginAdmin.none");
   const replaced = staged?.replaces;
   return (
@@ -65,16 +65,19 @@ export function PluginConfirm({
             </dd>
           </>
         )}
-        {replaced && !update && (
-          <>
-            <dt>{t("pluginAdmin.replaces")}</dt>
-            <dd>
-              {replaced.source.kind === "git"
-                ? replaced.source.url
-                : replaced.path}
-            </dd>
-          </>
-        )}
+        {replaced &&
+          (!update ||
+            (replaced.source.kind === "git" &&
+              replaced.source.url !== staged?.source.url)) && (
+            <>
+              <dt>{t("pluginAdmin.replaces")}</dt>
+              <dd>
+                {replaced.source.kind === "git"
+                  ? replaced.source.url
+                  : replaced.path}
+              </dd>
+            </>
+          )}
         {staged && (
           <>
             <dt>{t("pluginAdmin.install")}</dt>
@@ -83,6 +86,8 @@ export function PluginConfirm({
         )}
         <dt>{t("pluginAdmin.command")}</dt>
         <dd>{command ? commandText(command) : none}</dd>
+        <dt>{t("pluginAdmin.mcp")}</dt>
+        <dd>{mcp.map(commandText).join(", ") || none}</dd>
         <dt>{t("pluginAdmin.access")}</dt>
         <dd>
           {t(access === "write" ? "pluginAdmin.writes" : "pluginAdmin.reads")}
@@ -244,11 +249,11 @@ export function PluginsPane({
     void run(t("pluginAdmin.installing"), async () => {
       setPending(null);
       if (pending.kind === "link") {
-        const { path, name, command, access, events, renderers } =
+        const { path, name, command, mcp, access, events, renderers } =
           pending.disclosure;
         await rpcCall("plugin.link", {
           path,
-          approved: { name, command, access, events, renderers },
+          approved: { name, command, mcp, access, events, renderers },
         });
         setNotice(t("pluginAdmin.added", { name }));
       } else {

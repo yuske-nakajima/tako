@@ -29,7 +29,7 @@ const manifest: PluginManifest = {
 `tako plugin add <git の URL>` は、リポジトリを取得し、宣言が求める内容を示して、利用者の確認のあとに入れます。
 
 - 版には `1.2.0` か `v1.2.0` の形のタグを付けてください。tako はいちばん新しい版を入れ、更新でも選びます。プレリリースは選ばず、この形のタグがなければ既定のブランチを使います
-- `server.command` と、`.mcp.json` の `tako-<name>` のコマンドがどちらも `npx` なら、tako は何もインストールしません。`npx -y <package>@1.2.0` のように版を決めて書いてください。コマンドが変わると、利用者が確認し直します
+- `server.command` と、`.mcp.json` の `tako-<name>` のコマンドがどちらも `npx` なら、tako は何もインストールしません。`npx -y <package>@1.2.0` のように版を決めて書いてください。コマンドが変わると、利用者が確認し直します。tako は `npx` をプラグインのディレクトリーの外で動かします
 - そのほかで `package.json` があるときは、`pnpm-lock.yaml` があれば `pnpm install --frozen-lockfile`、`package-lock.json` か `npm-shrinkwrap.json` があれば `npm ci`、どちらもなければ `npm install` を動かします。続けて、`build` のスクリプトがあれば動かします
 - ビルドで、宣言が求める内容を変えないでください
 

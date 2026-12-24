@@ -404,6 +404,8 @@ export const pluginDisclosureSchema = z.object({
   path: z.string(),
   /** 起動するコマンドと引数。サーバーを持たないプラグインは null。 */
   command: z.array(z.string()).nullable(),
+  /** claude と tako が起動する MCP のサーバーのコマンド。環境変数は `NAME=value` として前に置く。返さない版のサーバーには空とみなす。 */
+  mcp: z.array(z.array(z.string())).default([]),
   access: z.enum(["read", "write"]),
   events: z.array(pluginEventKindSchema),
   /** 出力を描くツールとコマンド。当てはまった出力は、プラグインの画面に渡る。返さない版のサーバーには空とみなす。 */
@@ -724,6 +726,7 @@ export const rpcMethods = {
       approved: z.strictObject({
         name: z.string(),
         command: z.array(z.string()).nullable(),
+        mcp: z.array(z.array(z.string())).default([]),
         access: z.enum(["read", "write"]),
         events: z.array(pluginEventKindSchema),
         renderers: z.array(pluginRendererSchema).default([]),

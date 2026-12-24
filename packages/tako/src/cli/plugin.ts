@@ -74,6 +74,7 @@ export function describeDisclosure(
       ? describeStaged(staged)
       : [`  取得元: ${JSON.stringify(disclosure.path)}`]),
     `  起動するコマンド: ${disclosure.command ? disclosure.command.map(quote).join(" ") : "なし"}`,
+    `  起動する MCP のサーバー: ${disclosure.mcp.length > 0 ? disclosure.mcp.map((command) => command.map(quote).join(" ")).join("、") : "なし"}`,
     `  書き込み: ${disclosure.access === "write" ? "する（書き込みのツールは許可の確認を通る）" : "しない"}`,
     `  受け取るイベント: ${disclosure.events.length > 0 ? disclosure.events.join("、") : "なし"}`,
     `  描く出力（入力と出力がプラグインの画面に渡る）: ${
@@ -236,6 +237,7 @@ export async function runPlugin(
         approved: {
           name: disclosure.name,
           command: disclosure.command,
+          mcp: disclosure.mcp,
           access: disclosure.access,
           events: disclosure.events,
           renderers: disclosure.renderers,

@@ -22,13 +22,20 @@ import {
 import { CommandError } from "./command-error.js";
 import {
   type ConfiguredPlugin,
+  hasBrokenConfig,
   type PluginApproval,
   readPluginConfig,
   writePluginConfig,
 } from "./plugin-config.js";
-import { type AppResource, PluginMcp, readMcpConfig } from "./plugin-mcp.js";
+import {
+  type AppResource,
+  PluginMcp,
+  readMcpCommands,
+  readMcpConfig,
+} from "./plugin-mcp.js";
 import { PluginProcess, type PluginProcessTimings } from "./plugin-process.js";
 import {
+  commandDirectory,
   type GitSource,
   installCommands,
   MARKETPLACE_URL,
@@ -100,6 +107,8 @@ interface LoadedPlugin {
   mcp: PluginMcp | null;
   /** 読み込めない理由。あればセッションに渡さず、サーバーも起動しない。 */
   problem: string | null;
+  /** 渡したイベントの記録を引き継ぐ間は、同じものを使う。 */
+  eventKey: object;
 }
 
 type ConfiguredSource = ConfiguredPlugin["source"];
@@ -129,22 +138,18 @@ function addCommand(source: ConfiguredSource): string {
 }
 
 /** 動かすコマンドが、すべて前に確認したものか。 */
-function installsWithin(
+function commandsWithin(
   commands: readonly string[][],
-  source: ConfiguredSource,
+  approved: readonly string[][],
 ): boolean {
-  const known = new Set(
-    (source.kind === "git" ? source.install : []).map((command) =>
-      JSON.stringify(command),
-    ),
-  );
+  const known = new Set(approved.map((command) => JSON.stringify(command)));
   return commands.every((command) => known.has(JSON.stringify(command)));
 }
 
 /** 示した内容をそのまま確認したものとして残す。 */
 function approvalOf(disclosure: PluginDisclosure): PluginApproval {
-  const { command, access, events, renderers } = disclosure;
-  return { command, access, events, renderers };
+  const { command, mcp, access, events, renderers } = disclosure;
+  return { command, mcp, access, events, renderers };
 }
 
 /** プラグインのサーバーは 127.0.0.1 だけで待ち受ける。 */
@@ -208,6 +213,11 @@ export async function inspectPlugin(directory: string): Promise<{
       `.tako-plugin/plugin.json が正しくありません: ${validation.errors.join("、")}`,
     );
   const { manifest } = validation;
+  const mcp = await readMcpCommands(root, claude);
+  if (mcp.flat().some((part) => /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(part)))
+    throw invalid(
+      "MCP のサーバーのコマンドに、制御文字か、見えない文字があります",
+    );
   return {
     manifest,
     disclosure: {
@@ -216,6 +226,7 @@ export async function inspectPlugin(directory: string): Promise<{
       command: manifest.server
         ? [manifest.server.command, ...(manifest.server.args ?? [])]
         : null,
+      mcp,
       access: manifest.access,
       events: manifest.events ?? [],
       renderers: (manifest.renderers ?? []).map(({ tool, command, path }) => ({
@@ -250,6 +261,8 @@ function covers(
   disclosure: PluginDisclosure,
 ): boolean {
   if (!sameCommand(approved.command, disclosure.command)) return false;
+  if (approved.mcp && !commandsWithin(disclosure.mcp, approved.mcp))
+    return false;
   if (disclosure.access === "write" && approved.access !== "write")
     return false;
   return (
@@ -270,6 +283,8 @@ export class PluginManager {
   readonly #stages = new Map<string, Stage>();
   /** この起動でセッションに渡したかもしれないディレクトリー。 */
   readonly #mayBeUsed = new Set<string>();
+  /** 入れ替えたサーバーが動くかを確かめている間の、前のプラグイン。イベントはこちらの分として残す。 */
+  #verifying: LoadedPlugin | null = null;
   #started = false;
 
   private constructor(options: PluginManagerOptions) {
@@ -298,6 +313,7 @@ export class PluginManager {
           process: null,
           mcp: null,
           problem: `名前が ${disclosure.name} に変わりました。${addCommand(configured.source)} で追加し直してください`,
+          eventKey: {},
         };
       if (!covers(configured.approved, disclosure))
         return {
@@ -306,7 +322,8 @@ export class PluginManager {
           manifest: null,
           process: null,
           mcp: null,
-          problem: `宣言の起動するコマンド、書き込み、イベントの種類、描く出力のどれかが、確認した内容から変わりました。${addCommand(configured.source)} で確認し直してください`,
+          problem: `宣言の起動するコマンド、MCP のサーバー、書き込み、イベントの種類、描く出力のどれかが、確認した内容から変わりました。${addCommand(configured.source)} で確認し直してください`,
+          eventKey: {},
         };
       return {
         configured,
@@ -315,6 +332,7 @@ export class PluginManager {
         process: this.#process(configured.name, disclosure, manifest),
         mcp: this.#mcp(configured.name, disclosure),
         problem: null,
+        eventKey: {},
       };
     } catch (error) {
       return {
@@ -324,6 +342,7 @@ export class PluginManager {
         process: null,
         mcp: null,
         problem: error instanceof Error ? error.message : String(error),
+        eventKey: {},
       };
     }
   }
@@ -337,7 +356,11 @@ export class PluginManager {
     if (!manifest.server) return null;
     return new PluginProcess({
       name,
-      directory: disclosure.path,
+      directory: commandDirectory(
+        manifest.server.command,
+        disclosure.path,
+        this.#options.runDirectory,
+      ),
       command: manifest.server.command,
       args: manifest.server.args ?? [],
       runtimeFile: path.join(this.#options.runDirectory, `${name}.json`),
@@ -358,6 +381,7 @@ export class PluginManager {
     return new PluginMcp({
       name,
       directory: disclosure.path,
+      npxDirectory: this.#options.runDirectory,
       logError: this.#options.logError,
     });
   }
@@ -381,6 +405,7 @@ export class PluginManager {
       [...this.#plugins.values()].map(
         ({ configured }) => configured.source.path,
       ),
+      hasBrokenConfig(this.#options.configFile),
       this.#options.logError,
     );
     for (const plugin of this.#plugins.values())
@@ -390,12 +415,17 @@ export class PluginManager {
   async stop(): Promise<void> {
     this.#started = false;
     this.#store.close();
-    await Promise.all(
-      [...this.#plugins.values()].flatMap((plugin) => [
-        plugin.process?.stop(),
-        plugin.mcp?.close(),
-      ]),
-    );
+    const stopAll = () =>
+      Promise.all(
+        [...this.#plugins.values()].flatMap((plugin) => [
+          plugin.process?.stop(),
+          plugin.mcp?.close(),
+        ]),
+      );
+    await stopAll();
+    // 進んでいる入れ替えが前の版に戻し終わるのを待ち、その間に変わったものも止める
+    await this.#queue.catch(() => {});
+    await stopAll();
   }
 
   #usable(name: string): PluginMcp {
@@ -453,6 +483,7 @@ export class PluginManager {
       path: plugin.disclosure?.path ?? plugin.configured.source.path,
       source: publicSource(plugin.configured.source),
       command: plugin.disclosure?.command ?? null,
+      mcp: plugin.disclosure?.mcp ?? plugin.configured.approved.mcp ?? [],
       access: plugin.disclosure?.access ?? plugin.configured.approved.access,
       events: plugin.disclosure?.events ?? plugin.configured.approved.events,
       server:
@@ -488,7 +519,12 @@ export class PluginManager {
 
   /** 宣言して利用者が確認したイベントの種類を持つ、読み込めたプラグイン。 */
   eventReceivers(): PluginEventReceiver[] {
-    return [...this.#plugins.values()].flatMap((plugin) => {
+    return [...this.#plugins.values()].flatMap((current) => {
+      const verifying = this.#verifying;
+      const plugin =
+        verifying?.configured.name === current.configured.name
+          ? verifying
+          : current;
       const kinds = plugin.manifest?.events ?? [];
       if (plugin.problem !== null || !plugin.process || kinds.length === 0)
         return [];
@@ -496,7 +532,7 @@ export class PluginManager {
       return [
         {
           name: plugin.configured.name,
-          key: plugin,
+          key: plugin.eventKey,
           kinds,
           server: info ? { port: info.port, token: info.token } : null,
         },
@@ -523,7 +559,7 @@ export class PluginManager {
     return (await inspectPlugin(directory)).disclosure;
   }
 
-  /** approved.renderers を省くと、何も描かないと確認したものとして扱う。 */
+  /** 確認した内容の renderers と mcp を省くと、どちらもないと確認したものとして扱う。 */
   link(
     directory: string,
     confirmed: Omit<PluginApproval, "renderers"> & {
@@ -543,6 +579,7 @@ export class PluginManager {
         rendersWithin(approved.renderers, disclosure.renderers);
       if (
         !sameCommand(approved.command, disclosure.command) ||
+        JSON.stringify(approved.mcp ?? []) !== JSON.stringify(disclosure.mcp) ||
         approved.access !== disclosure.access ||
         !sameEvents ||
         !sameRenderers
@@ -571,13 +608,14 @@ export class PluginManager {
 
   /**
    * 設定に書き、同じ名前のプラグインと入れ替える。
-   * restore なら、入れ替えたあとのサーバーが動かないときに前のものへ戻し、例外にする。
+   * restore なら、入れ替えたサーバーが動いてから設定に書き、動かなければ前のものへ戻して例外にする。
+   * keepEvents なら、受け取るイベントの種類が同じとき、渡したイベントの記録を引き継ぐ。
    */
   async #replace(
     configured: ConfiguredPlugin,
     disclosure: PluginDisclosure,
     manifest: PluginManifest,
-    { restore = false } = {},
+    { restore = false, keepEvents = false } = {},
   ): Promise<void> {
     const { name } = configured;
     const before = new Map(this.#plugins);
@@ -587,7 +625,14 @@ export class PluginManager {
       ([other, plugin]) =>
         other !== name && plugin.disclosure?.path === disclosure.path,
     );
-    // 書けなかったときに、動いているものと設定が食い違わないよう、先に書く
+    const eventKey =
+      keepEvents &&
+      previous &&
+      JSON.stringify(previous.manifest?.events ?? []) ===
+        JSON.stringify(manifest.events ?? [])
+        ? previous.eventKey
+        : {};
+    const verify = restore && manifest.server ? previous : undefined;
     const next = new Map(before);
     for (const [other] of renamed) next.delete(other);
     next.set(name, {
@@ -597,8 +642,11 @@ export class PluginManager {
       process: null,
       mcp: null,
       problem: null,
+      eventKey,
     });
-    await this.#save(next);
+    // 書けなかったときに、動いているものと設定が食い違わないよう、先に書く。
+    // 動くかを確かめるときは、途中で tako が落ちても前の版で始まるよう、確かめてから書く
+    if (!verify) await this.#save(next);
 
     await previous?.process?.stop();
     await previous?.mcp?.close();
@@ -616,23 +664,35 @@ export class PluginManager {
       }),
       mcp: this.#mcp(name, disclosure),
       problem: null,
+      eventKey,
     };
     next.set(name, loaded);
-    this.#assign(next);
-    const starting = this.#started
-      ? loaded.process?.start().catch(this.#options.logError)
-      : undefined;
-    this.#options.onChange();
-    if (restore && previous && loaded.process && starting) {
-      await starting;
-      const problem = await this.#startProblem(loaded.process);
-      if (problem !== null) {
-        await this.#restore(before, previous, loaded);
-        throw new CommandError(
-          RPC_ERROR.conflict,
-          `${name} のサーバーが動かないので、前の版に戻しました: ${problem}`,
-        );
+    if (verify && loaded.process) {
+      this.#verifying = verify;
+      try {
+        this.#assign(next);
+        let problem = await this.#startProblem(loaded.process);
+        if (problem === null)
+          problem = await this.#save(next).then(
+            () => null,
+            (error: unknown) => `設定を書けません: ${String(error)}`,
+          );
+        if (problem !== null) {
+          await this.#restore(before, verify, loaded);
+          throw new CommandError(
+            RPC_ERROR.conflict,
+            `${name} の新しい版を使えないので、前の版に戻しました: ${problem}`,
+          );
+        }
+      } finally {
+        this.#verifying = null;
+        this.#options.onChange();
       }
+    } else {
+      this.#assign(next);
+      if (this.#started)
+        void loaded.process?.start().catch(this.#options.logError);
+      this.#options.onChange();
     }
     for (const listener of this.#addListeners) {
       try {
@@ -651,16 +711,19 @@ export class PluginManager {
     }
   }
 
-  /** 起動し直しも含めて、サーバーが動くか止まるまで待つ。動かなければ理由を返す。 */
+  /** サーバーを起動し、起動し直しも含めて、動くか止まるまで待つ。動かなければ理由を返す。 */
   async #startProblem(server: PluginProcess): Promise<string | null> {
+    if (!this.#started) return "tako が止まりました";
+    await server.start();
     const deadline = Date.now() + START_TIMEOUT_MS;
     while (server.state === "starting") {
       if (Date.now() > deadline) return "起動が終わりませんでした";
       await delay(50);
     }
+    if (server.state === "running" || server.state === "external") return null;
     return server.state === "failed"
       ? (server.problem ?? "サーバーが続けて落ちました")
-      : null;
+      : "tako が止まりました";
   }
 
   async #restore(
@@ -670,15 +733,15 @@ export class PluginManager {
   ): Promise<void> {
     await replaced.process?.stop();
     await replaced.mcp?.close();
-    const restored = await this.#load(previous.configured);
+    const restored = {
+      ...(await this.#load(previous.configured)),
+      eventKey: previous.eventKey,
+    };
     const next = new Map(before);
     next.set(previous.configured.name, restored);
     this.#assign(next);
     if (this.#started)
       void restored.process?.start().catch(this.#options.logError);
-    // 設定を書けなくても、動いているものは前の版に戻す
-    await this.#save(next).catch(this.#options.logError);
-    this.#options.onChange();
   }
 
   /** 一覧の名前か git の URL から取得し、入れるのを待たせる。 */
@@ -770,8 +833,10 @@ export class PluginManager {
         base,
         confirm:
           base === null ||
+          base.configured.source.kind !== "git" ||
+          base.configured.source.url !== source.url ||
           !covers(base.configured.approved, disclosure) ||
-          !installsWithin(install, base.configured.source),
+          !commandsWithin(install, base.configured.source.install),
       };
       this.#stages.set(stage.id, stage);
       return stage;
@@ -847,7 +912,7 @@ export class PluginManager {
           },
           disclosure,
           manifest,
-          { restore: true },
+          { restore: true, keepEvents: !stage.confirm },
         );
         return name;
       } catch (error) {

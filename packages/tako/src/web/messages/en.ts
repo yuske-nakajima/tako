@@ -50,6 +50,7 @@ export const en = {
   "pluginAdmin.replaces": "Replaces",
   "pluginAdmin.install": "Commands run to install it",
   "pluginAdmin.command": "Command it runs",
+  "pluginAdmin.mcp": "MCP servers it runs",
   "pluginAdmin.access": "Writing",
   "pluginAdmin.writes": "Writes. Its write tools ask for permission",
   "pluginAdmin.reads": "Does not write",
