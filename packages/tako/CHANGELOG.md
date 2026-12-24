@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0](https://github.com/yuske-nakajima/tako/compare/tako-v0.4.0...tako-v0.5.0) (2026-12-24)
+
+
+### Features
+
+* **tako:** git からプラグインを追加、更新する ([#37](https://github.com/yuske-nakajima/tako/issues/37)) ([402fd27](https://github.com/yuske-nakajima/tako/commit/402fd274c0cce01f1abd62508d7d383687ecdbee))
+* **tako:** セッションのイベントをプラグインのサーバーに渡す ([#35](https://github.com/yuske-nakajima/tako/issues/35)) ([a0e98c0](https://github.com/yuske-nakajima/tako/commit/a0e98c0e0f29399df0d63b0e7e20b057af5bc8bb))
+
 ## [0.4.0](https://github.com/yuske-nakajima/tako/compare/tako-v0.3.0...tako-v0.4.0) (2026-12-24)
 
 
