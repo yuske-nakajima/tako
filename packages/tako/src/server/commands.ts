@@ -267,8 +267,7 @@ export function createCommands(context: CommandContext): Commands {
       context.pointing.answer(requestId, connectionId, { result, reason });
       return { ok: true };
     },
-    "plugin.events": ({ token, sessionId, after }) =>
-      context.pluginEvents.read(token, sessionId, after),
+    "plugin.events": (params) => context.pluginEvents.read(params),
     "plugin.remove": async ({ name }) => ({
       dataDirectory: await plugins.remove(name),
     }),

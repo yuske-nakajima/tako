@@ -9,6 +9,8 @@ import {
   type PluginEvent,
   type PluginEventBody,
   RPC_ERROR,
+  type RpcParams,
+  type RpcResult,
 } from "../shared/rpc-contract.js";
 import { CommandError } from "./command-error.js";
 import { loopbackFetch } from "./loopback-fetch.js";
@@ -18,6 +20,8 @@ import type { PluginEventReceiver } from "./plugins.js";
 export const EVENT_LIMIT = 1000;
 /** 答えずに接続を切られたイベントを、送ってみる回数。 */
 const DROPPED_ATTEMPTS = 3;
+/** 終了のときに、残りを確かめる間隔と、送り直すまでの間隔。 */
+const CLOSE_POLL_MS = 20;
 /** イベントを残しておく、終わったセッションの数。 */
 export const ENDED_SESSION_LIMIT = 50;
 
@@ -81,6 +85,8 @@ export class PluginEventHub {
   /** 終わったセッション。古い順。 */
   readonly #ended = new Set<string>();
   readonly #closing = new AbortController();
+  /** 終了の前に、残りを急いで送っている。 */
+  #flushing = false;
 
   constructor(options: PluginEventHubOptions) {
     this.#options = options;
@@ -197,10 +203,13 @@ export class PluginEventHub {
       const outcome = await this.#post(server, next.event);
       if (this.#closing.signal.aborted) return;
       if (outcome !== "done" && !this.#givenUp(channel, next.event, outcome)) {
-        channel.retry = setTimeout(() => {
-          channel.retry = null;
-          this.#drain(name, channel);
-        }, this.#timings.retryMs);
+        channel.retry = setTimeout(
+          () => {
+            channel.retry = null;
+            this.#drain(name, channel);
+          },
+          this.#flushing ? CLOSE_POLL_MS : this.#timings.retryMs,
+        );
         channel.retry.unref();
         return;
       }
@@ -259,11 +268,12 @@ export class PluginEventHub {
   }
 
   /** @throws トークンが、動いているどのプラグインのものでもないとき */
-  read(
-    token: string,
-    sessionId: string,
-    after: number,
-  ): { events: PluginEvent[]; missed: boolean } {
+  read({
+    token,
+    takoInstanceId,
+    sessionId,
+    after,
+  }: RpcParams<"plugin.events">): RpcResult<"plugin.events"> {
     const given = Buffer.from(token);
     const receiver = this.#sync().find(({ server }) => {
       const expected = Buffer.from(server?.token ?? "");
@@ -275,6 +285,9 @@ export class PluginEventHub {
     });
     if (!receiver)
       throw new CommandError(RPC_ERROR.unauthorized, "Invalid plugin token");
+    // tako の外で動くプラグインは、前の起動の番号で読み直しを求めることがある
+    if (takoInstanceId !== this.#options.takoInstanceId)
+      return { events: [], missed: true };
     const stream = this.#channels.get(receiver.name)?.streams.get(sessionId);
     if (!stream) return { events: [], missed: false };
     const first = stream.events[0]?.seq ?? stream.seq + 1;
@@ -286,13 +299,16 @@ export class PluginEventHub {
 
   /** 残りを送り終えるか、時間が過ぎるまで待って、送るのをやめる。 */
   async close(): Promise<void> {
-    const draining = [...this.#channels.values()].map(
-      (channel) => channel.draining,
-    );
-    await Promise.race([
-      Promise.all(draining),
-      delay(this.#timings.closeMs, undefined, { ref: false }),
-    ]);
+    this.#flushing = true;
+    // 送り直しを待っているプラグインにも、すぐに送る
+    this.wake();
+    const deadline = Date.now() + this.#timings.closeMs;
+    const remaining = () =>
+      [...this.#channels].some(
+        ([name, channel]) =>
+          this.#serverOf(name, channel) && this.#next(channel),
+      );
+    while (remaining() && Date.now() < deadline) await delay(CLOSE_POLL_MS);
     this.#closing.abort();
     for (const { retry } of this.#channels.values())
       if (retry) clearTimeout(retry);

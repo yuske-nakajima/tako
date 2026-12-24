@@ -748,11 +748,12 @@ export const rpcMethods = {
   /**
    * プラグインのサーバーが、番号の飛んだイベントを読み直す。after より後のものを番号の順に返す。
    * token は起動情報のトークンで、そのプラグインに渡したイベントだけを返す。違えば unauthorized。
-   * missed は、求めた範囲にもう残していないイベントがある。
+   * missed は、求めた範囲にもう残していないイベントがある。takoInstanceId がいまの起動と違えば、空の一覧と true を返す。
    */
   "plugin.events": {
     params: z.strictObject({
       token: z.string().min(1),
+      takoInstanceId: z.string().min(1),
       sessionId: z.string().min(1),
       after: z.int().min(0),
     }),

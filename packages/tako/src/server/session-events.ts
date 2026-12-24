@@ -29,6 +29,8 @@ export class SessionEventTracker {
   >();
   /** 終わっていないツールの名前。鍵は呼び出しの識別子。 */
   readonly #tools = new Map<string, string>();
+  /** 中断や切断で途切れた返答の識別子。 */
+  #aborted: unknown = null;
 
   constructor(
     emit: (event: PluginEventBody) => void,
@@ -47,6 +49,14 @@ export class SessionEventTracker {
   end(): void {
     const session = this.#session;
     if (!session) return;
+    this.turnEnded();
+    this.#closeTools();
+    this.#session = null;
+    this.#emit({ kind: "session", event: "ended", ...session });
+  }
+
+  /** 結果が届かないまま終わったツールを閉じる。 */
+  #closeTools(): void {
     for (const [toolUseId, name] of this.#tools)
       this.#emit({
         kind: "tool",
@@ -56,9 +66,6 @@ export class SessionEventTracker {
         result: "error",
       });
     this.#tools.clear();
-    this.turnEnded();
-    this.#session = null;
-    this.#emit({ kind: "session", event: "ended", ...session });
   }
 
   turnStarted(): void {
@@ -70,6 +77,7 @@ export class SessionEventTracker {
   turnEnded(): void {
     if (!this.#session || !this.#inTurn) return;
     for (const index of [...this.#sections.keys()]) this.#closeSection(index);
+    this.#closeTools();
     this.#inTurn = false;
     this.#emit({ kind: "turn", event: "ended" });
   }
@@ -86,8 +94,13 @@ export class SessionEventTracker {
     });
   }
 
-  /** 書いている途中の知らせから、考えと返答の区間を読む。サブエージェントのものは読み飛ばす。 */
-  stream(message: AgentMessage): void {
+  /**
+   * 会話の項目には残らない知らせを、項目より先に読む。書いている途中の知らせから、考えと返答の区間を作る。
+   * サブエージェントのものは読み飛ばす。
+   */
+  observe(message: AgentMessage): void {
+    if (message.type === "assistant" && message.aborted === true)
+      this.#aborted = message.uuid;
     if (
       !this.#session ||
       message.type !== "stream_event" ||
@@ -128,11 +141,12 @@ export class SessionEventTracker {
           text: entry.text,
           images: entry.images.length,
         });
-      // 中断で書き終えなかった文は messageId を持たない
+      // 書き終えなかった文は、messageId を持たないか、途切れた返答のもの
       else if (
         entry.kind === "assistant" &&
         !entry.streaming &&
-        entry.messageId !== null
+        entry.messageId !== null &&
+        entry.messageId !== this.#aborted
       )
         this.#emit({
           kind: "message",

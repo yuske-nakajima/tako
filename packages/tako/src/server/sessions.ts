@@ -305,6 +305,8 @@ export class SessionManager {
    * 開いたままの画面が新しいイベントを古いものとして捨てないようにする。
    */
   readonly #closedSeq = new Map<string, number>();
+  /** 枝の、元のセッションの識別子。閉じて開き直した枝にも、イベントで元を示す。 */
+  readonly #forkSources = new Map<string, string>();
   #starred = new Set<string>();
   /** claude の記録で見つからなかった ★。一覧を読むたびに探し直さない。付け直すと探し直す。 */
   readonly #starMisses = new Set<string>();
@@ -351,6 +353,8 @@ export class SessionManager {
   }
 
   #create(stored: StoredSession): Session {
+    if (stored.forkOf)
+      this.#forkSources.set(stored.id, stored.forkOf.sessionId);
     return new Session(stored, (event) =>
       this.#options.onEvent?.(stored.id, event),
     );
@@ -474,7 +478,7 @@ export class SessionManager {
     session.query = query;
     session.events.start(event, {
       cwd: session.cwd,
-      forkOf: session.forkOf?.sessionId ?? null,
+      forkOf: this.#forkSources.get(session.id) ?? null,
       scheduled: session.scheduled || this.#scheduled().listed.has(session.id),
     });
     void this.#consume(session, query);
@@ -502,7 +506,7 @@ export class SessionManager {
     let failure: unknown = null;
     try {
       for await (const message of query) {
-        session.events.stream(message);
+        session.events.observe(message);
         const update = session.transcript.apply(message);
         // 画面を出せるのは tako のプラグインのツールだけ。ほかの MCP のサーバーの結果は残さない
         for (const entry of update.entries)

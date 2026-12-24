@@ -56,7 +56,7 @@ List kinds in `events` of the declaration to receive what happens in the session
 
 | Kind | What arrives |
 | --- | --- |
-| `session` | Start (`started`), resume (`resumed`), and end (`ended`), the working directory, the ID of the session it was forked from, and whether it is a scheduled run |
+| `session` | Start (`started`), resume (`resumed`), and end (`ended`), the working directory, the ID of the session it was forked from (`null` when unknown), and whether it is a scheduled run |
 | `turn` | Start and end of a turn, and the times of each stretch of thinking and answering (`section`) |
 | `tool` | The tool name, the call ID, start, waiting for permission (`waiting`), and end with the result (`success`, `error`, or `denied`) |
 | `tool-input` | The tool's arguments, with the same call ID as `tool` |
@@ -66,25 +66,36 @@ List kinds in `events` of the declaration to receive what happens in the session
 - tako sends JSON-RPC notifications with the token to `/.tako/events`, one at a time. `handleEvents()` checks the token and calls your handler after answering. When your handler returns a promise, the runtime waits for it, up to 3 seconds, before the server stops
 - Every event has the ID of the tako start (`takoInstanceId`), the session ID, a number (`seq`), and the time (`at`). The number counts only the events for this plugin, from 1 in each session. When tako restarts, it goes back to 1 and earlier events can no longer be read
 - The conversation does not wait for plugins. Events that happen while your server is down arrive after it restarts, from where it left off. tako skips an event that gets no answer for 10 seconds, or whose connection closes without an answer 3 times in a row. The same number can arrive twice
-- When a number is skipped, `readEvents()` reads the events after the last number you received. tako keeps the latest 1000 for each session, and for ended sessions, those of the latest 50 sessions. `missed` is `true` when some events in the range you asked for are gone
+- When a number is skipped, `readEvents()` reads the events after the last number you received. tako keeps the latest 1000 for each session, and for ended sessions, those of the latest 50 sessions. `missed` is `true` when some events in the range you asked for are gone. When tako has restarted since the event, the list is empty and `missed` is `true`
 - A plugin added in the middle of a conversation gets only the events after that
 
-This example drops duplicates and reads skipped events. `PluginEvent` is a type in `@yuske-nakajima/tako-plugin-kit`.
+This example drops duplicates, reads skipped events, and records them in a file. It also reads the last numbers from the file, so that it does not record the same events twice after a restart. It needs `data: true` in the declaration. `PluginEvent` is a type in `@yuske-nakajima/tako-plugin-kit`.
 
 ```ts
+const file = path.join(process.env.TAKO_PLUGIN_DATA!, "events.jsonl");
+const keyOf = (event: PluginEvent) =>
+  `${event.takoInstanceId}:${event.sessionId}`;
 const last = new Map<string, number>();
+if (existsSync(file))
+  for (const line of readFileSync(file, "utf8").split("\n").filter(Boolean)) {
+    const event: PluginEvent = JSON.parse(line);
+    last.set(keyOf(event), event.seq);
+  }
 let queue = Promise.resolve();
 
 async function receive(event: PluginEvent) {
-  const key = `${event.takoInstanceId}:${event.sessionId}`;
-  const seen = last.get(key) ?? 0;
+  const seen = last.get(keyOf(event)) ?? 0;
   if (event.seq <= seen) return;
-  const events =
-    event.seq === seen + 1
-      ? [event]
-      : (await runtime.readEvents(event, seen)).events;
-  for (const item of events) record(item);
-  last.set(key, events.at(-1)?.seq ?? event.seq);
+  let events = [event];
+  if (event.seq > seen + 1) {
+    const backlog = await runtime.readEvents(event, seen);
+    if (backlog.events.length > 0) events = backlog.events;
+  }
+  await appendFile(
+    file,
+    events.map((item) => `${JSON.stringify(item)}\n`).join(""),
+  );
+  last.set(keyOf(event), events.at(-1)!.seq);
 }
 
 const server = createServer((request, response) => {

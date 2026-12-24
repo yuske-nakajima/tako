@@ -245,7 +245,7 @@ export interface PluginRuntime {
    * @throws tako につながらないか、断られたとき
    */
   readEvents(
-    event: Pick<PluginEvent, "takoUrl" | "sessionId">,
+    event: Pick<PluginEvent, "takoUrl" | "takoInstanceId" | "sessionId">,
     after: number,
   ): Promise<PluginEventBacklog>;
   /** server を待ち受け、起動情報を書く。tako はこのファイルの出現を待つ。 */
@@ -306,9 +306,10 @@ export function createPluginRuntime(options: {
       );
       return true;
     },
-    async readEvents({ takoUrl, sessionId }, after) {
+    async readEvents({ takoUrl, takoInstanceId, sessionId }, after) {
       return (await callTako(takoUrl, "plugin.events", {
         token,
+        takoInstanceId,
         sessionId,
         after,
       })) as PluginEventBacklog;

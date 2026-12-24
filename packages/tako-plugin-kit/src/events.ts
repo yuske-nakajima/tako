@@ -5,7 +5,7 @@ export type PluginEventBody =
       /** ended のあとに同じセッションを開き直すと resumed が届く。 */
       event: "started" | "resumed" | "ended";
       cwd: string;
-      /** 枝分かれの元のセッションの識別子。枝でなければ null。 */
+      /** 枝分かれの元のセッションの識別子。枝でないか、tako を起動し直したあとに閉じた枝を開き直して、元がわからなければ null。 */
       forkOf: string | null;
       /** 定期実行の回か。 */
       scheduled: boolean;
@@ -63,6 +63,6 @@ export type PluginEvent = PluginEventBody & {
 export interface PluginEventBacklog {
   /** 番号の順。 */
   events: PluginEvent[];
-  /** 求めた範囲に、tako がもう残していないイベントがある。 */
+  /** 求めた範囲に、tako がもう残していないイベントがある。tako を起動し直していたときも true。 */
   missed: boolean;
 }

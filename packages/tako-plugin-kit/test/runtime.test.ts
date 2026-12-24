@@ -173,7 +173,11 @@ describe("セッションのイベント", () => {
     );
     try {
       const { port } = tako.address() as { port: number };
-      const from = { takoUrl: `http://127.0.0.1:${port}`, sessionId: "s1" };
+      const from = {
+        takoUrl: `http://127.0.0.1:${port}`,
+        takoInstanceId: "tako-1",
+        sessionId: "s1",
+      };
       expect(await runtime.readEvents(from, 3)).toEqual({
         events: [EVENT],
         missed: true,
@@ -185,7 +189,12 @@ describe("セッションのイベント", () => {
             jsonrpc: "2.0",
             id: 1,
             method: "plugin.events",
-            params: { token: runtime.token, sessionId: "s1", after: 3 },
+            params: {
+              token: runtime.token,
+              takoInstanceId: "tako-1",
+              sessionId: "s1",
+              after: 3,
+            },
           },
         ],
       ]);

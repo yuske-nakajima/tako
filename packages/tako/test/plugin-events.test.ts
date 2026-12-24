@@ -90,6 +90,13 @@ function hubFor(receivers: () => PluginEventReceiver[]) {
   return hub;
 }
 
+const read = (
+  hub: PluginEventHub,
+  token: string,
+  sessionId: string,
+  after: number,
+  takoInstanceId = "tako-1",
+) => hub.read({ token, takoInstanceId, sessionId, after });
 const seqs = (events: { seq: number }[]) => events.map(({ seq }) => seq);
 
 describe("契約", () => {
@@ -214,6 +221,35 @@ describe("送信", () => {
     expect(Date.now() - from).toBeLessThan(1_000);
     expect(seqs(good.received)).toEqual([1, 2]);
   });
+
+  it("送り直しを待っている間に閉じても、残りを送る", async () => {
+    const received: number[] = [];
+    const server = createServer(async (request, response) => {
+      let text = "";
+      for await (const chunk of request) text += chunk;
+      received.push(JSON.parse(text).params.seq);
+      if (received.length === 1) request.socket.destroy();
+      else response.writeHead(204).end();
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", () => resolve()),
+    );
+    const { port } = server.address() as { port: number };
+    const target = receiver({ server: { port, token: TOKEN } });
+    const hub = new PluginEventHub({
+      takoInstanceId: "tako-1",
+      takoUrl: () => "http://127.0.0.1:6300",
+      receivers: () => [target],
+      timings: { timeoutMs: 1_000, retryMs: 60_000, closeMs: 1_000 },
+    });
+    hub.publish("s1", user("a"));
+    await vi.waitFor(() => expect(received).toEqual([1]));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    hub.publish("s1", session("ended"));
+    await hub.close();
+    expect(received).toEqual([1, 1, 2]);
+  });
 });
 
 describe("読み直し", () => {
@@ -231,20 +267,30 @@ describe("読み直し", () => {
     const hub = hubFor(() => targets);
     hub.publish("s1", user("a"));
     hub.publish("s1", TURN);
-    expect(hub.read(TOKEN, "s1", 1)).toMatchObject({
+    expect(read(hub, TOKEN, "s1", 1)).toMatchObject({
       events: [{ kind: "turn", seq: 2 }],
       missed: false,
     });
-    expect(hub.read("other-token", "s1", 0)).toMatchObject({
+    expect(read(hub, "other-token", "s1", 0)).toMatchObject({
       events: [{ kind: "turn", seq: 1 }],
       missed: false,
     });
-    expect(hub.read(TOKEN, "unknown", 0)).toEqual({
+    expect(read(hub, TOKEN, "unknown", 0)).toEqual({
       events: [],
       missed: false,
     });
     for (const token of ["wrong", "x".repeat(TOKEN.length)])
-      expect(() => hub.read(token, "s1", 0)).toThrow(CommandError);
+      expect(() => read(hub, token, "s1", 0)).toThrow(CommandError);
+  });
+
+  it("別の起動の tako に渡されたイベントは、抜けたことだけを示す", () => {
+    const target = receiver({ server });
+    const hub = hubFor(() => [target]);
+    hub.publish("s1", TURN);
+    expect(read(hub, TOKEN, "s1", 0, "tako-0")).toEqual({
+      events: [],
+      missed: true,
+    });
   });
 
   it("残していない分を求められたら、抜けたことを示して残りを返す", () => {
@@ -252,11 +298,11 @@ describe("読み直し", () => {
     const hub = hubFor(() => [target]);
     for (let index = 0; index < EVENT_LIMIT + 5; index += 1)
       hub.publish("s1", TURN);
-    const all = hub.read(TOKEN, "s1", 0);
+    const all = read(hub, TOKEN, "s1", 0);
     expect(all.missed).toBe(true);
     expect(all.events).toHaveLength(EVENT_LIMIT);
-    expect(hub.read(TOKEN, "s1", 5).missed).toBe(false);
-    expect(hub.read(TOKEN, "s1", 4).missed).toBe(true);
+    expect(read(hub, TOKEN, "s1", 5).missed).toBe(false);
+    expect(read(hub, TOKEN, "s1", 4).missed).toBe(true);
   });
 
   it("追加し直すと前のイベントを消し、番号は続ける", () => {
@@ -265,12 +311,12 @@ describe("読み直し", () => {
     hub.publish("s1", user("before"));
     targets = [receiver({ server, kinds: ["turn"] })];
     hub.wake();
-    expect(hub.read(TOKEN, "s1", 0)).toEqual({ events: [], missed: true });
+    expect(read(hub, TOKEN, "s1", 0)).toEqual({ events: [], missed: true });
     targets = [];
     hub.publish("s1", TURN);
     targets = [receiver({ server, kinds: ["turn"] })];
     hub.publish("s1", TURN);
-    expect(hub.read(TOKEN, "s1", 1)).toMatchObject({
+    expect(read(hub, TOKEN, "s1", 1)).toMatchObject({
       events: [{ kind: "turn", seq: 2 }],
       missed: false,
     });
@@ -283,8 +329,8 @@ describe("読み直し", () => {
     hub.publish("reopened", session("started"));
     for (let index = 0; index <= ENDED_SESSION_LIMIT; index += 1)
       hub.publish(`s${index}`, session("ended"));
-    expect(hub.read(TOKEN, "s0", 0)).toEqual({ events: [], missed: true });
-    expect(hub.read(TOKEN, "s1", 0).events).toHaveLength(1);
-    expect(hub.read(TOKEN, "reopened", 0).events).toHaveLength(2);
+    expect(read(hub, TOKEN, "s0", 0)).toEqual({ events: [], missed: true });
+    expect(read(hub, TOKEN, "s1", 0).events).toHaveLength(1);
+    expect(read(hub, TOKEN, "reopened", 0).events).toHaveLength(2);
   });
 });

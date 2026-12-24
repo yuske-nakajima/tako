@@ -1864,6 +1864,51 @@ describe("プラグインに渡すイベント", () => {
     expect(pluginEvents.at(-1)).toMatchObject({ result: "denied" });
   });
 
+  it("確認せずに断られたツールは拒否として、途切れた返答は渡さない", async () => {
+    const { sessionId, query } = await start();
+    query.options.onToolStart("t1", "Bash", {});
+    query.emit({
+      type: "system",
+      subtype: "permission_denied",
+      tool_name: "Bash",
+      tool_use_id: "t1",
+      message: "denied by a rule",
+    });
+    query.emit(toolResult("t1", "denied by a rule", true));
+    query.emit({ ...assistantText("u1", "m1", "cut of"), aborted: true });
+    query.emit(assistantText("u2", "m2", "whole"));
+    await settle();
+    expect(pluginEvents.slice(5)).toEqual([
+      {
+        sessionId,
+        kind: "tool",
+        event: "ended",
+        toolUseId: "t1",
+        name: "Bash",
+        result: "denied",
+      },
+      {
+        sessionId,
+        kind: "message",
+        role: "assistant",
+        text: "whole",
+        images: 0,
+      },
+    ]);
+    expect((await manager.get(sessionId)).entries[1]).toMatchObject({
+      kind: "tool",
+      status: "denied",
+    });
+  });
+
+  it("結果が届かないままターンが終わったツールを、ターンの終わりで閉じる", async () => {
+    const { sessionId, query } = await start();
+    query.options.onToolStart("t1", "Bash", {});
+    query.emit(success);
+    await settle();
+    expect(names(sessionId).slice(-2)).toEqual(["tool:ended", "turn:ended"]);
+  });
+
   it("サブエージェント、書きかけの文、! のコマンドと出力は渡さない", async () => {
     const { sessionId, query } = await start();
     const before = pluginEvents.length;
@@ -1948,6 +1993,16 @@ describe("プラグインに渡すイベント", () => {
         scheduled: false,
       },
     ]);
+    // 閉じて開き直しても、元を示す
+    await manager.close(fork);
+    sdk.sessions = [
+      { sessionId: fork, summary: "fork", lastModified: 0, cwd: directory },
+    ];
+    await manager.resume(fork);
+    expect(pluginEvents.at(-1)).toMatchObject({
+      event: "resumed",
+      forkOf: sessionId,
+    });
     const run = await manager.start({
       cwd: directory,
       permissionMode: null,
