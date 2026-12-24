@@ -9,6 +9,8 @@ function messageOf(error: unknown): string {
 
 async function run(action: CliAction): Promise<void> {
   switch (action.kind) {
+    case "plugin-add":
+    case "plugin-update":
     case "plugin-list":
     case "plugin-link":
     case "plugin-remove":

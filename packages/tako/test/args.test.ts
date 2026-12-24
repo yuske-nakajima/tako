@@ -36,6 +36,15 @@ it.each([
     ["plugin", "link", "/opt/sample", "--yes"],
     { kind: "plugin-link", path: "/opt/sample", yes: true },
   ],
+  [
+    ["plugin", "add", "sample"],
+    { kind: "plugin-add", source: "sample", yes: false },
+  ],
+  [["plugin", "update"], { kind: "plugin-update", name: null, yes: false }],
+  [
+    ["plugin", "update", "sample", "-y"],
+    { kind: "plugin-update", name: "sample", yes: true },
+  ],
   [["plugin", "remove", "sample"], { kind: "plugin-remove", name: "sample" }],
 ])("%j を、起動した場所を基準に解釈する", (args, expected) => {
   expect(parseCliArgs(args, "/srv/work")).toEqual(expected);
@@ -43,7 +52,8 @@ it.each([
 
 it.each([
   [["plugin"]],
-  [["plugin", "add", "x"]],
+  [["plugin", "add"]],
+  [["plugin", "install", "x"]],
   [["plugin", "link"]],
   [["plugin", "remove"]],
   [["plugin", "list", "x"]],

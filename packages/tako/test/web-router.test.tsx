@@ -46,6 +46,7 @@ describe("画面の場所の URL", () => {
   it("パスと画面を行き来できる", () => {
     expect(parsePage("/")).toEqual({ view: "none" });
     expect(parsePage("/schedules")).toEqual({ view: "schedules" });
+    expect(parsePage("/plugins")).toEqual({ view: "plugins" });
     expect(parsePage("/sessions/a%2Fb")).toEqual({
       view: "session",
       sessionId: "a/b",

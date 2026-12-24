@@ -411,7 +411,45 @@ export const pluginDisclosureSchema = z.object({
 });
 export type PluginDisclosure = z.infer<typeof pluginDisclosureSchema>;
 
+/** git から取得したプラグインの取得元と版。 */
+export const pluginGitSourceSchema = z.object({
+  kind: z.literal("git"),
+  url: z.string(),
+  /** 決めて入れたタグ、ブランチ、コミット。決めていなければ null。 */
+  ref: z.string().nullable(),
+  /** コミットに付いた版のタグ。なければ null。 */
+  version: z.string().nullable(),
+  commit: z.string(),
+});
+export type PluginGitSource = z.infer<typeof pluginGitSourceSchema>;
+
+export const pluginSourceSchema = z.discriminatedUnion("kind", [
+  /** 手元のディレクトリー。 */
+  z.object({ kind: z.literal("link") }),
+  pluginGitSourceSchema,
+]);
+export type PluginSource = z.infer<typeof pluginSourceSchema>;
+
+/** 取得を終え、入れるのを待っているプラグイン。 */
+export const stagedPluginSchema = z.object({
+  stageId: z.string(),
+  source: pluginGitSourceSchema,
+  /** path は確認を待つ間の置き場所。 */
+  disclosure: pluginDisclosureSchema,
+  /** 入れるときに動かす、インストールとビルドのコマンド。 */
+  install: z.array(z.array(z.string())),
+  /** 入れると置き換わる、同じ名前のプラグイン。 */
+  replaces: z
+    .object({ source: pluginSourceSchema, path: z.string() })
+    .nullable(),
+  /** 入れる前に利用者の確認が要る。更新で、確認した内容から広がらないときだけ false。 */
+  confirm: z.boolean(),
+});
+export type StagedPlugin = z.infer<typeof stagedPluginSchema>;
+
 export const pluginSummarySchema = pluginDisclosureSchema.extend({
+  /** 取得元。返さない版のサーバーには link とみなす。 */
+  source: pluginSourceSchema.default({ kind: "link" }),
   /**
    * サーバーの様子。none はサーバーを持たない。failed は続けて落ちたので止めた。
    * external は tako が起動していない、動いていたサーバーを使っている。
@@ -693,6 +731,35 @@ export const rpcMethods = {
     }),
     result: z.object({ name: z.string() }),
   },
+  /**
+   * 一覧の名前か git の URL（`#` のあとにタグ、ブランチ、コミット）から取得し、入れるのを待たせる。
+   * プラグインのコマンドは動かさない。
+   */
+  "plugin.fetch": {
+    params: z.strictObject({ source: z.string().min(1).max(2000) }),
+    result: stagedPluginSchema,
+  },
+  /** git から入れたプラグインの新しい版を取得する。いまの版が新しければ null。 */
+  "plugin.fetchUpdate": {
+    params: z.strictObject({ name: z.string().min(1) }),
+    result: z.object({ staged: stagedPluginSchema.nullable() }),
+  },
+  /**
+   * 取得したものをインストールとビルドして入れる。confirm が true なのに confirmed がなければ conflict。
+   * 置き換えたプラグインのサーバーが動かなければ、前のものに戻して conflict。
+   */
+  "plugin.install": {
+    params: z.strictObject({
+      stageId: z.string().min(1),
+      confirmed: z.boolean(),
+    }),
+    result: z.object({ name: z.string() }),
+  },
+  /** 取得したものを入れずに捨てる。 */
+  "plugin.discard": {
+    params: z.strictObject({ stageId: z.string().min(1) }),
+    result: ok,
+  },
   /** MCP Apps の画面を描く、別のオリジンの枠のページの URL。 */
   "plugin.sandbox": {
     params: z.strictObject({}),
@@ -765,7 +832,16 @@ export const rpcMethods = {
   /** サーバーを止めて外す。データは消さず、その場所を返す。 */
   "plugin.remove": {
     params: z.strictObject({ name: z.string().min(1) }),
-    result: z.object({ dataDirectory: z.string() }),
+    result: z.object({
+      dataDirectory: z.string(),
+      /** データが残っている。返さない版のサーバーには false とみなす。 */
+      hasData: z.boolean().default(false),
+    }),
+  },
+  /** 外したプラグインのデータを消す。戻せない。入っているプラグインでは conflict。 */
+  "plugin.removeData": {
+    params: z.strictObject({ name: z.string().min(1) }),
+    result: ok,
   },
   "permission.respond": {
     params: z.strictObject({

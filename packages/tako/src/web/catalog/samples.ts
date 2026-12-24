@@ -2,10 +2,12 @@ import type {
   Entry,
   Image,
   PermissionRequest,
+  PluginSummary,
   Schedule,
   SessionSnapshot,
   SessionState,
   SessionSummary,
+  StagedPlugin,
 } from "../../shared/rpc-contract.js";
 import type { Handlers } from "./fakeServer.js";
 
@@ -253,23 +255,66 @@ export function appHandlers({
     "session.stopTask": () => ({ ok: true as const }),
     "schedule.list": () => ({ schedules: sampleSchedules() }),
     "plugin.list": () => ({
-      plugins: [
-        {
-          name: "notes",
-          path: `${SAMPLE_CWD}/notes-plugin`,
-          command: ["node", "server.mjs"],
-          access: "read" as const,
-          events: [],
-          server: "starting" as const,
-          problem: null,
-          views: [{ path: "/", title: "Notes" }],
-          origin: null,
-          renderers: [],
-        },
-      ],
+      plugins: [samplePlugin()],
     }),
     "plugin.appTool": () => ({ tool: null }),
     "schedule.update": () => ({ ok: true as const }),
     "schedule.run": () => ({ runId: "r5" }),
+  };
+}
+
+export function samplePlugin(): PluginSummary {
+  return {
+    name: "notes",
+    source: { kind: "link" },
+    path: `${SAMPLE_CWD}/notes-plugin`,
+    command: ["node", "server.mjs"],
+    access: "read",
+    events: [],
+    server: "starting",
+    problem: null,
+    views: [{ path: "/", title: "Notes" }],
+    origin: null,
+    renderers: [],
+  };
+}
+
+/** 確認を待つプラグイン。update なら、入っている版からの更新。 */
+export function sampleStagedPlugin(update: boolean): StagedPlugin {
+  const url = "https://git.example/tools/charts.git";
+  return {
+    stageId: "stage-1",
+    source: {
+      kind: "git",
+      url,
+      ref: null,
+      version: "v1.3.0",
+      commit: "3f2a9c41d07be5568a1c0f7e9b42d6538ce10a7f",
+    },
+    disclosure: {
+      name: "charts",
+      path: "/srv/tako/plugins/.staging/1",
+      command: ["node", "dist/server.mjs"],
+      access: "write",
+      events: update ? ["session", "tool"] : ["session"],
+      renderers: [{ tool: "Bash", command: "git", path: "/log" }],
+    },
+    install: [
+      ["npm", "ci"],
+      ["npm", "run", "build"],
+    ],
+    replaces: update
+      ? {
+          source: {
+            kind: "git",
+            url,
+            ref: null,
+            version: "v1.2.0",
+            commit: "91be0d7753fa4c2286de1b30c5a8f49702d6e1bb",
+          },
+          path: "/srv/tako/plugins/charts/1",
+        }
+      : null,
+    confirm: true,
   };
 }

@@ -260,6 +260,7 @@ describe("PluginManager", () => {
       configFile: path.join(home, "config.json"),
       runDirectory: path.join(home, "run"),
       dataDirectory: path.join(home, "data"),
+      pluginDirectory: path.join(home, "plugins"),
       log: () => {},
       logError,
       onChange,
@@ -319,9 +320,10 @@ describe("PluginManager", () => {
       ],
     });
 
-    expect(await manager.remove("minimal")).toBe(
-      path.join(home, "data", "minimal"),
-    );
+    expect(await manager.remove("minimal")).toEqual({
+      dataDirectory: path.join(home, "data", "minimal"),
+      hasData: false,
+    });
     expect(manager.list()).toEqual([]);
     expect(manager.sessionPlugins()).toEqual([]);
   });
@@ -465,6 +467,7 @@ describe("レビューで見つけた抜け", () => {
       configFile: path.join(home, "config.json"),
       runDirectory: path.join(home, "run"),
       dataDirectory: path.join(home, "data"),
+      pluginDirectory: path.join(home, "plugins"),
       log: () => {},
       logError: () => {},
       onChange: () => {},
@@ -660,6 +663,7 @@ describe("3 回目のレビューで見つけた抜け", () => {
       configFile: path.join(home, "config.json"),
       runDirectory: path.join(home, "run"),
       dataDirectory: path.join(home, "data"),
+      pluginDirectory: path.join(home, "plugins"),
       log: () => {},
       logError: () => {},
       onChange: () => {},
@@ -679,6 +683,7 @@ describe("3 回目のレビューで見つけた抜け", () => {
       configFile: path.join(home, "config.json"),
       runDirectory: path.join(home, "run"),
       dataDirectory: path.join(home, "data"),
+      pluginDirectory: path.join(home, "plugins"),
       log: () => {},
       logError: () => {},
       onChange: () => {},
@@ -737,6 +742,7 @@ describe("MCP Apps のツール", () => {
       configFile: path.join(home, "config.json"),
       runDirectory: path.join(home, "run"),
       dataDirectory: path.join(home, "data"),
+      pluginDirectory: path.join(home, "plugins"),
       log: () => {},
       logError: () => {},
       onChange: () => {},

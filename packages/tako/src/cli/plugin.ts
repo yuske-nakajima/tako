@@ -1,13 +1,19 @@
 import { createInterface } from "node:readline/promises";
 import { callServer } from "../server/probe.js";
+import { versionLabel } from "../shared/plugin-version.js";
 import type {
   PluginDisclosure,
   PluginSummary,
+  RpcMethod,
+  RpcParams,
+  StagedPlugin,
 } from "../shared/rpc-contract.js";
 import type { CliAction } from "./args.js";
 import { connectOrStart } from "./server-control.js";
 
 const TIMEOUT_MS = 30_000;
+/** 取得、インストール、ビルドを待つ上限。それぞれの時間切れはサーバーが決める。 */
+const INSTALL_TIMEOUT_MS = 60 * 60_000;
 
 export interface PluginIo {
   print: (line: string) => void;
@@ -40,11 +46,33 @@ function quote(arg: string): string {
   return /^[\w@%+=:,./-]+$/.test(arg) ? arg : JSON.stringify(arg);
 }
 
-/** 追加の前に示す、プラグインが行うこと。 */
-export function describeDisclosure(disclosure: PluginDisclosure): string[] {
+/** git から取得したプラグインの、取得元と、入れるときに動かすコマンド。 */
+function describeStaged(staged: StagedPlugin): string[] {
+  const { source, install, replaces } = staged;
+  const previous = replaces
+    ? replaces.source.kind === "git"
+      ? `${replaces.source.url} ${versionLabel(replaces.source)}`
+      : replaces.path
+    : null;
   return [
-    `プラグイン ${disclosure.name} を追加します`,
-    `  取得元: ${JSON.stringify(disclosure.path)}`,
+    `  取得元: ${source.url}`,
+    `  版: ${versionLabel(source)}（コミット ${source.commit.slice(0, 12)}）`,
+    ...(previous ? [`  置き換えるもの: ${previous}`] : []),
+    `  入れるときに動かすコマンド: ${install.length > 0 ? install.map((command) => command.map(quote).join(" ")).join("、") : "なし"}`,
+  ];
+}
+
+/** 追加と更新の前に示す、プラグインが行うこと。 */
+export function describeDisclosure(
+  disclosure: PluginDisclosure,
+  staged: StagedPlugin | null = null,
+  action: "追加" | "更新" = "追加",
+): string[] {
+  return [
+    `プラグイン ${disclosure.name} を${action}します`,
+    ...(staged
+      ? describeStaged(staged)
+      : [`  取得元: ${JSON.stringify(disclosure.path)}`]),
     `  起動するコマンド: ${disclosure.command ? disclosure.command.map(quote).join(" ") : "なし"}`,
     `  書き込み: ${disclosure.access === "write" ? "する（書き込みのツールは許可の確認を通る）" : "しない"}`,
     `  受け取るイベント: ${disclosure.events.length > 0 ? disclosure.events.join("、") : "なし"}`,
@@ -73,15 +101,41 @@ const SERVER_LABEL: Record<PluginSummary["server"], string> = {
 export function describePlugins(plugins: PluginSummary[]): string[] {
   if (plugins.length === 0) return ["プラグインは入っていません"];
   return plugins.flatMap((plugin) => [
-    `${plugin.name}  ${SERVER_LABEL[plugin.server]}  ${plugin.path}`,
+    `${plugin.name}  ${SERVER_LABEL[plugin.server]}  ${
+      plugin.source.kind === "git"
+        ? `${versionLabel(plugin.source)}  ${plugin.source.url}`
+        : plugin.path
+    }`,
     ...(plugin.problem ? [`  ${plugin.problem}`] : []),
   ]);
 }
 
 type PluginAction = Extract<
   CliAction,
-  { kind: "plugin-list" | "plugin-link" | "plugin-remove" }
+  {
+    kind:
+      | "plugin-add"
+      | "plugin-update"
+      | "plugin-list"
+      | "plugin-link"
+      | "plugin-remove";
+  }
 >;
+
+/** 示した内容でよいかを確かめる。--yes があれば聞かない。 */
+async function requireConsent(
+  yes: boolean,
+  io: PluginIo,
+  action: "追加" | "更新",
+): Promise<void> {
+  if (yes) return;
+  if (!io.confirm)
+    throw new Error(
+      "端末でないときは、示した内容を確かめたうえで --yes を付けてください",
+    );
+  if (!(await io.confirm(`${action}しますか? [y/N] `)))
+    throw new Error(`${action}をやめました`);
+}
 
 /** @throws 断られたとき、サーバーが誤りを返したとき */
 export async function runPlugin(
@@ -89,16 +143,49 @@ export async function runPlugin(
   io: PluginIo,
 ): Promise<void> {
   const { record } = await connectOrStart(null);
-  const call = <
-    M extends
-      | "plugin.list"
-      | "plugin.inspect"
-      | "plugin.link"
-      | "plugin.remove",
-  >(
+  const call = <M extends RpcMethod>(
     method: M,
-    params: Parameters<typeof callServer<M>>[2],
-  ) => callServer(record.port, method, params, TIMEOUT_MS);
+    params: RpcParams<M>,
+    timeoutMs = TIMEOUT_MS,
+  ) => callServer(record.port, method, params, timeoutMs);
+
+  /** 取得したものを、要るときは確認を取って入れる。断られたら捨てる。 */
+  const install = async (
+    staged: StagedPlugin,
+    yes: boolean,
+    kind: "追加" | "更新",
+  ) => {
+    const { stageId, disclosure } = staged;
+    if (staged.confirm) {
+      for (const line of describeDisclosure(disclosure, staged, kind))
+        io.print(line);
+      try {
+        await requireConsent(yes, io, kind);
+      } catch (error) {
+        await call("plugin.discard", { stageId }).catch(() => {});
+        throw error;
+      }
+    }
+    io.print("入れています…");
+    const { name } = await call(
+      "plugin.install",
+      { stageId, confirmed: staged.confirm },
+      INSTALL_TIMEOUT_MS,
+    );
+    io.print(
+      `プラグイン ${name} を${kind}しました（${versionLabel(staged.source)}）`,
+    );
+  };
+  const update = async (name: string, yes: boolean) => {
+    io.print(`${name} の新しい版を確かめています…`);
+    const { staged } = await call(
+      "plugin.fetchUpdate",
+      { name },
+      INSTALL_TIMEOUT_MS,
+    );
+    if (staged) await install(staged, yes, "更新");
+    else io.print(`${name} は新しい版です`);
+  };
 
   switch (action.kind) {
     case "plugin-list": {
@@ -106,17 +193,44 @@ export async function runPlugin(
       for (const line of describePlugins(plugins)) io.print(line);
       return;
     }
+    case "plugin-add": {
+      io.print("取得しています…");
+      const staged = await call(
+        "plugin.fetch",
+        { source: action.source },
+        INSTALL_TIMEOUT_MS,
+      );
+      await install(staged, action.yes, "追加");
+      return;
+    }
+    case "plugin-update": {
+      if (action.name !== null) {
+        await update(action.name, action.yes);
+        return;
+      }
+      const { plugins } = await call("plugin.list", {});
+      const names = plugins
+        .filter((plugin) => plugin.source.kind === "git")
+        .map((plugin) => plugin.name);
+      if (names.length === 0)
+        io.print("git から追加したプラグインはありません");
+      // 1 つの失敗で、残りの更新をやめない
+      const failures: string[] = [];
+      for (const name of names)
+        try {
+          await update(name, action.yes);
+        } catch (error) {
+          failures.push(
+            `${name}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      if (failures.length > 0) throw new Error(failures.join("\n"));
+      return;
+    }
     case "plugin-link": {
       const disclosure = await call("plugin.inspect", { path: action.path });
       for (const line of describeDisclosure(disclosure)) io.print(line);
-      if (!action.yes) {
-        if (!io.confirm)
-          throw new Error(
-            "端末でないときは、示した内容を確かめたうえで --yes を付けてください",
-          );
-        if (!(await io.confirm("追加しますか? [y/N] ")))
-          throw new Error("追加をやめました");
-      }
+      await requireConsent(action.yes, io, "追加");
       const { name } = await call("plugin.link", {
         path: action.path,
         approved: {
@@ -131,12 +245,17 @@ export async function runPlugin(
       return;
     }
     case "plugin-remove": {
-      const { dataDirectory } = await call("plugin.remove", {
-        name: action.name,
-      });
-      io.print(
-        `プラグイン ${action.name} を外しました。データは ${dataDirectory} に残しています`,
+      const { name } = action;
+      const { dataDirectory, hasData } = await call("plugin.remove", { name });
+      io.print(`プラグイン ${name} を外しました`);
+      if (!hasData) return;
+      const remove = await io.confirm?.(
+        `データ（${dataDirectory}）も消しますか? 元に戻せません [y/N] `,
       );
+      if (remove) {
+        await call("plugin.removeData", { name });
+        io.print("データを消しました");
+      } else io.print(`データは ${dataDirectory} に残しています`);
     }
   }
 }

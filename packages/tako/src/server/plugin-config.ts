@@ -2,6 +2,7 @@ import { readFile, rename } from "node:fs/promises";
 import { z } from "zod";
 import {
   pluginEventKindSchema,
+  pluginGitSourceSchema,
   pluginRendererSchema,
 } from "../shared/rpc-contract.js";
 import { writeJsonFile } from "./session-store.js";
@@ -19,7 +20,17 @@ export type PluginApproval = z.infer<typeof pluginApprovalSchema>;
 
 export const configuredPluginSchema = z.object({
   name: z.string(),
-  source: z.object({ kind: z.literal("link"), path: z.string() }),
+  /** path は、プラグインを読むディレクトリーの絶対パス。 */
+  source: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("link"), path: z.string() }),
+    pluginGitSourceSchema.extend({
+      path: z.string(),
+      /** 一覧から名前で選んだ。 */
+      marketplace: z.boolean(),
+      /** 利用者が確認した、インストールとビルドのコマンド。 */
+      install: z.array(z.array(z.string())),
+    }),
+  ]),
   approved: pluginApprovalSchema,
 });
 export type ConfiguredPlugin = z.infer<typeof configuredPluginSchema>;

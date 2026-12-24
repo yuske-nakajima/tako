@@ -78,6 +78,7 @@ beforeEach(async () => {
     configFile: path.join(directory, "config.json"),
     runDirectory: path.join(directory, "run"),
     dataDirectory: path.join(directory, "data"),
+    pluginDirectory: path.join(directory, "plugins"),
     log: () => {},
     logError,
     onChange: () => {},

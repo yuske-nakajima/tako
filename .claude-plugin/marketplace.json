@@ -1,0 +1,8 @@
+{
+  "name": "tako",
+  "owner": { "name": "yuske-nakajima" },
+  "metadata": {
+    "description": "Plugins for tako, a local host app that runs Claude sessions."
+  },
+  "plugins": []
+}
