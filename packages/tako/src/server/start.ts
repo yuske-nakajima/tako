@@ -115,6 +115,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     configFile: path.join(home, "config.json"),
     runDirectory: path.join(home, "run"),
     dataDirectory: path.join(home, "data"),
+    pluginDirectory: path.join(home, "plugins"),
     log: (message) => console.error(message),
     logError: (error) => console.error(error),
     onChange: () => {

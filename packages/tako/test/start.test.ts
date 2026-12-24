@@ -284,6 +284,8 @@ it("確認した種類のイベントだけがプラグインに届き、落ち�
     approved: {
       name: "recorder",
       command: [process.execPath, "server.mjs"],
+      mcp: [],
+      automatic: [],
       access: "read",
       events: ["session", "message"],
       renderers: [],

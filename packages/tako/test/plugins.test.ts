@@ -45,6 +45,8 @@ async function temporary(): Promise<string> {
 
 /** fixtures の例を写し、宣言とサーバーを書き換えられるようにする。 */
 /** 例のプラグインの宣言の renderers。 */
+/** 例のプラグインの MCP のサーバー。 */
+const MCP = [["node", ["$", "{CLAUDE_PLUGIN_ROOT}/mcp.mjs"].join("")]];
 const RENDERERS = [{ tool: "Bash", command: "echo", path: "/render" }];
 
 async function copyPlugin(
@@ -95,6 +97,8 @@ describe("inspectPlugin", () => {
       command: ["node", "server.mjs"],
       access: "read",
       events: [],
+      mcp: MCP,
+      automatic: [],
       renderers: RENDERERS,
     });
   });
@@ -148,6 +152,7 @@ describe("PluginProcess", () => {
   function processFor(directory: string, home: string, timings = FAST) {
     const log = vi.fn();
     const plugin = new PluginProcess({
+      pluginRoot: "/srv/plugin",
       name: "minimal",
       directory,
       command: "node",
@@ -260,6 +265,7 @@ describe("PluginManager", () => {
       configFile: path.join(home, "config.json"),
       runDirectory: path.join(home, "run"),
       dataDirectory: path.join(home, "data"),
+      pluginDirectory: path.join(home, "plugins"),
       log: () => {},
       logError,
       onChange,
@@ -282,6 +288,8 @@ describe("PluginManager", () => {
         command: ["node", "server.mjs"],
         access: "read",
         events: [],
+        mcp: MCP,
+        automatic: [],
         renderers: RENDERERS,
       }),
     ).toBe("minimal");
@@ -313,15 +321,18 @@ describe("PluginManager", () => {
             command: ["node", "server.mjs"],
             access: "read",
             events: [],
+            mcp: MCP,
+            automatic: [],
             renderers: RENDERERS,
           },
         },
       ],
     });
 
-    expect(await manager.remove("minimal")).toBe(
-      path.join(home, "data", "minimal"),
-    );
+    expect(await manager.remove("minimal")).toEqual({
+      dataDirectory: path.join(home, "data", "minimal"),
+      hasData: false,
+    });
     expect(manager.list()).toEqual([]);
     expect(manager.sessionPlugins()).toEqual([]);
   });
@@ -335,6 +346,8 @@ describe("PluginManager", () => {
       command: ["node", "server.mjs"],
       access: "read",
       events: [],
+      mcp: MCP,
+      automatic: [],
       renderers: RENDERERS,
     });
     expect(manager.list()[0]).toMatchObject({
@@ -401,6 +414,8 @@ describe("PluginManager", () => {
     );
     await first.manager.link(directory, {
       ...approval,
+      mcp: MCP,
+      automatic: [],
       renderers: RENDERERS,
     });
     await writeFile(
@@ -426,6 +441,8 @@ describe("PluginManager", () => {
       command: ["node", "server.mjs"],
       access: "read",
       events: [],
+      mcp: MCP,
+      automatic: [],
       renderers: RENDERERS,
     });
     await writeFile(
@@ -465,6 +482,7 @@ describe("レビューで見つけた抜け", () => {
       configFile: path.join(home, "config.json"),
       runDirectory: path.join(home, "run"),
       dataDirectory: path.join(home, "data"),
+      pluginDirectory: path.join(home, "plugins"),
       log: () => {},
       logError: () => {},
       onChange: () => {},
@@ -478,6 +496,8 @@ describe("レビューで見つけた抜け", () => {
     command: ["node", "server.mjs"],
     access: "read" as const,
     events: [],
+    mcp: MCP,
+    automatic: [],
     renderers: RENDERERS,
   };
 
@@ -546,6 +566,7 @@ describe("レビューで見つけた抜け", () => {
     await mkdir(path.join(home, "data"), { recursive: true });
     await writeFile(path.join(home, "data", "minimal"), "not a directory");
     const plugin = new PluginProcess({
+      pluginRoot: "/srv/plugin",
       name: "minimal",
       directory: await copyPlugin(),
       command: "node",
@@ -569,6 +590,8 @@ describe("3 回目のレビューで見つけた抜け", () => {
     command: ["node", "server.mjs"],
     access: "read" as const,
     events: [],
+    mcp: MCP,
+    automatic: [],
     renderers: RENDERERS,
   };
 
@@ -577,6 +600,7 @@ describe("3 回目のレビューで見つけた抜け", () => {
     const home = await temporary();
     const directory = await copyPlugin();
     const plugin = new PluginProcess({
+      pluginRoot: "/srv/plugin",
       name: "minimal",
       directory,
       command: "sh",
@@ -600,6 +624,7 @@ describe("3 回目のレビューで見つけた抜け", () => {
     const home = await temporary();
     const directory = await copyPlugin();
     const plugin = new PluginProcess({
+      pluginRoot: "/srv/plugin",
       name: "minimal",
       directory,
       command: "sh",
@@ -625,6 +650,7 @@ describe("3 回目のレビューで見つけた抜け", () => {
     const home = await temporary();
     const directory = await copyPlugin();
     const plugin = new PluginProcess({
+      pluginRoot: "/srv/plugin",
       name: "minimal",
       directory,
       command: "sh",
@@ -660,6 +686,7 @@ describe("3 回目のレビューで見つけた抜け", () => {
       configFile: path.join(home, "config.json"),
       runDirectory: path.join(home, "run"),
       dataDirectory: path.join(home, "data"),
+      pluginDirectory: path.join(home, "plugins"),
       log: () => {},
       logError: () => {},
       onChange: () => {},
@@ -679,6 +706,7 @@ describe("3 回目のレビューで見つけた抜け", () => {
       configFile: path.join(home, "config.json"),
       runDirectory: path.join(home, "run"),
       dataDirectory: path.join(home, "data"),
+      pluginDirectory: path.join(home, "plugins"),
       log: () => {},
       logError: () => {},
       onChange: () => {},
@@ -737,6 +765,7 @@ describe("MCP Apps のツール", () => {
       configFile: path.join(home, "config.json"),
       runDirectory: path.join(home, "run"),
       dataDirectory: path.join(home, "data"),
+      pluginDirectory: path.join(home, "plugins"),
       log: () => {},
       logError: () => {},
       onChange: () => {},
@@ -749,6 +778,8 @@ describe("MCP Apps のツール", () => {
       command: ["node", "server.mjs"],
       access,
       events: [],
+      mcp: MCP,
+      automatic: [],
       renderers: access === "read" ? RENDERERS : [],
     });
     return Object.assign(manager, { directory });

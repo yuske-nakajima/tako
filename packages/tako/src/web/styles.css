@@ -1228,6 +1228,43 @@ pre {
   gap: var(--tako-space-md);
 }
 
+.plugin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tako-space-sm);
+}
+
+/* 長い URL に押されて、ボタンが折り返さないようにする */
+.schedule-head .plugin-actions {
+  flex-shrink: 0;
+}
+
+.plugin-source,
+.plugin-facts dd {
+  overflow-wrap: anywhere;
+}
+
+.plugin-facts {
+  display: grid;
+  gap: var(--tako-space-xs);
+  margin: 0;
+}
+
+.plugin-facts dt {
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-text-muted);
+}
+
+.plugin-facts dd {
+  margin: 0 0 var(--tako-space-sm);
+}
+
+/* git と npm の出力は複数行になる */
+.plugin-failure {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .schedule-name {
   font-weight: var(--tako-font-weight-bold);
 }

@@ -24,6 +24,16 @@ const manifest: PluginManifest = {
 `PluginManifest` は、`.tako-plugin/plugin.json` の内容を表します。
 `validateManifest()` は宣言を確かめ、誤っているときは理由を返します。tako はプラグインを追加する前にこれを使います。
 
+## プラグインの公開
+
+`tako plugin add <git の URL>` は、リポジトリを取得し、宣言が求める内容を示して、利用者の確認のあとに入れます。
+
+- 版には `1.2.0` か `v1.2.0` の形のタグを付けてください。tako はいちばん新しい版を入れ、更新でも選びます。プレリリースは選ばず、この形のタグがなければ既定のブランチを使います
+- サーバーとすべての MCP のサーバーが npm の公開版を `npx` で動かすなら、tako は最初の起動の前にパッケージを取得するだけです。`npx -y <package>@1.2.0` のように版を決めて書いてください。コマンドが変わると、利用者が確認し直します。`npx` が手元のものを選ばないよう、tako はプラグイン自身のパッケージをプラグインのディレクトリーの外で動かします。`./config.json` のような引数は絶対パスにし、プラグインのディレクトリーを `CLAUDE_PLUGIN_ROOT` で渡します。ほかのコマンドは、プラグインのディレクトリーで動かします
+- tako は、hooks、LSP のサーバー、監視など Claude Code が自動で動かすものも示します。`.mcpb` のように中身を示せない宣言は断ります
+- そのほかで `package.json` があるときは、`pnpm-lock.yaml` があれば `pnpm install --frozen-lockfile`、`package-lock.json` か `npm-shrinkwrap.json` があれば `npm ci`、どちらもなければ `npm install` を動かします。続けて、`build` のスクリプトがあれば動かします
+- ビルドで、宣言が求める内容を変えないでください
+
 ## プラグインのサーバー
 
 `@yuske-nakajima/tako-plugin-kit/runtime` は、プラグインのサーバーを tako の約束事に沿って動かします（Node.js だけ）。

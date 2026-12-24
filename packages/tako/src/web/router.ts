@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 /**
  * 画面の場所は URL だけに持つ。
- * - パス: 開いている画面。`/`、`/sessions/<ID>`、`/schedules`
+ * - パス: 開いている画面。`/`、`/sessions/<ID>`、`/schedules`、`/plugins`
  * - ?lang=: 言語。?q=: セッションの一覧の検索の文字。画面を移っても残す
  * - ?new=: 新しいセッションのダイアログ。値はディレクトリーの欄に入れておく文字。画面を移ると閉じる
  * 画面を移る操作は履歴に積み、戻る・進むで行き来できる。文字の入力と言語は履歴を増やさない。
@@ -10,7 +10,8 @@ import { useEffect, useState } from "react";
 export type Page =
   | { view: "none" }
   | { view: "session"; sessionId: string }
-  | { view: "schedules" };
+  | { view: "schedules" }
+  | { view: "plugins" };
 
 /** 画面を移っても残す検索の部分。 */
 const KEPT_PARAMS = ["lang", "q"] as const;
@@ -25,6 +26,8 @@ export function pagePath(page: Page): string {
       return `/sessions/${encodeURIComponent(page.sessionId)}`;
     case "schedules":
       return "/schedules";
+    case "plugins":
+      return "/plugins";
     case "none":
       return "/";
   }
@@ -34,6 +37,8 @@ export function pagePath(page: Page): string {
 export function parsePage(pathname: string): Page {
   if (pathname === "/schedules" || pathname === "/schedules/")
     return { view: "schedules" };
+  if (pathname === "/plugins" || pathname === "/plugins/")
+    return { view: "plugins" };
   const match = SESSION_PATH.exec(pathname);
   if (match?.[1]) {
     try {

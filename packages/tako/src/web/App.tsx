@@ -21,6 +21,7 @@ import {
   usePlugins,
   useWindowWidth,
 } from "./PluginDock.js";
+import { PluginsPane } from "./PluginsPane.js";
 import { PluginsContext } from "./RendererFrame.js";
 import { useRecentlyClosed } from "./recent.js";
 import {
@@ -63,6 +64,8 @@ function pageTitle(
   switch (page.view) {
     case "schedules":
       return t("nav.schedules");
+    case "plugins":
+      return t("nav.plugins");
     case "session": {
       const found =
         lists.open.find((session) => session.id === page.sessionId) ??
@@ -335,6 +338,15 @@ function TakoApp() {
           >
             {t("nav.schedules")}
           </PageLink>
+          <PageLink
+            className="nav-item"
+            page={{ view: "plugins" }}
+            params={place.params}
+            current={route.view === "plugins"}
+            onNavigate={navigate}
+          >
+            {t("nav.plugins")}
+          </PageLink>
           {executable === null && <SetupNotice reason="missing-claude" />}
           <button
             type="button"
@@ -419,6 +431,8 @@ function TakoApp() {
             />
           ) : route.view === "schedules" ? (
             <SchedulesPane connection={connection} onOpenSession={resume} />
+          ) : route.view === "plugins" ? (
+            <PluginsPane plugins={plugins} connected={connected} />
           ) : (
             <p className="muted">{t("main.empty")}</p>
           )}

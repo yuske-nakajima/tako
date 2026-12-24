@@ -24,6 +24,16 @@ const manifest: PluginManifest = {
 `PluginManifest` describes the contents of `.tako-plugin/plugin.json`.
 `validateManifest()` checks a declaration and returns the reasons when it is wrong. tako uses it before adding a plugin.
 
+## Publishing a plugin
+
+`tako plugin add <git URL>` fetches the repository, shows what the declaration asks for, and installs it after the user confirms.
+
+- Tag releases as `1.2.0` or `v1.2.0`. tako installs and updates to the newest one, skips prereleases, and uses the default branch if there is no such tag
+- If the server and every MCP server run a published package with `npx`, tako only downloads the package before the first start. Write the exact version, as in `npx -y <package>@1.2.0`. The user confirms the command again when it changes. tako runs the plugin's own package outside the plugin's directory, because `npx` would otherwise pick the local copy. It turns arguments such as `./config.json` into absolute paths and passes the plugin's directory in `CLAUDE_PLUGIN_ROOT`. Other commands run in the plugin's directory
+- tako also shows the hooks, LSP servers, and monitors that Claude Code runs automatically. It refuses declarations it cannot read, such as `.mcpb` bundles
+- Otherwise, if there is a `package.json`, tako runs `pnpm install --frozen-lockfile` when `pnpm-lock.yaml` exists, `npm ci` when `package-lock.json` or `npm-shrinkwrap.json` exists, and `npm install` in other cases. Then it runs the `build` script if there is one
+- The build must not change what the declaration asks for
+
 ## Plugin server
 
 `@yuske-nakajima/tako-plugin-kit/runtime` runs a plugin's server the way tako expects (Node.js only).

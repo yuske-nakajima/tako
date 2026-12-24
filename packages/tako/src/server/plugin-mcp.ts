@@ -1,9 +1,10 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { RPC_ERROR } from "../shared/rpc-contract.js";
 import { CommandError } from "./command-error.js";
+import { placeCommand } from "./plugin-source.js";
 
 /** MCP Apps の画面の HTML の MIME。 */
 export const APP_MIME_TYPE = "text/html;profile=mcp-app";
@@ -62,7 +63,7 @@ function baseEnvironment(directory: string): Record<string, string> {
 }
 
 /** `.mcp.json` の `tako-<name>` を読む。stdio のサーバーだけを使う。 */
-export async function readMcpConfig(
+async function readMcpConfig(
   directory: string,
   name: string,
 ): Promise<StdioConfig | null> {
@@ -127,6 +128,7 @@ function appToolOf(tool: Record<string, unknown>): AppTool {
 export class PluginMcp {
   readonly #name: string;
   readonly #directory: string;
+  readonly #npxDirectory: string;
   readonly #logError: (error: unknown) => void;
   #client: Promise<Client> | null = null;
   #tools: Promise<Map<string, AppTool>> | null = null;
@@ -135,10 +137,13 @@ export class PluginMcp {
   constructor(options: {
     name: string;
     directory: string;
+    /** npx を動かす場所。 */
+    npxDirectory: string;
     logError: (error: unknown) => void;
   }) {
     this.#name = options.name;
     this.#directory = options.directory;
+    this.#npxDirectory = options.npxDirectory;
     this.#logError = options.logError;
   }
 
@@ -151,11 +156,18 @@ export class PluginMcp {
         throw unavailable(
           `.mcp.json に stdio の tako-${this.#name} がありません`,
         );
+      const { cwd, args } = placeCommand(
+        config.command,
+        config.args,
+        this.#directory,
+        this.#npxDirectory,
+      );
+      await mkdir(cwd, { recursive: true });
       const client = new Client({ name: "tako", version: "1" });
       const transport = new StdioClientTransport({
         command: config.command,
-        args: config.args,
-        cwd: this.#directory,
+        args,
+        cwd,
         env: {
           ...baseEnvironment(this.#directory),
           ...config.env,

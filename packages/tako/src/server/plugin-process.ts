@@ -45,6 +45,8 @@ export interface PluginProcessOptions {
   name: string;
   /** プラグインのディレクトリー。コマンドはここで動かす。 */
   directory: string;
+  /** プラグインを読んだディレクトリー。directory と違うことがある。 */
+  pluginRoot: string;
   command: string;
   args: string[];
   runtimeFile: string;
@@ -265,7 +267,7 @@ export class PluginProcess {
     if (this.#stopping) return;
     const instanceId = randomUUID();
     this.#instanceId = instanceId;
-    const { directory, command, args, runtimeFile, dataDirectory } =
+    const { directory, pluginRoot, command, args, runtimeFile, dataDirectory } =
       this.#options;
     if (dataDirectory) await mkdir(dataDirectory, { recursive: true });
     await mkdir(path.dirname(runtimeFile), { recursive: true });
@@ -288,6 +290,7 @@ export class PluginProcess {
         cwd: directory,
         env: {
           ...process.env,
+          CLAUDE_PLUGIN_ROOT: pluginRoot,
           ...(dataDirectory ? { [DATA_DIRECTORY_ENV]: dataDirectory } : {}),
         },
         // shell は引数を引用せずにつなぐので使わない。確認したコマンドと引数をそのまま渡す

@@ -3,7 +3,7 @@ import path from "node:path";
 import type { FastifyInstance, FastifyReply } from "fastify";
 
 /** 画面の場所を表すパス。どれにも同じ画面を返し、画面が URL から開く場所を決める。 */
-const PAGE_PATHS = ["/", "/schedules", "/sessions/:sessionId"];
+const PAGE_PATHS = ["/", "/schedules", "/plugins", "/sessions/:sessionId"];
 
 const CONTENT_TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",

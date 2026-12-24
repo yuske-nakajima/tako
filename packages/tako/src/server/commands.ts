@@ -229,6 +229,17 @@ export function createCommands(context: CommandContext): Commands {
     "plugin.link": async ({ path, approved }) => ({
       name: await plugins.link(path, approved),
     }),
+    "plugin.fetch": ({ source }) => plugins.fetch(source),
+    "plugin.fetchUpdate": async ({ name }) => ({
+      staged: await plugins.fetchUpdate(name),
+    }),
+    "plugin.install": async ({ stageId, confirmed }) => ({
+      name: await plugins.install(stageId, confirmed),
+    }),
+    "plugin.discard": async ({ stageId }) => {
+      await plugins.discard(stageId);
+      return { ok: true };
+    },
     "plugin.sandbox": () => {
       const url = context.sandboxUrl();
       if (!url)
@@ -268,9 +279,11 @@ export function createCommands(context: CommandContext): Commands {
       return { ok: true };
     },
     "plugin.events": (params) => context.pluginEvents.read(params),
-    "plugin.remove": async ({ name }) => ({
-      dataDirectory: await plugins.remove(name),
-    }),
+    "plugin.remove": ({ name }) => plugins.remove(name),
+    "plugin.removeData": async ({ name }) => {
+      await plugins.removeData(name);
+      return { ok: true };
+    },
     "permission.respond": ({ sessionId, requestId, decision }) => {
       sessions.respond(sessionId, requestId, decision);
       return { ok: true };

@@ -14,7 +14,7 @@ const BLOCKED_PORTS = new Set([
 ]);
 
 export const HELP_TEXT = `Usage: tako [options]
-       tako plugin <list|link|remove> [...]
+       tako plugin <add|update|list|link|remove> [...]
 
 Claude のセッションに、生成 UI をプラグインで足すローカルのホストアプリ。
 サーバーを裏で起動し、ブラウザーで開く URL を表示します。
@@ -27,10 +27,17 @@ Options:
   -v, --version  版を表示する
 
 Plugins:
+  tako plugin add <name|url> [--yes]
+                                   一覧の名前か git の URL から追加する。URL の
+                                   あとに #<タグ、ブランチ、コミット> を付けると、
+                                   その版を入れる
+  tako plugin update [<name>] [--yes]
+                                   git から追加したプラグインを新しい版にする
+                                   (名前を省くとすべて)
   tako plugin list                 入れたプラグインと、サーバーの様子を表示する
   tako plugin link <path> [--yes]  手元のディレクトリーのプラグインを追加する
                                    (--yes は、示す内容を確かめずに追加する)
-  tako plugin remove <name>        プラグインを外す。データは残す`;
+  tako plugin remove <name>        プラグインを外す。データを消すかは別に確かめる`;
 
 export type CliAction =
   | { kind: "help" }
@@ -41,6 +48,9 @@ export type CliAction =
   | { kind: "plugin-list" }
   /** path は、起動した場所を基準に解決した絶対パス。 */
   | { kind: "plugin-link"; path: string; yes: boolean }
+  | { kind: "plugin-add"; source: string; yes: boolean }
+  /** name は、すべてのプラグインなら null。 */
+  | { kind: "plugin-update"; name: string | null; yes: boolean }
   | { kind: "plugin-remove"; name: string };
 
 function parsePort(value: string): number {
@@ -62,8 +72,9 @@ function parsePluginArgs(args: string[], cwd: string): CliAction {
   });
   const [command, target, ...rest] = positionals;
   if (rest.length > 0) throw new Error(`余分な引数があります: ${rest[0]}`);
-  if (values.yes && command !== "link")
-    throw new Error("--yes は tako plugin link にだけ使えます");
+  const yes = values.yes ?? false;
+  if (yes && !["add", "update", "link"].includes(command ?? ""))
+    throw new Error("--yes は tako plugin の add、update、link にだけ使えます");
   switch (command) {
     case "list":
       if (target !== undefined)
@@ -75,8 +86,16 @@ function parsePluginArgs(args: string[], cwd: string): CliAction {
       return {
         kind: "plugin-link",
         path: path.resolve(cwd, target),
-        yes: values.yes ?? false,
+        yes,
       };
+    case "add":
+      if (target === undefined)
+        throw new Error(
+          "追加するプラグインの名前か git の URL を指定してください",
+        );
+      return { kind: "plugin-add", source: target, yes };
+    case "update":
+      return { kind: "plugin-update", name: target ?? null, yes };
     case "remove":
       if (target === undefined)
         throw new Error("外すプラグインの名前を指定してください");
@@ -84,7 +103,7 @@ function parsePluginArgs(args: string[], cwd: string): CliAction {
     default:
       throw new Error(
         command === undefined
-          ? "tako plugin のあとに list、link、remove のどれかを指定してください"
+          ? "tako plugin のあとに add、update、list、link、remove のどれかを指定してください"
           : `tako plugin ${command} はありません`,
       );
   }

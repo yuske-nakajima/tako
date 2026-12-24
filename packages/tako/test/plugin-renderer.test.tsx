@@ -29,6 +29,9 @@ const ORIGIN = "http://127.0.0.1:4300";
 
 function plugin(overrides: Partial<PluginSummary> = {}): PluginSummary {
   return {
+    source: { kind: "link" },
+    mcp: [],
+    automatic: [],
     name: "logs",
     path: "/srv/plugins/logs",
     command: ["node", "server.mjs"],
