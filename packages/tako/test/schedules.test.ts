@@ -290,6 +290,7 @@ describe("ScheduleManager", () => {
         settingSources: ["user", "project", "local"],
         tools: ["Read", "Bash"],
         title: "Daily check",
+        scheduled: true,
       },
     ]);
     const [schedule] = manager.list();

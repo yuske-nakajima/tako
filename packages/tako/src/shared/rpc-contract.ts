@@ -313,6 +313,62 @@ export const pluginEventKindSchema = z.enum([
   "message",
 ]);
 
+const toolEventFields = {
+  kind: z.literal("tool"),
+  toolUseId: z.string(),
+  name: z.string(),
+};
+
+/** セッションのイベントの中身。tako-plugin-kit の PluginEventBody と同じ。 */
+export const pluginEventBodySchema = z.union([
+  z.object({
+    kind: z.literal("session"),
+    event: z.enum(["started", "resumed", "ended"]),
+    cwd: z.string(),
+    forkOf: z.string().nullable(),
+    scheduled: z.boolean(),
+  }),
+  z.object({ kind: z.literal("turn"), event: z.enum(["started", "ended"]) }),
+  z.object({
+    kind: z.literal("turn"),
+    event: z.literal("section"),
+    section: z.enum(["thinking", "text"]),
+    startedAt: z.number(),
+    endedAt: z.number(),
+  }),
+  z.object({ ...toolEventFields, event: z.enum(["started", "waiting"]) }),
+  z.object({
+    ...toolEventFields,
+    event: z.literal("ended"),
+    result: z.enum(["success", "error", "denied"]),
+  }),
+  z.object({
+    kind: z.literal("tool-input"),
+    toolUseId: z.string(),
+    input: z.unknown(),
+  }),
+  z.object({
+    kind: z.literal("message"),
+    role: z.enum(["user", "assistant"]),
+    text: z.string(),
+    images: z.int(),
+  }),
+]);
+export type PluginEventBody = z.infer<typeof pluginEventBodySchema>;
+
+/** プラグインのサーバーに渡すイベント。tako-plugin-kit の PluginEvent と同じ。 */
+export const pluginEventSchema = z.intersection(
+  pluginEventBodySchema,
+  z.object({
+    takoInstanceId: z.string(),
+    takoUrl: z.string(),
+    sessionId: z.string(),
+    seq: z.int(),
+    at: z.number(),
+  }),
+);
+export type PluginEvent = z.infer<typeof pluginEventSchema>;
+
 /** 指し示しの見せ方。tako-plugin-kit の POINTING_STYLES と同じ。 */
 export const pointingStyleSchema = z.enum(["pulse", "trace", "zoom"]);
 export type PointingStyleName = z.infer<typeof pointingStyleSchema>;
@@ -688,6 +744,23 @@ export const rpcMethods = {
       reason: z.string().max(500).nullable(),
     }),
     result: ok,
+  },
+  /**
+   * プラグインのサーバーが、番号の飛んだイベントを読み直す。after より後のものを番号の順に返す。
+   * token は起動情報のトークンで、そのプラグインに渡したイベントだけを返す。違えば unauthorized。
+   * missed は、求めた範囲にもう残していないイベントがある。takoInstanceId がいまの起動と違えば、空の一覧と true を返す。
+   */
+  "plugin.events": {
+    params: z.strictObject({
+      token: z.string().min(1),
+      takoInstanceId: z.string().min(1),
+      sessionId: z.string().min(1),
+      after: z.int().min(0),
+    }),
+    result: z.object({
+      events: z.array(pluginEventSchema),
+      missed: z.boolean(),
+    }),
   },
   /** サーバーを止めて外す。データは消さず、その場所を返す。 */
   "plugin.remove": {

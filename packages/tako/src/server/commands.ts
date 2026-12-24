@@ -13,6 +13,7 @@ import {
 } from "../shared/rpc-contract.js";
 import type { AgentSdk } from "./agent.js";
 import { CommandError } from "./command-error.js";
+import type { PluginEventHub } from "./plugin-events.js";
 import type { PluginManager } from "./plugins.js";
 import type { PointingHub } from "./pointing.js";
 import type { ScheduleManager } from "./schedules.js";
@@ -32,6 +33,7 @@ export interface CommandContext {
   schedules: ScheduleManager;
   plugins: PluginManager;
   pointing: PointingHub;
+  pluginEvents: PluginEventHub;
   sdk: AgentSdk;
   terminals: TerminalManager;
   /** 画面の /ws の接続が開いているか。 */
@@ -265,6 +267,7 @@ export function createCommands(context: CommandContext): Commands {
       context.pointing.answer(requestId, connectionId, { result, reason });
       return { ok: true };
     },
+    "plugin.events": (params) => context.pluginEvents.read(params),
     "plugin.remove": async ({ name }) => ({
       dataDirectory: await plugins.remove(name),
     }),

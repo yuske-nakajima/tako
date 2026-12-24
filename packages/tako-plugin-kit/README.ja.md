@@ -46,6 +46,69 @@ tako は、このファイルの出現と、トークン付きの `/.tako/health
 SIGTERM と SIGINT を受けると、ファイルを消してサーバーを閉じます。
 宣言で `data: true` にしたプラグインには、データを置くディレクトリーを環境変数 `TAKO_PLUGIN_DATA` で渡します。
 
+## セッションのイベント
+
+宣言の `events` に種類を書くと、tako が動かすセッションの出来事を、プラグインのサーバーで受け取れます。`server` が要ります。
+
+```json
+{ "events": ["session", "turn", "tool"] }
+```
+
+| 種類 | 届くもの |
+| --- | --- |
+| `session` | 開始（`started`）、再開（`resumed`）、終了（`ended`）、作業ディレクトリー、枝分かれの元の識別子（わからなければ `null`）、定期実行の回か |
+| `turn` | ターンの開始と終了、考えと返答の区間の時刻（`section`） |
+| `tool` | ツールの名前、呼び出しの識別子、開始、許可の確認待ち（`waiting`）、終了と結果（`success`、`error`、`denied`） |
+| `tool-input` | ツールの引数と、`tool` と同じ呼び出しの識別子 |
+| `message` | 利用者の文と、書き終えた Claude の返答。画像は枚数だけ |
+
+- 届くのは、宣言して、利用者が追加の前に確認した種類だけです。`!` のコマンドと出力、サブエージェントの中の文とツールは届きません
+- tako は `/.tako/events` に、トークン付きの JSON-RPC の notification を 1 つずつ送ります。`handleEvents()` は、トークンを確かめ、答えを返してから処理を呼びます。処理が Promise を返すと、サーバーを止めるときに 3 秒までその終わりを待ちます
+- どのイベントにも、tako の起動の識別子（`takoInstanceId`）、セッションの識別子、番号（`seq`）、時刻（`at`）が付きます。番号は、セッションごとに、このプラグインに渡すイベントだけを 1 から数えます。tako を起動し直すと 1 に戻り、前のイベントは読み直せません
+- 会話はプラグインを待ちません。サーバーが止まっている間のイベントは、起動し直したあとに続きから届きます。10 秒答えないイベントと、答えずに接続が切れることが 3 回続いたイベントは飛ばします。同じ番号が 2 度届くことがあります
+- 番号が飛んだら、`readEvents()` で、受け取った最後の番号より後を読み直せます。tako はセッションごとに新しい 1000 件を残し、終わったセッションの分は新しい 50 件のセッションまで残します。求めた範囲にもう残っていないイベントがあると、`missed` が `true` になります。イベントのあとに tako を起動し直していたときは、空の一覧と `missed: true` が返ります
+- 予定の記録から外れた定期実行の回と、閉じた枝は、tako を起動し直したあとに開き直すと、回の印と枝分かれの元がなくなります
+- 会話の途中で追加したプラグインには、追加したあとのイベントだけが届きます
+
+重なりを捨て、飛んだ分を読み直して、ファイルに記録する例です。起動し直したあとに同じイベントを 2 度記録しないよう、受け取った番号も記録から読みます。宣言に `data: true` が要ります。`PluginEvent` は `@yuske-nakajima/tako-plugin-kit` の型です。
+
+```ts
+const file = path.join(process.env.TAKO_PLUGIN_DATA!, "events.jsonl");
+const keyOf = (event: PluginEvent) =>
+  `${event.takoInstanceId}:${event.sessionId}`;
+const last = new Map<string, number>();
+if (existsSync(file))
+  for (const line of readFileSync(file, "utf8").split("\n").filter(Boolean)) {
+    const event: PluginEvent = JSON.parse(line);
+    last.set(keyOf(event), event.seq);
+  }
+let queue = Promise.resolve();
+
+async function receive(event: PluginEvent) {
+  const seen = last.get(keyOf(event)) ?? 0;
+  if (event.seq <= seen) return;
+  let events = [event];
+  if (event.seq > seen + 1) {
+    const backlog = await runtime.readEvents(event, seen);
+    if (backlog.events.length > 0) events = backlog.events;
+  }
+  await appendFile(
+    file,
+    events.map((item) => `${JSON.stringify(item)}\n`).join(""),
+  );
+  last.set(keyOf(event), events.at(-1)!.seq);
+}
+
+const server = createServer((request, response) => {
+  if (runtime.handleHealth(request, response)) return;
+  const received = runtime.handleEvents(request, response, (event) => {
+    queue = queue.then(() => receive(event)).catch(console.error);
+    return queue;
+  });
+  if (!received) response.writeHead(404).end();
+});
+```
+
 ## プラグインの画面
 
 宣言の `views` に書いたパスは、プラグインのサーバーのページです。tako は、それを右のペインの iframe で開きます。

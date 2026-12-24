@@ -39,6 +39,7 @@ export interface ScheduleSessions {
     settingSources: typeof DEFAULT_SETTING_SOURCES;
     tools: string[] | null;
     title: string;
+    scheduled: true;
   }): Promise<string>;
   get(sessionId: string, options: { view: false }): Promise<SessionSnapshot>;
   activity(sessionId: string): SessionActivity;
@@ -520,6 +521,7 @@ export class ScheduleManager {
         settingSources: DEFAULT_SETTING_SOURCES,
         tools: schedule.tools,
         title: schedule.name,
+        scheduled: true,
       });
       run.sessionId = sessionId;
       this.#rememberSession(sessionId, schedule.tools);

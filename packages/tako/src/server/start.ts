@@ -9,6 +9,7 @@ import { AppResultStore } from "./app-results.js";
 import { AppSandbox } from "./app-sandbox.js";
 import { createCommands } from "./commands.js";
 import { EventHub } from "./event-hub.js";
+import { PluginEventHub } from "./plugin-events.js";
 import type { PluginProcessTimings } from "./plugin-process.js";
 import { PluginManager } from "./plugins.js";
 import { describeOutcome, PointingHub } from "./pointing.js";
@@ -101,6 +102,12 @@ function claim(
 export async function startServer(options: StartOptions): Promise<StartResult> {
   const instanceId = randomUUID();
   const events = new EventHub();
+  let takoPort: number | null = null;
+  const pluginEvents = new PluginEventHub({
+    takoInstanceId: instanceId,
+    takoUrl: () => `http://${HOST}:${takoPort}`,
+    receivers: () => plugins.eventReceivers(),
+  });
   const sdk = options.sdk ?? createAgentSdk();
   // サーバーの記録と同じ場所に置き、開発中の起動を利用者の設定から分ける
   const home = path.dirname(options.runtimeFile);
@@ -110,7 +117,10 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     dataDirectory: path.join(home, "data"),
     log: (message) => console.error(message),
     logError: (error) => console.error(error),
-    onChange: () => events.publish({ type: "plugins" }),
+    onChange: () => {
+      events.publish({ type: "plugins" });
+      pluginEvents.wake();
+    },
     timings: options.pluginTimings,
   });
   const appResults = await AppResultStore.create(
@@ -129,6 +139,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     logError: (error) => console.error(error),
     plugins: () => plugins.sessionPlugins(),
     appResults,
+    onEvent: (sessionId, event) => pluginEvents.publish(sessionId, event),
     point: async (sessionId, request) =>
       describeOutcome(request, await pointing.point(sessionId, request)),
   });
@@ -141,7 +152,6 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     pointing.disconnect(connectionId);
   });
   const pageToken = randomBytes(32).toString("base64url");
-  let takoPort: number | null = null;
   const sandbox = new AppSandbox(() => takoPort);
   const schedules = await ScheduleManager.create({
     storeFile: path.join(path.dirname(options.runtimeFile), "schedules.json"),
@@ -162,6 +172,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
       schedules,
       plugins,
       pointing,
+      pluginEvents,
       sdk,
       terminals,
       isConnected: (connectionId) => events.has(connectionId),
@@ -181,6 +192,8 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     terminals.closeAll();
     pointing.close();
     await sessions.shutdown();
+    // セッションの終了のイベントを、プラグインのサーバーを止める前に送る
+    await pluginEvents.close();
     await plugins.stop();
     await sandbox.close();
     await appResults.flush();

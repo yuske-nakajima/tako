@@ -412,6 +412,13 @@ export class Transcript {
         break;
       case "system": {
         tasks = this.#systemMessage(message);
+        // 許可のモードや設定の規則で、利用者に確認せずに断ったツール
+        if (
+          message.subtype === "permission_denied" &&
+          typeof message.tool_use_id === "string" &&
+          message.agent_id === undefined
+        )
+          changed.push(...this.markDenied(message.tool_use_id));
         // init は入力ごとに届き、そのときのモードを知らせる
         if (message.subtype !== "init") break;
         if (typeof message.permissionMode === "string")

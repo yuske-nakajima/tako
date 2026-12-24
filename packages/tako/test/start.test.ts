@@ -1,8 +1,10 @@
 import { spawnSync } from "node:child_process";
 import {
+  mkdir,
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rm,
   stat,
   writeFile,
@@ -15,6 +17,7 @@ import {
 } from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { callServer } from "../src/server/probe.js";
 import {
@@ -23,6 +26,7 @@ import {
   withRuntimeLock,
 } from "../src/server/runtime-record.js";
 import { type StartResult, startServer } from "../src/server/start.js";
+import { assistantText, createFakeSdk, success } from "./fake-agent.js";
 
 let directory: string;
 let runtimeFile: string;
@@ -210,3 +214,116 @@ it("記録のロックは、失敗しても次に渡る", async () => {
   expect(order[0]).toBe(order[1]);
   expect(order[2]).toBe(order[3]);
 });
+
+/** 届いたイベントを 1 行ずつ書き、番号が飛んだら読み直した結果を書くプラグイン。 */
+const EVENT_PLUGIN = `
+import { appendFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createPluginRuntime } from ${JSON.stringify(
+  fileURLToPath(
+    new URL("../../tako-plugin-kit/src/runtime.ts", import.meta.url),
+  ),
+)};
+const write = (value) => appendFileSync("events.log", JSON.stringify(value) + "\\n");
+const runtime = createPluginRuntime({ version: "1.0.0" });
+let first = true;
+await runtime.listen(createServer((request, response) => {
+  if (runtime.handleHealth(request, response)) return;
+  if (runtime.handleEvents(request, response, async (event) => {
+    write(event);
+    if (first && event.seq > 1) write({ reread: await runtime.readEvents(event, 0) });
+    first = false;
+    if (event.text === "crash") process.exit(1);
+  })) return;
+  response.writeHead(404).end();
+}));
+`;
+
+it("確認した種類のイベントだけがプラグインに届き、落ちて復帰したら読み直せる", async () => {
+  const plugin = path.join(await realpath(directory), "plugin");
+  await mkdir(path.join(plugin, ".claude-plugin"), { recursive: true });
+  await mkdir(path.join(plugin, ".tako-plugin"));
+  await writeFile(
+    path.join(plugin, ".claude-plugin", "plugin.json"),
+    '{"name":"recorder"}',
+  );
+  await writeFile(
+    path.join(plugin, ".tako-plugin", "plugin.json"),
+    JSON.stringify({
+      contract: 1,
+      access: "read",
+      server: { command: process.execPath, args: ["server.mjs"] },
+      events: ["session", "message"],
+    }),
+  );
+  await writeFile(path.join(plugin, "server.mjs"), EVENT_PLUGIN);
+  const log = async () =>
+    (await readFile(path.join(plugin, "events.log"), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+  vi.spyOn(console, "error").mockImplementation(() => {});
+
+  const sdk = createFakeSdk();
+  const { record, close } = await start({
+    sdk,
+    pluginTimings: {
+      readyTimeoutMs: 5_000,
+      stableMs: 60_000,
+      retryDelaysMs: [10, 10],
+      killAfterMs: 1_000,
+      watchMs: 1_000,
+    },
+  });
+  const call = <M extends Parameters<typeof callServer>[1]>(
+    method: M,
+    params: Parameters<typeof callServer<M>>[2],
+  ) => callServer(record.port, method, params, 5_000);
+  await call("plugin.link", {
+    path: plugin,
+    approved: {
+      name: "recorder",
+      command: [process.execPath, "server.mjs"],
+      access: "read",
+      events: ["session", "message"],
+      renderers: [],
+    },
+  });
+  const { sessionId } = await call("session.start", {
+    cwd: directory,
+    prompt: "hello",
+  });
+  const query = sdk.queries[0];
+  query?.options.onToolStart("t1", "Bash", { command: "secret" });
+  query?.emit(assistantText("u1", "m1", "hi"));
+  query?.emit(success);
+  await vi.waitFor(async () => expect(await log()).toHaveLength(3), 10_000);
+  expect(await log()).toMatchObject([
+    { kind: "session", event: "started", seq: 1, sessionId },
+    { kind: "message", role: "user", text: "hello", seq: 2 },
+    { kind: "message", role: "assistant", text: "hi", seq: 3 },
+  ]);
+
+  // 落ちている間も会話は進み、起動し直したプラグインが続きを受け取って、前の分を読み直す
+  await call("session.send", { sessionId, text: "crash", images: [] });
+  await vi.waitFor(async () => expect(await log()).toHaveLength(4), 10_000);
+  await call("session.send", { sessionId, text: "after", images: [] });
+  await vi.waitFor(
+    async () => expect((await log()).at(-1)).toHaveProperty("reread"),
+    10_000,
+  );
+  const lines = await log();
+  expect(lines.at(-2)).toMatchObject({ text: "after", seq: 5 });
+  expect(lines.at(-1).reread.missed).toBe(false);
+  expect(
+    lines.at(-1).reread.events.map(({ seq }: { seq: number }) => seq),
+  ).toEqual([1, 2, 3, 4, 5]);
+
+  await close?.();
+  expect((await log()).at(-1)).toMatchObject({
+    kind: "session",
+    event: "ended",
+    seq: 6,
+  });
+  expect(JSON.stringify(await log())).not.toContain("secret");
+}, 30_000);
