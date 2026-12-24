@@ -7,6 +7,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "./i18n.js";
+import { capturePointer } from "./pointer.js";
 
 const MIN_SCALE = 0.25;
 const MAX_SCALE = 8;
@@ -54,7 +55,7 @@ export function ZoomView({
   };
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     drag.current = { x: event.clientX - offset.x, y: event.clientY - offset.y };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    capturePointer(event.currentTarget, event.pointerId);
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!drag.current) return;
