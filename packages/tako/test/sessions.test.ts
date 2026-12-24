@@ -1909,6 +1909,36 @@ describe("プラグインに渡すイベント", () => {
     expect(names(sessionId).slice(-2)).toEqual(["tool:ended", "turn:ended"]);
   });
 
+  it("続けて送った文が残っていても、止まった応答の区間とツールはその場で閉じる", async () => {
+    const { sessionId, query } = await start();
+    const open = (id: string) => {
+      query.emit(stream({ type: "message_start", message: { id } }));
+      query.emit(
+        stream({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text" },
+        }),
+      );
+    };
+    open("m1");
+    query.emit({ ...assistantText("u1", "m1", "cut of"), aborted: true });
+    await settle();
+    expect(names(sessionId).slice(3)).toEqual(["turn:section"]);
+    open("m2");
+    query.options.onToolStart("t1", "Bash", {});
+    manager.send(sessionId, "queued");
+    query.emit({ ...success, queued_turn_count: 1 });
+    await settle();
+    expect(names(sessionId).slice(4)).toEqual([
+      "tool:started",
+      "tool-input",
+      "message:user",
+      "turn:section",
+      "tool:ended",
+    ]);
+  });
+
   it("サブエージェント、書きかけの文、! のコマンドと出力は渡さない", async () => {
     const { sessionId, query } = await start();
     const before = pluginEvents.length;
@@ -2012,6 +2042,16 @@ describe("プラグインに渡すイベント", () => {
     expect(pluginEvents.at(-1)).toMatchObject({
       sessionId: run,
       event: "started",
+      scheduled: true,
+    });
+    // 予定の記録から外れた回を開き直しても、印を付ける
+    await manager.close(run);
+    sdk.sessions = [
+      { sessionId: run, summary: "run", lastModified: 0, cwd: directory },
+    ];
+    await manager.resume(run);
+    expect(pluginEvents.at(-1)).toMatchObject({
+      event: "resumed",
       scheduled: true,
     });
   });

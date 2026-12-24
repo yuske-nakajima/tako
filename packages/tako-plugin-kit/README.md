@@ -67,6 +67,7 @@ List kinds in `events` of the declaration to receive what happens in the session
 - Every event has the ID of the tako start (`takoInstanceId`), the session ID, a number (`seq`), and the time (`at`). The number counts only the events for this plugin, from 1 in each session. When tako restarts, it goes back to 1 and earlier events can no longer be read
 - The conversation does not wait for plugins. Events that happen while your server is down arrive after it restarts, from where it left off. tako skips an event that gets no answer for 10 seconds, or whose connection closes without an answer 3 times in a row. The same number can arrive twice
 - When a number is skipped, `readEvents()` reads the events after the last number you received. tako keeps the latest 1000 for each session, and for ended sessions, those of the latest 50 sessions. `missed` is `true` when some events in the range you asked for are gone. When tako has restarted since the event, the list is empty and `missed` is `true`
+- A scheduled run that is no longer in the schedule's history, or a closed fork, loses the scheduled mark or the ID it was forked from when it is reopened after tako restarts
 - A plugin added in the middle of a conversation gets only the events after that
 
 This example drops duplicates, reads skipped events, and records them in a file. It also reads the last numbers from the file, so that it does not record the same events twice after a restart. It needs `data: true` in the declaration. `PluginEvent` is a type in `@yuske-nakajima/tako-plugin-kit`.

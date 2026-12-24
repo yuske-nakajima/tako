@@ -134,8 +134,6 @@ class Session {
   /** 動いている間に足して、読み込まれなかったプラグイン。 */
   addErrors: SessionState["pluginErrors"] = [];
 
-  /** 定期実行の回として始めた。 */
-  scheduled = false;
   readonly events: SessionEventTracker;
 
   constructor(
@@ -307,6 +305,8 @@ export class SessionManager {
   readonly #closedSeq = new Map<string, number>();
   /** 枝の、元のセッションの識別子。閉じて開き直した枝にも、イベントで元を示す。 */
   readonly #forkSources = new Map<string, string>();
+  /** 定期実行の回。予定を消したあとに開き直した回にも、イベントで印を付ける。 */
+  readonly #scheduledRuns = new Set<string>();
   #starred = new Set<string>();
   /** claude の記録で見つからなかった ★。一覧を読むたびに探し直さない。付け直すと探し直す。 */
   readonly #starMisses = new Set<string>();
@@ -476,10 +476,12 @@ export class SessionManager {
         Promise.resolve("Could not point: pointing is not available."),
     });
     session.query = query;
+    if (this.#scheduled().listed.has(session.id))
+      this.#scheduledRuns.add(session.id);
     session.events.start(event, {
       cwd: session.cwd,
       forkOf: this.#forkSources.get(session.id) ?? null,
-      scheduled: session.scheduled || this.#scheduled().listed.has(session.id),
+      scheduled: this.#scheduledRuns.has(session.id),
     });
     void this.#consume(session, query);
   }
@@ -730,7 +732,7 @@ export class SessionManager {
       titlePending: false,
     });
     session.historyLoaded = true;
-    session.scheduled = params.scheduled ?? false;
+    if (params.scheduled) this.#scheduledRuns.add(session.id);
     this.#sessions.set(session.id, session);
     this.#launch(session, executable, { sessionId: session.id }, "started");
     if (params.prompt) this.#sendTo(session, params.prompt);

@@ -7,7 +7,7 @@ export type PluginEventBody =
       cwd: string;
       /** 枝分かれの元のセッションの識別子。枝でないか、tako を起動し直したあとに閉じた枝を開き直して、元がわからなければ null。 */
       forkOf: string | null;
-      /** 定期実行の回か。 */
+      /** 定期実行の回か。予定の記録から外れた回を、tako を起動し直したあとに開き直すと false になる。 */
       scheduled: boolean;
     }
   | { kind: "turn"; event: "started" | "ended" }

@@ -76,10 +76,14 @@ export class SessionEventTracker {
 
   turnEnded(): void {
     if (!this.#session || !this.#inTurn) return;
-    for (const index of [...this.#sections.keys()]) this.#closeSection(index);
+    this.#closeSections();
     this.#closeTools();
     this.#inTurn = false;
     this.#emit({ kind: "turn", event: "ended" });
+  }
+
+  #closeSections(): void {
+    for (const index of [...this.#sections.keys()]) this.#closeSection(index);
   }
 
   #closeSection(index: number): void {
@@ -99,20 +103,22 @@ export class SessionEventTracker {
    * サブエージェントのものは読み飛ばす。
    */
   observe(message: AgentMessage): void {
-    if (message.type === "assistant" && message.aborted === true)
+    if (!this.#session || message.parent_tool_use_id != null) return;
+    if (message.type === "assistant" && message.aborted === true) {
       this.#aborted = message.uuid;
-    if (
-      !this.#session ||
-      message.type !== "stream_event" ||
-      message.parent_tool_use_id != null ||
-      !isRecord(message.event)
-    )
-      return;
+      this.#closeSections();
+    }
+    // 続けて送った文が残っていてターンが続くときも、いまの応答はここで終わる
+    if (message.type === "result") {
+      this.#closeSections();
+      this.#closeTools();
+    }
+    if (message.type !== "stream_event" || !isRecord(message.event)) return;
     const { event } = message;
     if (event.type === "message_start") {
       // 裏のタスクの終わりなど、利用者の発言なしに claude が始めるターンもある
       this.turnStarted();
-      for (const index of [...this.#sections.keys()]) this.#closeSection(index);
+      this.#closeSections();
       return;
     }
     if (typeof event.index !== "number") return;
