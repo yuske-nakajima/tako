@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.0](https://github.com/yuske-nakajima/tako/compare/tako-v0.3.0...tako-v0.4.0) (2026-12-24)
+
+
+### Features
+
+* **tako:** Claude がプラグインの画面の対象を指し示す ([#34](https://github.com/yuske-nakajima/tako/issues/34)) ([6607049](https://github.com/yuske-nakajima/tako/commit/6607049a836637299aa3314f75f32551f8eab4c5))
+* **tako:** MCP Apps の画面を会話の中に出す ([#28](https://github.com/yuske-nakajima/tako/issues/28)) ([b1df346](https://github.com/yuske-nakajima/tako/commit/b1df3468f94d61f73087218347b261b0ecdb0367))
+* **tako:** プラグインの renderers でツールとコマンドの出力を描く ([#31](https://github.com/yuske-nakajima/tako/issues/31)) ([d360189](https://github.com/yuske-nakajima/tako/commit/d360189e868b27f36b9ee68c145f32dd08ca3ce8))
+* **tako:** プラグインのサーバーの画面をペインに出す ([#27](https://github.com/yuske-nakajima/tako/issues/27)) ([b3f7108](https://github.com/yuske-nakajima/tako/commit/b3f7108d354711b93768b7679ccc4eaae2994eeb))
+* **tako:** プラグインを link で差し、サーバーを起動してセッションに渡す ([#25](https://github.com/yuske-nakajima/tako/issues/25)) ([0e29c82](https://github.com/yuske-nakajima/tako/commit/0e29c8208edb7e45385c036f087b8587bb659043))
+
+
+### Bug Fixes
+
+* **tako:** ポインターを掴めないときもドラッグを続ける ([#32](https://github.com/yuske-nakajima/tako/issues/32)) ([0768bd4](https://github.com/yuske-nakajima/tako/commit/0768bd44f0eb9fde685e4f6f2fd2c243b6029811))
+
 ## [0.3.0](https://github.com/yuske-nakajima/tako/compare/tako-v0.2.0...tako-v0.3.0) (2026-12-20)
 
 
