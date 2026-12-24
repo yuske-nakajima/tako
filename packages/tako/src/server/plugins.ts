@@ -9,6 +9,7 @@ import { PLUGIN_HOST } from "@yuske-nakajima/tako-plugin-kit/runtime";
 import {
   type AppTool,
   type PluginDisclosure,
+  type PluginEventBody,
   type PluginRenderer,
   type PluginSummary,
   RPC_ERROR,
@@ -57,6 +58,16 @@ export interface PluginPointingTarget {
   views: string[];
   /** 動いているサーバーのオリジン。動いていなければ null。 */
   origin: string | null;
+}
+
+/** セッションのイベントを受け取るプラグイン。 */
+export interface PluginEventReceiver {
+  name: string;
+  /** 追加し直すと変わる。前の宣言で渡したイベントを、新しいプラグインに見せないために使う。 */
+  key: object;
+  kinds: readonly PluginEventBody["kind"][];
+  /** 動いているサーバー。動いていなければ null。 */
+  server: { port: number; token: string } | null;
 }
 
 interface LoadedPlugin {
@@ -395,6 +406,24 @@ export class PluginManager {
       views: (manifest?.views ?? []).map((view) => view.path),
       origin: originOf(plugin.process?.info ?? null),
     };
+  }
+
+  /** 宣言して利用者が確認したイベントの種類を持つ、読み込めたプラグイン。 */
+  eventReceivers(): PluginEventReceiver[] {
+    return [...this.#plugins.values()].flatMap((plugin) => {
+      const kinds = plugin.manifest?.events ?? [];
+      if (plugin.problem !== null || !plugin.process || kinds.length === 0)
+        return [];
+      const info = plugin.process.info;
+      return [
+        {
+          name: plugin.configured.name,
+          key: plugin,
+          kinds,
+          server: info ? { port: info.port, token: info.token } : null,
+        },
+      ];
+    });
   }
 
   /** セッションに渡す、読み込めたプラグイン。 */

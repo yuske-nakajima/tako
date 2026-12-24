@@ -11,6 +11,7 @@ import WebSocket from "ws";
 import { createApp } from "../src/server/app.js";
 import { type Commands, createCommands } from "../src/server/commands.js";
 import { EventHub } from "../src/server/event-hub.js";
+import { PluginEventHub } from "../src/server/plugin-events.js";
 import { PluginManager } from "../src/server/plugins.js";
 import { PointingHub } from "../src/server/pointing.js";
 import { ScheduleManager } from "../src/server/schedules.js";
@@ -93,6 +94,11 @@ beforeEach(async () => {
       schedules,
       plugins,
       pointing,
+      pluginEvents: new PluginEventHub({
+        takoInstanceId: INSTANCE_ID,
+        takoUrl: () => `http://127.0.0.1:${port}`,
+        receivers: () => plugins.eventReceivers(),
+      }),
       sdk,
       terminals: new TerminalManager({
         load: async () => null,

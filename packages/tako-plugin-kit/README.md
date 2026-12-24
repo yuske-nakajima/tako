@@ -46,6 +46,56 @@ tako waits for that file and for `/.tako/health`, called with the token, to retu
 On SIGTERM or SIGINT, the runtime removes the file and closes the server.
 A plugin whose declaration sets `data: true` gets its data directory in the `TAKO_PLUGIN_DATA` environment variable.
 
+## Session events
+
+List kinds in `events` of the declaration to receive what happens in the sessions tako runs, on the plugin's server. It needs `server`.
+
+```json
+{ "events": ["session", "turn", "tool"] }
+```
+
+| Kind | What arrives |
+| --- | --- |
+| `session` | Start (`started`), resume (`resumed`), and end (`ended`), the working directory, the ID of the session it was forked from, and whether it is a scheduled run |
+| `turn` | Start and end of a turn, and the times of each stretch of thinking and answering (`section`) |
+| `tool` | The tool name, the call ID, start, waiting for permission (`waiting`), and end with the result (`success`, `error`, or `denied`) |
+| `tool-input` | The tool's arguments, with the same call ID as `tool` |
+| `message` | The user's messages and Claude's finished answers. Images arrive only as a count |
+
+- Only the kinds you declare, and the user confirmed before adding the plugin, arrive. `!` commands and their output, and the messages and tools inside subagents, do not
+- tako sends JSON-RPC notifications with the token to `/.tako/events`, one at a time. `handleEvents()` checks the token and calls your handler after answering
+- Every event has the ID of the tako start (`takoInstanceId`), the session ID, a number (`seq`), and the time (`at`). The number counts only the events for this plugin, from 1 in each session. When tako restarts, it goes back to 1 and earlier events can no longer be read
+- The conversation does not wait for plugins. Events that happen while your server is down arrive after it restarts, from where it left off. tako skips an event that gets no answer for 10 seconds. The same number can arrive twice
+- When a number is skipped, `readEvents()` reads the events after the last number you received. tako keeps the latest 1000 for each session, and for ended sessions, those of the latest 50 sessions. `missed` is `true` when some events in the range you asked for are gone
+- A plugin added in the middle of a conversation gets only the events after that
+
+This example drops duplicates and reads skipped events. `PluginEvent` is a type in `@yuske-nakajima/tako-plugin-kit`.
+
+```ts
+const last = new Map<string, number>();
+let queue = Promise.resolve();
+
+async function receive(event: PluginEvent) {
+  const key = `${event.takoInstanceId}:${event.sessionId}`;
+  const seen = last.get(key) ?? 0;
+  if (event.seq <= seen) return;
+  const events =
+    event.seq === seen + 1
+      ? [event]
+      : (await runtime.readEvents(event, seen)).events;
+  for (const item of events) record(item);
+  last.set(key, events.at(-1)?.seq ?? event.seq);
+}
+
+const server = createServer((request, response) => {
+  if (runtime.handleHealth(request, response)) return;
+  const received = runtime.handleEvents(request, response, (event) => {
+    queue = queue.then(() => receive(event)).catch(console.error);
+  });
+  if (!received) response.writeHead(404).end();
+});
+```
+
 ## Plugin views
 
 The paths a plugin declares in `views` are pages of its server. tako opens them in an iframe in the pane on the right.

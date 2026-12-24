@@ -12,7 +12,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppResultStore } from "../src/server/app-results.js";
 import { SessionManager } from "../src/server/sessions.js";
 import { SHELL_OUTPUT_LIMIT, type ShellHandlers } from "../src/server/shell.js";
-import type { ServerEvent } from "../src/shared/rpc-contract.js";
+import type {
+  PluginEventBody,
+  ServerEvent,
+} from "../src/shared/rpc-contract.js";
 import {
   assistantText,
   createFakeSdk,
@@ -27,6 +30,8 @@ let storeFile: string;
 let sdk: FakeSdk;
 let events: ServerEvent[];
 let errors: unknown[];
+/** プラグインに渡すイベント。 */
+let pluginEvents: (PluginEventBody & { sessionId: string })[];
 let manager: SessionManager;
 
 interface FakeShell {
@@ -49,6 +54,7 @@ async function createManager(
     storeFile,
     publish: (event) => events.push(event),
     logError: (error) => errors.push(error),
+    onEvent: (sessionId, event) => pluginEvents.push({ sessionId, ...event }),
     runShell: (command, cwd, handlers) => {
       const shell: FakeShell = {
         command,
@@ -78,6 +84,7 @@ beforeEach(async () => {
   sdk = createFakeSdk();
   events = [];
   errors = [];
+  pluginEvents = [];
   shells = [];
   manager = await createManager();
 });
@@ -1755,5 +1762,209 @@ describe("プラグインの画面", () => {
       { kind: "tool", id: "t1", structuredContent: { note: "hello" } },
       { kind: "user", text: "Again", app: APP },
     ]);
+  });
+});
+
+describe("プラグインに渡すイベント", () => {
+  /** 種類と出来事だけを並べる。 */
+  const names = (sessionId: string) =>
+    pluginEvents
+      .filter((event) => event.sessionId === sessionId)
+      .map((event) =>
+        "event" in event
+          ? `${event.kind}:${event.event}`
+          : event.kind === "message"
+            ? `message:${event.role}`
+            : event.kind,
+      );
+  const stream = (event: unknown, parent: string | null = null) => ({
+    type: "stream_event",
+    parent_tool_use_id: parent,
+    event,
+  });
+
+  it("開始からツール、返答、終了までを、起きた順に渡す", async () => {
+    const { sessionId, query } = await start("hello");
+    query.emit(stream({ type: "message_start", message: { id: "m1" } }));
+    for (const [index, type] of ["thinking", "text"].entries()) {
+      query.emit(
+        stream({ type: "content_block_start", index, content_block: { type } }),
+      );
+      query.emit(stream({ type: "content_block_stop", index }));
+    }
+    query.emit(assistantText("u1", "m1", "reading"));
+    query.options.onToolStart("t1", "Read", { file_path: "/a" });
+    query.emit(toolUse("u2", "m1", "t1", "Read", { file_path: "/a" }));
+    query.emit(toolResult("t1", "body"));
+    query.emit(success);
+    await settle();
+    await manager.close(sessionId);
+    await settle();
+    expect(names(sessionId)).toEqual([
+      "session:started",
+      "turn:started",
+      "message:user",
+      "tool:started",
+      "tool-input",
+      "turn:section",
+      "turn:section",
+      "message:assistant",
+      "tool:ended",
+      "turn:ended",
+      "session:ended",
+    ]);
+    expect(pluginEvents[0]).toEqual({
+      sessionId,
+      kind: "session",
+      event: "started",
+      cwd: directory,
+      forkOf: null,
+      scheduled: false,
+    });
+    expect(pluginEvents).toContainEqual({
+      sessionId,
+      kind: "tool-input",
+      toolUseId: "t1",
+      input: { file_path: "/a" },
+    });
+    expect(pluginEvents).toContainEqual({
+      sessionId,
+      kind: "tool",
+      event: "ended",
+      toolUseId: "t1",
+      name: "Read",
+      result: "success",
+    });
+    const sections = pluginEvents.flatMap((event) =>
+      event.kind === "turn" && event.event === "section" ? [event] : [],
+    );
+    expect(sections.map(({ section }) => section)).toEqual([
+      "thinking",
+      "text",
+    ]);
+    for (const { startedAt, endedAt } of sections)
+      expect(endedAt).toBeGreaterThanOrEqual(startedAt);
+  });
+
+  it("許可を待ったことと断ったことを 1 度ずつ渡し、断る理由の文も渡す", async () => {
+    const { sessionId, query } = await start();
+    query.options.onToolStart("t1", "Bash", { command: "ls" });
+    const answer = query.ask("Bash", { command: "ls" }, "t1");
+    manager.send(sessionId, "don't");
+    await answer;
+    query.emit(toolResult("t1", "denied", true));
+    await settle();
+    expect(names(sessionId).slice(3)).toEqual([
+      "tool:started",
+      "tool-input",
+      "tool:waiting",
+      "message:user",
+      "tool:ended",
+    ]);
+    expect(pluginEvents.at(-1)).toMatchObject({ result: "denied" });
+  });
+
+  it("サブエージェント、書きかけの文、! のコマンドと出力は渡さない", async () => {
+    const { sessionId, query } = await start();
+    const before = pluginEvents.length;
+    query.emit(
+      stream(
+        {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text" },
+        },
+        "t0",
+      ),
+    );
+    query.emit(stream({ type: "message_start", message: { id: "m1" } }));
+    query.emit(
+      stream({
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text" },
+      }),
+    );
+    query.emit(
+      stream({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "half" },
+      }),
+    );
+    await settle();
+    await manager.runShell(sessionId, "echo secret");
+    shells[0]?.handlers.onOutput("stdout", "secret");
+    shells[0]?.handlers.onExit(0);
+    expect(pluginEvents.slice(before)).toEqual([]);
+    query.emit(success);
+    await settle();
+    // ターンの終わりで、書きかけの区間も閉じる
+    expect(names(sessionId).slice(before)).toEqual([
+      "turn:section",
+      "turn:ended",
+    ]);
+    manager.send(sessionId, "next");
+    expect(pluginEvents.at(-1)).toMatchObject({ role: "user", text: "next" });
+  });
+
+  it("落ちたプロセスの終わっていないツールとターンを閉じ、再開では前の会話を渡さない", async () => {
+    const { sessionId, query } = await start();
+    query.options.onToolStart("t1", "Bash", {});
+    query.fail(new Error("gone"));
+    await settle();
+    expect(names(sessionId).slice(-3)).toEqual([
+      "tool:ended",
+      "turn:ended",
+      "session:ended",
+    ]);
+    pluginEvents = [];
+    await manager.resume(sessionId);
+    expect(names(sessionId)).toEqual(["session:resumed"]);
+    // 利用者の発言なしに claude が始めたターンも渡す
+    sdk.queries
+      .at(-1)
+      ?.emit(stream({ type: "message_start", message: { id: "m2" } }));
+    await settle();
+    expect(names(sessionId)).toEqual(["session:resumed", "turn:started"]);
+  });
+
+  it("枝には元の識別子を、定期実行の回には印を付ける", async () => {
+    const { sessionId, query } = await start();
+    query.emit(assistantText("u1", "m1", "answer"));
+    query.emit(success);
+    await settle();
+    sdk.histories.set(sessionId, [
+      { type: "assistant", uuid: "u1", message: { content: "answer" } },
+    ]);
+    const fork = await manager.fork(sessionId, "u1");
+    expect(pluginEvents.filter((event) => event.sessionId === fork)).toEqual([
+      {
+        sessionId: fork,
+        kind: "session",
+        event: "started",
+        cwd: directory,
+        forkOf: sessionId,
+        scheduled: false,
+      },
+    ]);
+    const run = await manager.start({
+      cwd: directory,
+      permissionMode: null,
+      settingSources: [],
+      scheduled: true,
+    });
+    expect(pluginEvents.at(-1)).toMatchObject({
+      sessionId: run,
+      event: "started",
+      scheduled: true,
+    });
+  });
+
+  it("tako を止めるときに、動いているセッションの終了を渡す", async () => {
+    const { sessionId } = await start();
+    await manager.shutdown();
+    await settle();
+    expect(names(sessionId).slice(-2)).toEqual(["turn:ended", "session:ended"]);
   });
 });

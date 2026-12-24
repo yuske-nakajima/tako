@@ -10,6 +10,7 @@ import {
   type PastSession,
   type PermissionMode,
   type PermissionRequest,
+  type PluginEventBody,
   permissionModeSchema,
   RPC_ERROR,
   type ServerEvent,
@@ -33,6 +34,7 @@ import { CommandError } from "./command-error.js";
 import { Inbox } from "./inbox.js";
 import type { SessionPlugin } from "./plugins.js";
 import type { PointRequest } from "./pointing.js";
+import { SessionEventTracker } from "./session-events.js";
 import {
   BrokenSessionsError,
   readSessions,
@@ -132,7 +134,15 @@ class Session {
   /** 動いている間に足して、読み込まれなかったプラグイン。 */
   addErrors: SessionState["pluginErrors"] = [];
 
-  constructor(stored: StoredSession) {
+  /** 定期実行の回として始めた。 */
+  scheduled = false;
+  readonly events: SessionEventTracker;
+
+  constructor(
+    stored: StoredSession,
+    onEvent: (event: PluginEventBody) => void,
+  ) {
+    this.events = new SessionEventTracker(onEvent);
     this.id = stored.id;
     this.cwd = stored.cwd;
     this.title = stored.title;
@@ -204,6 +214,8 @@ export interface SessionManagerOptions {
   plugins?: () => SessionPlugin[];
   /** MCP Apps の画面に渡した structuredContent を覚える。省くと覚えない。 */
   appResults?: AppResultStore;
+  /** プラグインに渡すイベント。省くと渡さない。 */
+  onEvent?: (sessionId: string, event: PluginEventBody) => void;
   /** 共通のツール point の処理。Claude に返す文を返す。省くと、指し示せないと返す。 */
   point?: (sessionId: string, request: PointRequest) => Promise<string>;
 }
@@ -324,7 +336,7 @@ export class SessionManager {
     const manager = new SessionManager(options);
     const stored = await readStored(options);
     for (const session of stored.sessions)
-      manager.#sessions.set(session.id, new Session(session));
+      manager.#sessions.set(session.id, manager.#create(session));
     manager.#starred = new Set(stored.starred);
     return manager;
   }
@@ -336,6 +348,12 @@ export class SessionManager {
   syncPendingTitles(): void {
     for (const session of this.#sessions.values())
       if (session.titlePending && session.sent) void this.#syncTitle(session);
+  }
+
+  #create(stored: StoredSession): Session {
+    return new Session(stored, (event) =>
+      this.#options.onEvent?.(stored.id, event),
+    );
   }
 
   #get(sessionId: string): Session {
@@ -367,6 +385,8 @@ export class SessionManager {
     { state = false, reset = false } = {},
   ): void {
     if (entries.length === 0 && !state && !reset) return;
+    // 読み直した履歴は、いま起きたことではない
+    if (!reset) session.events.entries(entries);
     // 閉じてすぐ開き直すと、古いプロセスの残りの知らせが、新しいセッションと番号を取り合う
     if (session.closed && this.#sessions.has(session.id)) return;
     session.seq += 1;
@@ -405,6 +425,7 @@ export class SessionManager {
     session: Session,
     executable: string,
     mode: { sessionId: string } | { resume: string },
+    event: "started" | "resumed",
   ): void {
     const inbox = new Inbox<AgentUserMessage>();
     session.inbox = inbox;
@@ -451,6 +472,11 @@ export class SessionManager {
         Promise.resolve("Could not point: pointing is not available."),
     });
     session.query = query;
+    session.events.start(event, {
+      cwd: session.cwd,
+      forkOf: session.forkOf?.sessionId ?? null,
+      scheduled: session.scheduled || this.#scheduled().listed.has(session.id),
+    });
     void this.#consume(session, query);
   }
 
@@ -476,6 +502,7 @@ export class SessionManager {
     let failure: unknown = null;
     try {
       for await (const message of query) {
+        session.events.stream(message);
         const update = session.transcript.apply(message);
         // 画面を出せるのは tako のプラグインのツールだけ。ほかの MCP のサーバーの結果は残さない
         for (const entry of update.entries)
@@ -510,6 +537,7 @@ export class SessionManager {
           state = true;
         }
         this.#emit(session, update.entries, { state });
+        if (update.turnEnded) session.events.turnEnded();
       }
     } catch (error) {
       failure = error;
@@ -535,6 +563,7 @@ export class SessionManager {
       entries.push(session.transcript.notice("error", message));
     }
     this.#emit(session, entries, { state: true });
+    session.events.end();
     void this.#save();
   }
 
@@ -657,6 +686,7 @@ export class SessionManager {
       }
       session.permissions.set(request.id, { request, resolve: settle });
       session.permissionsAsked += 1;
+      if (ask.toolUseId) session.events.waiting(ask.toolUseId);
       ask.signal.addEventListener(
         "abort",
         () => settle({ behavior: "deny", message: "Cancelled." }),
@@ -677,9 +707,11 @@ export class SessionManager {
     tools?: string[] | null;
     /** 一覧に出す名前。省くと最初の文から作る。 */
     title?: string;
+    /** 定期実行の回か。 */
+    scheduled?: boolean;
   }): Promise<string> {
     const executable = await this.#executable();
-    const session = new Session({
+    const session = this.#create({
       id: randomUUID(),
       cwd: params.cwd,
       title:
@@ -694,8 +726,9 @@ export class SessionManager {
       titlePending: false,
     });
     session.historyLoaded = true;
+    session.scheduled = params.scheduled ?? false;
     this.#sessions.set(session.id, session);
-    this.#launch(session, executable, { sessionId: session.id });
+    this.#launch(session, executable, { sessionId: session.id }, "started");
     if (params.prompt) this.#sendTo(session, params.prompt);
     else this.#emit(session, [], { state: true });
     await this.#save();
@@ -737,7 +770,7 @@ export class SessionManager {
     const info = await this.#options.sdk.findSession(sessionId);
     if (!info?.cwd) throw notFound();
     return this.#relaunch(
-      new Session({
+      this.#create({
         id: sessionId,
         cwd: info.cwd,
         title: info.summary,
@@ -754,7 +787,10 @@ export class SessionManager {
   }
 
   /** 保存された会話を続けるプロセスを起動する。起動できてから、開いたセッションに加える。 */
-  async #relaunch(session: Session): Promise<string> {
+  async #relaunch(
+    session: Session,
+    event: "started" | "resumed" = "resumed",
+  ): Promise<string> {
     const executable = await this.#executable();
     await this.#loadHistory(session);
     if (session.closed || this.#shuttingDown) throw notFound();
@@ -765,6 +801,7 @@ export class SessionManager {
       session,
       executable,
       session.sent ? { resume: session.id } : { sessionId: session.id },
+      event,
     );
     this.#emit(session, session.transcript.entries(), {
       state: true,
@@ -857,6 +894,7 @@ export class SessionManager {
     }
     this.#emit(session, sent);
     session.status = "running";
+    session.events.turnStarted();
     this.#emit(session, [entry], { state: true });
   }
 
@@ -1065,7 +1103,7 @@ export class SessionManager {
       source.forkOf && source.forkOf.localMessageId === messageId
         ? source.forkOf
         : null;
-    const session = new Session({
+    const session = this.#create({
       id: forkId,
       cwd: source.cwd,
       title: source.title,
@@ -1088,7 +1126,7 @@ export class SessionManager {
         this.#options.logError(error);
       }
     }
-    return this.#relaunch(session);
+    return this.#relaunch(session, "started");
   }
 
   branches(sessionId: string): { messageId: string; sessionIds: string[] }[] {
@@ -1135,6 +1173,7 @@ export class SessionManager {
     }
     session.closing = true;
     session.closed = true;
+    session.events.end();
     this.#closedSeq.set(session.id, session.seq);
     for (const run of session.shellGroups) if (!run.gone) run.stop();
     session.shells.clear();
@@ -1329,6 +1368,7 @@ export class SessionManager {
       // 取っておいた画面の操作は記録に残らないので、開いている画面に送らなかったことを知らせる
       const dropped = this.#dropAppQueue(session, "tako stopped");
       if (dropped.length > 0) this.#emit(session, dropped);
+      session.events.end();
       session.inbox?.end();
       session.query?.close();
     }
