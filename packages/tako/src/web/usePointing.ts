@@ -122,9 +122,11 @@ export function usePointing(options: {
     current.current = null;
     setPending(null);
   }, []);
-  // 答える前にペインを閉じられるか、サーバーが止まると、依頼を渡す画面がなくなる
+  // 答える前に、別のセッションか別のタブを開くか、ペインを閉じられるか、サーバーが止まると、
+  // 利用者に見えるところで示せなくなる
   const shown = pending
-    ? options.layout.open.some((view) => viewKey(view) === pending.view) &&
+    ? options.sessionId === pending.sessionId &&
+      options.layout.active === pending.view &&
       options.plugins?.find((plugin) => plugin.name === pending.plugin)
         ?.origin != null
     : true;
@@ -132,7 +134,8 @@ export function usePointing(options: {
     if (pending && !shown)
       finish(pending.requestId, {
         result: "unavailable",
-        reason: "The plugin's view was closed before it answered.",
+        reason:
+          "The user moved away from the plugin's view before it answered.",
       });
   }, [pending, shown, finish]);
   return { pending, finish };

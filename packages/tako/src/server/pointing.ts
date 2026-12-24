@@ -11,7 +11,7 @@ import type { PluginPointingTarget } from "./plugins.js";
 export interface PointRequest {
   plugin: string;
   target: string;
-  /** 省くと pulse。プラグインが対応しない見せ方も pulse にする。 */
+  /** 省くと pulse。宣言にない見せ方は pulse、pulse も宣言になければ宣言の最初の見せ方にする。 */
   style?: PointingStyleName;
   /** 吹き出しに添える説明。 */
   message?: string;
@@ -43,6 +43,16 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 
 const NOT_OPEN =
   "No tako page has this session open. The user may not have it open in a browser.";
+
+/** プラグインが宣言した見せ方だけを送る。 */
+function pickStyle(
+  styles: readonly PointingStyleName[],
+  requested: PointingStyleName,
+): PointingStyleName {
+  if (styles.includes(requested)) return requested;
+  if (styles.includes("pulse")) return "pulse";
+  return styles[0] ?? "pulse";
+}
 
 function unavailable(reason: string): PointOutcome {
   return { result: "unavailable", reason };
@@ -89,10 +99,10 @@ export class PointingHub {
       return Promise.resolve(
         unavailable("The plugin's server is not running."),
       );
-    const requested = request.style ?? "pulse";
-    const style = plugin.highlight?.styles.includes(requested)
-      ? requested
-      : "pulse";
+    const style = pickStyle(
+      plugin.highlight?.styles ?? plugin.navigate?.styles ?? [],
+      request.style ?? "pulse",
+    );
     const requestId = randomUUID();
     const event: ServerEvent = {
       type: "point",

@@ -150,6 +150,20 @@ describe("PointingHub", () => {
     pointing.close();
   });
 
+  it("pulse も宣言になければ、宣言の最初の見せ方にする", () => {
+    const { pointing, events } = hub({
+      ...READY,
+      highlight: { method: "notes.highlight", styles: ["zoom", "trace"] },
+    });
+    void pointing.point("s1", { plugin: "notes", target: "a" });
+    void pointing.point("s1", { plugin: "notes", target: "b", style: "trace" });
+    expect(events.map((event) => "style" in event && event.style)).toEqual([
+      "zoom",
+      "trace",
+    ]);
+    pointing.close();
+  });
+
   it("宣言されていない navigate と highlight は null で送る", () => {
     const { pointing, events } = hub({ ...READY, navigate: null });
     void pointing.point("s1", REQUEST);

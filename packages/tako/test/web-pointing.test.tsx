@@ -32,10 +32,16 @@ function plugin(overrides: Partial<PluginSummary> = {}): PluginSummary {
   };
 }
 
-function Harness({ plugins }: { plugins: PluginSummary[] }) {
+function Harness({
+  plugins,
+  sessionId = "s1",
+}: {
+  plugins: PluginSummary[];
+  sessionId?: string;
+}) {
   const [layout, actions] = useDockLayout();
   const pointing = usePointing({
-    sessionId: "s1",
+    sessionId,
     plugins,
     layout,
     actions,
@@ -45,7 +51,7 @@ function Harness({ plugins }: { plugins: PluginSummary[] }) {
       plugins={plugins}
       layout={layout}
       actions={actions}
-      sessionId="s1"
+      sessionId={sessionId}
       space={800}
       point={pointing.pending}
       onPointed={pointing.finish}
@@ -262,7 +268,23 @@ describe("指し示し", () => {
         {
           requestId: "r1",
           result: "unavailable",
-          reason: expect.stringContaining("closed"),
+          reason: expect.stringContaining("moved away"),
+        },
+      ]),
+    );
+  });
+
+  it("答える前に別のセッションを開いたら、unavailable と答える", async () => {
+    const plugins = [plugin()];
+    const { rerender } = render(<Harness plugins={plugins} />);
+    act(() => dispatchServerEvent(pointEvent()));
+    rerender(<Harness plugins={plugins} sessionId="s2" />);
+    await vi.waitFor(() =>
+      expect(answers).toEqual([
+        {
+          requestId: "r1",
+          result: "unavailable",
+          reason: expect.stringContaining("moved away"),
         },
       ]),
     );

@@ -120,7 +120,7 @@ Claude can point the user at something in a plugin's view with tako's `mcp__tako
 
 - tako opens the plugin's view in the pane if it is closed. It uses the view already in front, then the first view in `views`
 - tako sends `tako:point` to the view for `navigate` and then for `highlight`, skipping the one you do not declare. `method` is the name of the handler that receives it
-- tako sends `pulse` when Claude asks for a style that `highlight.styles` does not list, or for none
+- tako sends only styles you declare in `highlight.styles` (`navigate.styles` without `highlight`). When Claude asks for another style, or for none, tako sends `pulse`, or your first style when you do not declare `pulse`
 - On the page, `listenTakoPoint()` calls the handler for the `method` with the kind, the target, the style, and the explanation. Return `true` when you found the target and `false` when you did not. It answers to the origin the request came from, and accepts requests and sends `tako:ready` the same way as `listenTakoInit()`
 - `showTakoHighlight()` draws a glowing frame around an element, with the explanation in a bubble, scrolls it into view, and removes both after 4 seconds. `pulse` blinks, `trace` draws the outline, and `zoom` grows in. With reduce motion on, it shows them without moving
 - Claude gets back whether the target was shown, was not found, or the view could not be shown: when no tako page has the session open, when the plugin's server is not running, or when the view does not answer within 6 seconds for each step
