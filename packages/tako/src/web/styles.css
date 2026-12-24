@@ -1234,6 +1234,11 @@ pre {
   gap: var(--tako-space-sm);
 }
 
+/* 長い URL に押されて、ボタンが折り返さないようにする */
+.schedule-head .plugin-actions {
+  flex-shrink: 0;
+}
+
 .plugin-source,
 .plugin-facts dd {
   overflow-wrap: anywhere;
