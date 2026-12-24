@@ -343,6 +343,17 @@ describe("PluginManager", () => {
       views: [{ path: "/view", title: "Minimal" }],
       renderers: [{ tool: "Bash", command: "echo", path: "/render" }],
     });
+    expect(manager.pointing("minimal")).toEqual({
+      problem: null,
+      navigate: { method: "minimal.navigate", styles: ["pulse"] },
+      highlight: {
+        method: "minimal.highlight",
+        styles: ["pulse", "trace", "zoom"],
+      },
+      views: ["/view"],
+      origin: null,
+    });
+    expect(manager.pointing("absent")).toBeNull();
   });
 
   it("確認した内容が宣言と違う link を断る", async () => {

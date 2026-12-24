@@ -32,6 +32,7 @@ import type { AppResultStore } from "./app-results.js";
 import { CommandError } from "./command-error.js";
 import { Inbox } from "./inbox.js";
 import type { SessionPlugin } from "./plugins.js";
+import type { PointRequest } from "./pointing.js";
 import {
   BrokenSessionsError,
   readSessions,
@@ -203,6 +204,8 @@ export interface SessionManagerOptions {
   plugins?: () => SessionPlugin[];
   /** MCP Apps の画面に渡した structuredContent を覚える。省くと覚えない。 */
   appResults?: AppResultStore;
+  /** 共通のツール point の処理。Claude に返す文を返す。省くと、指し示せないと返す。 */
+  point?: (sessionId: string, request: PointRequest) => Promise<string>;
 }
 
 type ShellEntry = Extract<Entry, { kind: "shell" }>;
@@ -443,6 +446,9 @@ export class SessionManager {
           session,
           session.transcript.toolStarted(toolUseId, toolName, input),
         ),
+      point: (request) =>
+        this.#options.point?.(session.id, request) ??
+        Promise.resolve("Could not point: pointing is not available."),
     });
     session.query = query;
     void this.#consume(session, query);

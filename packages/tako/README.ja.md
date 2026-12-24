@@ -91,6 +91,7 @@ Claude が [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) の画�
 書き込みのプラグインのツールを画面が呼ぼうとすると、tako が先に確かめます。Claude Code の許可の設定は、画面が呼ぶツールには効きません。
 画面に渡したデータは `~/.tako/app-results.json` に残し、会話を開き直したときも画面に出します。
 プラグインが `renderers` で宣言したツールとコマンドの出力は、会話のその呼び出しの下に、プラグインの画面で描きます。`!` で打ったコマンドの元の出力は、たたんで残します。
+`navigate` か `highlight` を宣言したプラグインでは、Claude がプラグインの画面の中のものを指し示せます。tako は、そのセッションを開いているブラウザーのタブでプラグインのペインを開き、画面が対象を光らせて説明を添えます。
 
 tako は Anthropic の公式製品ではなく、Anthropic の提携製品でもありません。
 

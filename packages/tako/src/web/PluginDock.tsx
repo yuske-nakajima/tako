@@ -1,5 +1,9 @@
 import {
+  isTakoPointResultMessage,
+  TAKO_POINT,
   TAKO_READY,
+  type TakoPointKind,
+  type TakoPointMessage,
   type ThemeName,
   takoInitMessage,
 } from "@yuske-nakajima/tako-plugin-kit";
@@ -9,6 +13,10 @@ import type { PluginSummary } from "../shared/rpc-contract.js";
 import { useT } from "./i18n.js";
 import { EdgeResizer, MAIN_MIN, sidebarShownWidth } from "./SidebarResizer.js";
 import { onServerEvent } from "./server-events.js";
+import type { PendingPoint, PointAnswer } from "./usePointing.js";
+
+/** 画面が navigate か highlight の 1 つに答えるのを待つ時間。2 つ合わせても、サーバーの待つ時間に収める。 */
+export const POINT_STEP_TIMEOUT_MS = 6000;
 
 /** プラグインの画面 1 つ。 */
 export interface PluginViewRef {
@@ -118,6 +126,8 @@ function saveLayout(layout: DockLayout) {
 
 export interface DockActions {
   toggle: (view: PluginViewRef) => void;
+  /** 閉じていれば開き、前に出す。 */
+  show: (view: PluginViewRef) => void;
   close: (key: string) => void;
   select: (key: string) => void;
   /** タブを前（-1）か後ろ（1）へ 1 つ動かす。 */
@@ -153,6 +163,14 @@ export function useDockLayout(): [DockLayout, DockActions] {
           };
         }
         return { ...current, open: [...current.open, view], active: key };
+      }),
+    show: (view) =>
+      update((current) => {
+        const key = viewKey(view);
+        const open = current.open.some((item) => viewKey(item) === key)
+          ? current.open
+          : [...current.open, view];
+        return { ...current, open, active: key };
       }),
     close: (key) =>
       update((current) => {
@@ -235,14 +253,22 @@ export function PluginFrame({
   title,
   sessionId,
   hidden,
+  point = null,
+  onPointed,
 }: {
   origin: string;
   path: string;
   title: string;
   sessionId: string | null;
   hidden: boolean;
+  /** この画面に渡す指し示しの依頼。 */
+  point?: PendingPoint | null;
+  onPointed?: (requestId: string, outcome: PointAnswer) => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  // 答えを待っている依頼。画面が読み込み直したり tako:ready を送ったりしたら、送り直す
+  const step = useRef<TakoPointMessage | null>(null);
+  const waiting = useRef(new Map<string, (found: boolean | null) => void>());
   const dark = useMediaQuery("(prefers-color-scheme: dark)");
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const theme: ThemeName = dark ? "dark" : "light";
@@ -252,6 +278,10 @@ export function PluginFrame({
       origin,
     );
   }, [origin, theme, reducedMotion, sessionId]);
+  const sendStep = useCallback(() => {
+    if (step.current)
+      frame.current?.contentWindow?.postMessage(step.current, origin);
+  }, [origin]);
   useEffect(() => {
     send();
   }, [send]);
@@ -263,11 +293,78 @@ export function PluginFrame({
       )
         return;
       const data = event.data as { type?: unknown } | null;
-      if (data?.type === TAKO_READY) send();
+      if (data?.type === TAKO_READY) {
+        send();
+        sendStep();
+      } else if (isTakoPointResultMessage(data))
+        waiting.current.get(data.id)?.(data.found);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [origin, send]);
+  }, [origin, send, sendStep]);
+  useEffect(() => {
+    if (!point || !onPointed) return;
+    let cancelled = false;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    const ask = (kind: TakoPointKind, method: string) =>
+      new Promise<boolean | null | "timeout">((resolve) => {
+        const id = `${point.requestId}:${kind}`;
+        const done = (found: boolean | null | "timeout") => {
+          clearTimeout(timer);
+          timers.delete(timer);
+          waiting.current.delete(id);
+          resolve(found);
+        };
+        const timer = setTimeout(() => done("timeout"), POINT_STEP_TIMEOUT_MS);
+        timers.add(timer);
+        waiting.current.set(id, done);
+        step.current = {
+          type: TAKO_POINT,
+          version: 1,
+          id,
+          method,
+          kind,
+          target: point.target,
+          style: point.style,
+          message: point.message,
+        };
+        sendStep();
+      });
+    const steps: [TakoPointKind, string | null][] = [
+      ["navigate", point.navigate],
+      ["highlight", point.highlight],
+    ];
+    void (async () => {
+      for (const [kind, method] of steps) {
+        if (!method) continue;
+        const found = await ask(kind, method);
+        if (cancelled) return;
+        if (found === true) continue;
+        step.current = null;
+        onPointed(
+          point.requestId,
+          found === false
+            ? { result: "not-found", reason: null }
+            : {
+                result: "unavailable",
+                reason:
+                  found === "timeout"
+                    ? "The plugin's view did not answer. It may not handle tako:point."
+                    : `The plugin's view does not handle "${method}".`,
+              },
+        );
+        return;
+      }
+      step.current = null;
+      onPointed(point.requestId, { result: "shown", reason: null });
+    })();
+    return () => {
+      cancelled = true;
+      step.current = null;
+      for (const timer of timers) clearTimeout(timer);
+      waiting.current.clear();
+    };
+  }, [point, onPointed, sendStep]);
   return (
     <iframe
       ref={frame}
@@ -279,7 +376,10 @@ export function PluginFrame({
       sandbox="allow-scripts allow-same-origin allow-forms"
       referrerPolicy="no-referrer"
       hidden={hidden}
-      onLoad={send}
+      onLoad={() => {
+        send();
+        sendStep();
+      }}
     />
   );
 }
@@ -333,12 +433,17 @@ export function PluginDock({
   actions,
   sessionId,
   space,
+  point = null,
+  onPointed,
 }: {
   plugins: PluginSummary[] | null;
   layout: DockLayout;
   actions: DockActions;
   sessionId: string | null;
   space: number;
+  /** ペインの画面に渡す指し示しの依頼。view の鍵の画面に渡す。 */
+  point?: PendingPoint | null;
+  onPointed?: (requestId: string, outcome: PointAnswer) => void;
 }) {
   const t = useT();
   if (layout.open.length === 0) return null;
@@ -440,6 +545,8 @@ export function PluginDock({
                 title={title}
                 sessionId={sessionId}
                 hidden={hidden}
+                point={point?.view === key ? point : null}
+                onPointed={onPointed}
               />
             )}
           </div>

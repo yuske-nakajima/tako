@@ -3,5 +3,10 @@
   "access": "read",
   "server": { "command": "node", "args": ["server.mjs"] },
   "views": [{ "path": "/view", "title": "Minimal" }],
+  "navigate": { "method": "minimal.navigate", "styles": ["pulse"] },
+  "highlight": {
+    "method": "minimal.highlight",
+    "styles": ["pulse", "trace", "zoom"]
+  },
   "renderers": [{ "tool": "Bash", "command": "echo", "path": "/render" }]
 }

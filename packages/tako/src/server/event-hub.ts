@@ -26,6 +26,11 @@ export class EventHub {
     };
   }
 
+  /** 開いている接続の数。 */
+  get size(): number {
+    return this.#sockets.size;
+  }
+
   has(connectionId: string): boolean {
     for (const id of this.#sockets.values())
       if (id === connectionId) return true;

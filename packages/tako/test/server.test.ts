@@ -12,6 +12,7 @@ import { createApp } from "../src/server/app.js";
 import { type Commands, createCommands } from "../src/server/commands.js";
 import { EventHub } from "../src/server/event-hub.js";
 import { PluginManager } from "../src/server/plugins.js";
+import { PointingHub } from "../src/server/pointing.js";
 import { ScheduleManager } from "../src/server/schedules.js";
 import { SessionManager } from "../src/server/sessions.js";
 import { TerminalManager } from "../src/server/terminal.js";
@@ -30,6 +31,7 @@ let sdk: FakeSdk;
 let sessions: SessionManager;
 let schedules: ScheduleManager;
 let plugins: PluginManager;
+let pointing: PointingHub;
 const shutdown = vi.fn();
 const logError = vi.fn();
 
@@ -79,6 +81,11 @@ beforeEach(async () => {
     logError,
     onChange: () => {},
   });
+  pointing = new PointingHub({
+    plugin: (name) => plugins.pointing(name),
+    publish: (event) => events.publish(event),
+    pages: () => events.size,
+  });
   await start(
     createCommands({
       instanceId: INSTANCE_ID,
@@ -86,6 +93,7 @@ beforeEach(async () => {
       sessions,
       schedules,
       plugins,
+      pointing,
       sdk,
       terminals: new TerminalManager({
         load: async () => null,
@@ -752,6 +760,51 @@ describe("プラグインの操作", () => {
       { endpoint: endpoint() },
     );
     expect(removed.dataDirectory).toBe(path.join(directory, "data", "minimal"));
+  });
+
+  it("plugin.pointed で、画面が指し示しの依頼に答える", async () => {
+    vi.spyOn(plugins, "pointing").mockReturnValue({
+      problem: null,
+      navigate: null,
+      highlight: { method: "minimal.highlight", styles: ["pulse"] },
+      views: ["/view"],
+      origin: "http://127.0.0.1:6200",
+    });
+    const published: string[] = [];
+    const off = events.add({
+      readyState: 1,
+      send: (data) => {
+        const event = JSON.parse(data) as { type: string; requestId?: string };
+        if (event.type === "point" && event.requestId)
+          published.push(event.requestId);
+      },
+    });
+    const outcome = pointing.point("s1", {
+      plugin: "minimal",
+      target: "intro",
+    });
+    off();
+    const [requestId] = published;
+    if (!requestId) throw new Error("依頼が届いていない");
+    expect(
+      await rpcCall(
+        "plugin.pointed",
+        { requestId, result: "not-found", reason: "no section" },
+        { endpoint: endpoint() },
+      ),
+    ).toEqual({ ok: true });
+    await expect(outcome).resolves.toEqual({
+      result: "not-found",
+      reason: "no section",
+    });
+    // 待っていない依頼への答えも受け付けて捨てる
+    expect(
+      await rpcCall(
+        "plugin.pointed",
+        { requestId, result: "shown", reason: null },
+        { endpoint: endpoint() },
+      ),
+    ).toEqual({ ok: true });
   });
 
   it("宣言と違う確認、ないプラグイン、相対パスを断る", async () => {

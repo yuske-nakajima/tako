@@ -2,6 +2,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import {
   type PluginManifest,
+  type PluginPointing,
   validateManifest,
 } from "@yuske-nakajima/tako-plugin-kit";
 import { PLUGIN_HOST } from "@yuske-nakajima/tako-plugin-kit/runtime";
@@ -44,6 +45,18 @@ export interface SessionPlugin {
   name: string;
   /** 絶対パス。 */
   path: string;
+}
+
+/** 指し示しに使う、プラグインの宣言と様子。 */
+export interface PluginPointingTarget {
+  /** 読み込めないか、サーバーを止めた理由。 */
+  problem: string | null;
+  navigate: PluginPointing | null;
+  highlight: PluginPointing | null;
+  /** 宣言の views のパス。 */
+  views: string[];
+  /** 動いているサーバーのオリジン。動いていなければ null。 */
+  origin: string | null;
 }
 
 interface LoadedPlugin {
@@ -368,6 +381,20 @@ export class PluginManager {
       renderers:
         plugin.disclosure?.renderers ?? plugin.configured.approved.renderers,
     }));
+  }
+
+  /** 指し示しに使う宣言と、画面を出せるか。プラグインがなければ null。 */
+  pointing(name: string): PluginPointingTarget | null {
+    const plugin = this.#plugins.get(name);
+    if (!plugin) return null;
+    const manifest = plugin.manifest;
+    return {
+      problem: plugin.problem ?? plugin.process?.problem ?? null,
+      navigate: manifest?.navigate ?? null,
+      highlight: manifest?.highlight ?? null,
+      views: (manifest?.views ?? []).map((view) => view.path),
+      origin: originOf(plugin.process?.info ?? null),
+    };
   }
 
   /** セッションに渡す、読み込めたプラグイン。 */

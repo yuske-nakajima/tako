@@ -6,14 +6,35 @@ const sdkQuery = vi.hoisted(() =>
     interrupt: async () => {},
   })),
 );
-vi.mock("@anthropic-ai/claude-agent-sdk", () => ({ query: sdkQuery }));
+interface FakeTool {
+  name: string;
+  handler: (args: Record<string, unknown>) => Promise<unknown>;
+  extras: { annotations?: { readOnlyHint?: boolean } } | undefined;
+}
+vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
+  query: sdkQuery,
+  createSdkMcpServer: (options: { name: string; tools: FakeTool[] }) => ({
+    type: "sdk",
+    ...options,
+  }),
+  tool: (
+    name: string,
+    _description: string,
+    _schema: unknown,
+    handler: FakeTool["handler"],
+    extras: FakeTool["extras"],
+  ): FakeTool => ({ name, handler, extras }),
+}));
 
-const { createAgentSdk, TAKO_SYSTEM_PROMPT_APPEND } = await import(
+const { createAgentSdk, POINT_TOOL, TAKO_SYSTEM_PROMPT_APPEND } = await import(
   "../src/server/agent.js"
 );
 
+const point = vi.fn(async () => "pointed");
+
 afterEach(() => {
   sdkQuery.mockClear();
+  point.mockClear();
 });
 
 async function optionsFor(
@@ -29,6 +50,7 @@ async function optionsFor(
     executable: "/usr/local/bin/claude",
     canUseTool: async () => ({ behavior: "allow" }),
     onToolStart: () => {},
+    point,
   });
   for await (const _ of query) {
   }
@@ -67,5 +89,22 @@ describe("createAgentSdk", () => {
     expect((options.env as Record<string, unknown>).PATH).toBe(
       process.env.PATH,
     );
+  });
+
+  it("指し示しのツールを tako の MCP のサーバーで渡し、確認なしで使えるようにする", async () => {
+    const options = await optionsFor(null);
+    const server = (
+      options.mcpServers as Record<string, { name: string; tools: FakeTool[] }>
+    ).tako;
+    expect(server?.name).toBe("tako");
+    const tool = server?.tools.find((item) => item.name === "point");
+    expect(tool?.extras?.annotations?.readOnlyHint).toBe(true);
+    expect(options.allowedTools).toEqual([POINT_TOOL]);
+    expect(POINT_TOOL).toBe("mcp__tako__point");
+    const request = { plugin: "notes", target: "intro", style: "trace" };
+    await expect(tool?.handler(request)).resolves.toEqual({
+      content: [{ type: "text", text: "pointed" }],
+    });
+    expect(point).toHaveBeenCalledWith(request);
   });
 });

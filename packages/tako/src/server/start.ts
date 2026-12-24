@@ -11,6 +11,7 @@ import { createCommands } from "./commands.js";
 import { EventHub } from "./event-hub.js";
 import type { PluginProcessTimings } from "./plugin-process.js";
 import { PluginManager } from "./plugins.js";
+import { describeOutcome, PointingHub } from "./pointing.js";
 import { probeServer, unresponsiveMessage } from "./probe.js";
 import {
   type RuntimeRecord,
@@ -116,6 +117,11 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     path.join(home, "app-results.json"),
     (error) => console.error(error),
   );
+  const pointing = new PointingHub({
+    plugin: (name) => plugins.pointing(name),
+    publish: (event) => events.publish(event),
+    pages: () => events.size,
+  });
   const sessions = await SessionManager.create({
     sdk,
     // サーバーの記録と同じ場所に置き、開発中の起動を利用者の記録から分ける
@@ -124,6 +130,8 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     logError: (error) => console.error(error),
     plugins: () => plugins.sessionPlugins(),
     appResults,
+    point: async (sessionId, request) =>
+      describeOutcome(request, await pointing.point(sessionId, request)),
   });
   plugins.onAdd((plugin) => sessions.addPlugin(plugin));
   const terminals = new TerminalManager({
@@ -153,6 +161,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
       sessions,
       schedules,
       plugins,
+      pointing,
       sdk,
       terminals,
       isConnected: (connectionId) => events.has(connectionId),
@@ -170,6 +179,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
   async function close() {
     await schedules.stop();
     terminals.closeAll();
+    pointing.close();
     await sessions.shutdown();
     await plugins.stop();
     await sandbox.close();
