@@ -84,7 +84,6 @@ beforeEach(async () => {
   pointing = new PointingHub({
     plugin: (name) => plugins.pointing(name),
     publish: (event) => events.publish(event),
-    pages: () => events.size,
   });
   await start(
     createCommands({
@@ -771,10 +770,17 @@ describe("プラグインの操作", () => {
       origin: "http://127.0.0.1:6200",
     });
     const published: string[] = [];
+    let connectionId = "";
     const off = events.add({
       readyState: 1,
       send: (data) => {
-        const event = JSON.parse(data) as { type: string; requestId?: string };
+        const event = JSON.parse(data) as {
+          type: string;
+          requestId?: string;
+          connectionId?: string;
+        };
+        if (event.type === "connection" && event.connectionId)
+          connectionId = event.connectionId;
         if (event.type === "point" && event.requestId)
           published.push(event.requestId);
       },
@@ -789,7 +795,7 @@ describe("プラグインの操作", () => {
     expect(
       await rpcCall(
         "plugin.pointed",
-        { requestId, result: "not-found", reason: "no section" },
+        { requestId, connectionId, result: "not-found", reason: "no section" },
         { endpoint: endpoint() },
       ),
     ).toEqual({ ok: true });
@@ -801,7 +807,7 @@ describe("プラグインの操作", () => {
     expect(
       await rpcCall(
         "plugin.pointed",
-        { requestId, result: "shown", reason: null },
+        { requestId, connectionId, result: "shown", reason: null },
         { endpoint: endpoint() },
       ),
     ).toEqual({ ok: true });

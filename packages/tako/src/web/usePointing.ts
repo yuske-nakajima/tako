@@ -11,7 +11,7 @@ import {
   type PluginViewRef,
   viewKey,
 } from "./PluginDock.js";
-import { onServerEvent } from "./server-events.js";
+import { currentConnectionId, onServerEvent } from "./server-events.js";
 
 export type PointEvent = Extract<ServerEvent, { type: "point" }>;
 
@@ -27,7 +27,12 @@ export interface PointAnswer {
 }
 
 function answer(requestId: string, outcome: PointAnswer): void {
-  rpcCall("plugin.pointed", { requestId, ...outcome }).catch(() => {});
+  // 接続が切れていれば、サーバーはこの画面の答えを待たない
+  const connectionId = currentConnectionId();
+  if (!connectionId) return;
+  rpcCall("plugin.pointed", { requestId, connectionId, ...outcome }).catch(
+    () => {},
+  );
 }
 
 /** プラグインの開いている画面のうち前に出しているもの、なければ宣言の最初の画面。 */
@@ -117,5 +122,18 @@ export function usePointing(options: {
     current.current = null;
     setPending(null);
   }, []);
+  // 答える前にペインを閉じられるか、サーバーが止まると、依頼を渡す画面がなくなる
+  const shown = pending
+    ? options.layout.open.some((view) => viewKey(view) === pending.view) &&
+      options.plugins?.find((plugin) => plugin.name === pending.plugin)
+        ?.origin != null
+    : true;
+  useEffect(() => {
+    if (pending && !shown)
+      finish(pending.requestId, {
+        result: "unavailable",
+        reason: "The plugin's view was closed before it answered.",
+      });
+  }, [pending, shown, finish]);
   return { pending, finish };
 }

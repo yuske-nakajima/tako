@@ -113,12 +113,14 @@ describe("listenTakoPoint", () => {
     stop();
   });
 
-  it("method を受け持つ処理がないときと、処理が失敗したときは found を null にする", async () => {
+  it("method を受け持つ処理がないとき、処理が失敗したとき、真偽値を返さないときは found を null にする", async () => {
     const post = vi.spyOn(window, "postMessage").mockImplementation(() => {});
     const stop = listenTakoPoint({
       "notes.navigate": () => {
         throw new Error("broken");
       },
+      // JavaScript で書いた処理が何も返さないとき
+      "notes.highlight": (() => undefined) as unknown as () => boolean,
       // Object の既定のプロパティを処理と取り違えない
     });
     send(pointMessage({ id: "a", method: "toString" }), window.parent, TAKO);
@@ -127,7 +129,8 @@ describe("listenTakoPoint", () => {
       window.parent,
       TAKO,
     );
-    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    send(pointMessage({ id: "c" }), window.parent, TAKO);
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(3));
     for (const [data] of post.mock.calls)
       expect(data).toEqual(expect.objectContaining({ found: null }));
     stop();

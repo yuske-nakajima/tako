@@ -120,7 +120,6 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
   const pointing = new PointingHub({
     plugin: (name) => plugins.pointing(name),
     publish: (event) => events.publish(event),
-    pages: () => events.size,
   });
   const sessions = await SessionManager.create({
     sdk,
@@ -137,9 +136,10 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
   const terminals = new TerminalManager({
     send: (connectionId, event) => events.sendTo(connectionId, event),
   });
-  events.onDisconnect((connectionId) =>
-    terminals.closeForConnection(connectionId),
-  );
+  events.onDisconnect((connectionId) => {
+    terminals.closeForConnection(connectionId);
+    pointing.disconnect(connectionId);
+  });
   const pageToken = randomBytes(32).toString("base64url");
   let takoPort: number | null = null;
   const sandbox = new AppSandbox(() => takoPort);

@@ -89,12 +89,14 @@ export function listenTakoPoint(
     if (!Object.hasOwn(handlers, message.method)) return null;
     const handler = handlers[message.method] as TakoPointHandler;
     try {
-      return await handler({
+      const found: unknown = await handler({
         kind: message.kind,
         target: message.target,
         style: message.style,
         message: message.message,
       });
+      // JavaScript の処理が何も返さないときも、tako が待ち続けないよう null で答える
+      return typeof found === "boolean" ? found : null;
     } catch {
       return null;
     }

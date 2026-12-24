@@ -26,11 +26,6 @@ export class EventHub {
     };
   }
 
-  /** 開いている接続の数。 */
-  get size(): number {
-    return this.#sockets.size;
-  }
-
   has(connectionId: string): boolean {
     for (const id of this.#sockets.values())
       if (id === connectionId) return true;
@@ -49,9 +44,15 @@ export class EventHub {
         socket.send(JSON.stringify(event));
   }
 
-  publish(event: ServerEvent): void {
+  /** 開いている接続のすべてに送り、送った接続の識別子を返す。 */
+  publish(event: ServerEvent): string[] {
     const data = JSON.stringify(event);
-    for (const socket of this.#sockets.keys())
-      if (socket.readyState === OPEN) socket.send(data);
+    const sent: string[] = [];
+    for (const [socket, id] of this.#sockets)
+      if (socket.readyState === OPEN) {
+        socket.send(data);
+        sent.push(id);
+      }
+    return sent;
   }
 }

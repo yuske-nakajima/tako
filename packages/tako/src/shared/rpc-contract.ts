@@ -676,12 +676,14 @@ export const rpcMethods = {
     result: z.object({ result: callToolResultSchema }),
   },
   /**
-   * サーバーのイベント point に、画面がそれぞれ 1 度だけ答える。届いていない依頼と、答えの済んだ依頼への答えは捨てる。
+   * サーバーのイベント point に、画面がそれぞれ 1 度だけ答える。connectionId は答える画面の接続の識別子。
+   * 届いていない依頼、答えの済んだ依頼、依頼を送っていない接続からの答えは捨てる。
    * reason は unavailable と not-found の理由で、Claude に返す。
    */
   "plugin.pointed": {
     params: z.strictObject({
       requestId: z.string().min(1),
+      connectionId: z.string().min(1),
       result: pointAnswerSchema,
       reason: z.string().max(500).nullable(),
     }),

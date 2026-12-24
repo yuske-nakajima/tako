@@ -261,8 +261,8 @@ export function createCommands(context: CommandContext): Commands {
       sessions.sendFromApp(sessionId, { plugin, tool }, text);
       return { ok: true };
     },
-    "plugin.pointed": ({ requestId, result, reason }) => {
-      context.pointing.answer(requestId, { result, reason });
+    "plugin.pointed": ({ requestId, connectionId, result, reason }) => {
+      context.pointing.answer(requestId, connectionId, { result, reason });
       return { ok: true };
     },
     "plugin.remove": async ({ name }) => ({

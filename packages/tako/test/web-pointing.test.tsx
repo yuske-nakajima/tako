@@ -79,13 +79,21 @@ beforeEach(() => {
       method: string;
       params: unknown;
     };
-    if (request.method === "plugin.pointed") answers.push(request.params);
+    if (request.method === "plugin.pointed") {
+      const { connectionId, ...answer } = request.params as {
+        connectionId: string;
+      };
+      answers.push(connectionId === "c1" ? answer : { connectionId });
+    }
     return Response.json({
       jsonrpc: "2.0",
       id: request.id,
       result: { ok: true },
     });
   });
+  dispatchServerEvent(
+    JSON.stringify({ type: "connection", connectionId: "c1" }),
+  );
 });
 
 afterEach(() => {
@@ -241,6 +249,23 @@ describe("指し示し", () => {
       ]),
     );
     expect(document.querySelector("iframe")).toBeNull();
+  });
+
+  it("答える前にペインを閉じたら、unavailable と答える", async () => {
+    render(<Harness plugins={[plugin()]} />);
+    act(() => dispatchServerEvent(pointEvent()));
+    act(() => {
+      screen.getByRole("button", { name: "Close List" }).click();
+    });
+    await vi.waitFor(() =>
+      expect(answers).toEqual([
+        {
+          requestId: "r1",
+          result: "unavailable",
+          reason: expect.stringContaining("closed"),
+        },
+      ]),
+    );
   });
 
   it("新しい依頼が届いたら、前の依頼は unavailable と答えて終える", async () => {

@@ -32,9 +32,8 @@ export interface PointAnswer {
 export interface PointingHubOptions {
   /** プラグインの宣言と様子。なければ null。 */
   plugin: (name: string) => PluginPointingTarget | null;
-  publish: (event: ServerEvent) => void;
-  /** イベントを受け取る画面の数。どの画面も依頼に 1 度だけ答える。 */
-  pages: () => number;
+  /** 開いている画面のすべてに送り、送った接続の識別子を返す。どの画面も依頼に 1 度だけ答える。 */
+  publish: (event: ServerEvent) => string[];
   /** 画面が答えるのを待つ時間。答えなければ unavailable にする。 */
   timeoutMs?: number;
 }
@@ -51,9 +50,8 @@ function unavailable(reason: string): PointOutcome {
 
 interface Waiting {
   resolve: (outcome: PointOutcome) => void;
-  /** 依頼を送った時点の画面の数。 */
-  pages: number;
-  answers: number;
+  /** 依頼を送り、まだ答えていない接続。 */
+  waiting: Set<string>;
   /** ペインを出せなかった画面の、最初の理由。 */
   unavailable: string | null;
 }
@@ -91,13 +89,22 @@ export class PointingHub {
       return Promise.resolve(
         unavailable("The plugin's server is not running."),
       );
-    const pages = this.#options.pages();
-    if (pages === 0) return Promise.resolve(unavailable(NOT_OPEN));
     const requested = request.style ?? "pulse";
     const style = plugin.highlight?.styles.includes(requested)
       ? requested
       : "pulse";
     const requestId = randomUUID();
+    const event: ServerEvent = {
+      type: "point",
+      requestId,
+      sessionId,
+      plugin: request.plugin,
+      target: request.target,
+      style,
+      message: request.message ?? null,
+      navigate: plugin.navigate?.method ?? null,
+      highlight: plugin.highlight?.method ?? null,
+    };
     return new Promise<PointOutcome>((resolve) => {
       const timer = setTimeout(() => {
         const waiting = this.#pending.get(requestId);
@@ -109,41 +116,45 @@ export class PointingHub {
           ),
         );
       }, this.#options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-      this.#pending.set(requestId, {
+      const waiting: Waiting = {
         resolve: (outcome) => {
           clearTimeout(timer);
           resolve(outcome);
         },
-        pages,
-        answers: 0,
+        waiting: new Set(),
         unavailable: null,
-      });
-      this.#options.publish({
-        type: "point",
-        requestId,
-        sessionId,
-        plugin: request.plugin,
-        target: request.target,
-        style,
-        message: request.message ?? null,
-        navigate: plugin.navigate?.method ?? null,
-        highlight: plugin.highlight?.method ?? null,
-      });
+      };
+      this.#pending.set(requestId, waiting);
+      // 送っている間に画面が答えても数え違えないよう、送った先を先に受けてから待つ
+      for (const id of this.#options.publish(event)) waiting.waiting.add(id);
+      if (waiting.waiting.size === 0)
+        this.#settle(requestId, unavailable(NOT_OPEN));
     });
   }
 
-  /** 画面の答え。待っていない依頼への答えは捨てる。 */
-  answer(requestId: string, answer: PointAnswer): void {
+  /** connectionId の画面の答え。待っていない依頼と、送っていない画面からの答えは捨てる。 */
+  answer(requestId: string, connectionId: string, answer: PointAnswer): void {
     const waiting = this.#pending.get(requestId);
-    if (!waiting) return;
+    if (!waiting?.waiting.has(connectionId)) return;
     if (answer.result === "shown" || answer.result === "not-found") {
       this.#settle(requestId, { result: answer.result, reason: answer.reason });
       return;
     }
     if (answer.result === "unavailable")
       waiting.unavailable ??= answer.reason ?? "The view is not available.";
-    waiting.answers += 1;
-    if (waiting.answers >= waiting.pages)
+    this.#drop(requestId, waiting, connectionId);
+  }
+
+  /** 切れた画面の答えは待たない。 */
+  disconnect(connectionId: string): void {
+    for (const [requestId, waiting] of [...this.#pending])
+      if (waiting.waiting.has(connectionId))
+        this.#drop(requestId, waiting, connectionId);
+  }
+
+  #drop(requestId: string, waiting: Waiting, connectionId: string): void {
+    waiting.waiting.delete(connectionId);
+    if (waiting.waiting.size === 0)
       this.#settle(requestId, unavailable(waiting.unavailable ?? NOT_OPEN));
   }
 
