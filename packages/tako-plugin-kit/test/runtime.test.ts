@@ -91,7 +91,7 @@ describe("セッションのイベント", () => {
     at: 1,
   };
 
-  async function listen(onEvent: (event: unknown) => void) {
+  async function listen(onEvent: (event: unknown) => void | Promise<void>) {
     const file = await runtimeFile();
     const runtime = createPluginRuntime({
       version: "1.0.0",
@@ -131,6 +131,27 @@ describe("セッションのイベント", () => {
       expect(received).toEqual([EVENT, { ...EVENT, seq: 2 }]);
       expect(failure).toHaveBeenCalledTimes(2);
       expect((await fetch(`http://127.0.0.1:${info.port}/`)).status).toBe(404);
+    } finally {
+      failure.mockRestore();
+      await runtime.close();
+    }
+  });
+
+  it("非同期の処理の失敗では落ちず、閉じるときに進んでいる処理を待つ", async () => {
+    const failure = vi.spyOn(console, "error").mockImplementation(() => {});
+    const finished: unknown[] = [];
+    const { runtime, post } = await listen(async (event) => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if ((event as { seq: number }).seq === 1) throw new Error("late");
+      finished.push(event);
+    });
+    try {
+      await post(notification(EVENT));
+      await post(notification({ ...EVENT, seq: 2 }));
+      expect(finished).toEqual([]);
+      await runtime.close();
+      expect(finished).toEqual([{ ...EVENT, seq: 2 }]);
+      expect(failure).toHaveBeenCalledOnce();
     } finally {
       failure.mockRestore();
       await runtime.close();

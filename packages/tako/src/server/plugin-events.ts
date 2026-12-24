@@ -16,6 +16,8 @@ import type { PluginEventReceiver } from "./plugins.js";
 
 /** プラグインとセッションの組ごとに残すイベントの数。 */
 export const EVENT_LIMIT = 1000;
+/** 答えずに接続を切られたイベントを、送ってみる回数。 */
+const DROPPED_ATTEMPTS = 3;
 /** イベントを残しておく、終わったセッションの数。 */
 export const ENDED_SESSION_LIMIT = 50;
 
@@ -58,6 +60,8 @@ interface Channel {
   /** 進んでいる送信。 */
   draining: Promise<void> | null;
   retry: NodeJS.Timeout | null;
+  /** 答えずに接続を切られたイベントと、続けて切られた回数。 */
+  dropped: { event: PluginEvent; count: number } | null;
 }
 
 function discard(stream: Stream): void {
@@ -139,6 +143,7 @@ export class PluginEventHub {
           streams: new Map(),
           draining: null,
           retry: null,
+          dropped: null,
         });
     return receivers;
   }
@@ -189,8 +194,9 @@ export class PluginEventHub {
       const server = this.#serverOf(name, channel);
       const next = this.#next(channel);
       if (!server || !next) return;
-      if (!(await this.#post(server, next.event))) {
-        if (this.#closing.signal.aborted) return;
+      const outcome = await this.#post(server, next.event);
+      if (this.#closing.signal.aborted) return;
+      if (outcome !== "done" && !this.#givenUp(channel, next.event, outcome)) {
         channel.retry = setTimeout(() => {
           channel.retry = null;
           this.#drain(name, channel);
@@ -198,19 +204,33 @@ export class PluginEventHub {
         channel.retry.unref();
         return;
       }
+      channel.dropped = null;
       next.stream.sent = Math.max(next.stream.sent, next.event.seq);
     }
+  }
+
+  /** 受け取るたびに落ちるか接続を切るイベントで、後ろのイベントを止め続けない。 */
+  #givenUp(
+    channel: Channel,
+    event: PluginEvent,
+    outcome: "dropped" | "unreachable",
+  ): boolean {
+    if (outcome === "unreachable") return false;
+    const count =
+      channel.dropped?.event === event ? channel.dropped.count + 1 : 1;
+    channel.dropped = { event, count };
+    return count >= DROPPED_ATTEMPTS;
   }
 
   /**
    * notification なので、答えの状態の番号は見ない。
    * 時間内に答えないイベントは飛ばす。プラグインは番号の飛びに気づいて読み直せる。
-   * @returns 次へ進んでよいか。つながらなければ false
+   * @returns done は次へ進んでよい。dropped はつながったが、答えずに切られた。unreachable はつながらない
    */
   async #post(
     server: { port: number; token: string },
     params: PluginEvent,
-  ): Promise<boolean> {
+  ): Promise<"done" | "dropped" | "unreachable"> {
     const timeout = AbortSignal.timeout(this.#timings.timeoutMs);
     try {
       await loopbackFetch(
@@ -229,9 +249,12 @@ export class PluginEventHub {
           signal: AbortSignal.any([timeout, this.#closing.signal]),
         },
       );
-      return true;
-    } catch {
-      return timeout.aborted;
+      return "done";
+    } catch (error) {
+      if (timeout.aborted) return "done";
+      return (error as NodeJS.ErrnoException).syscall === "connect"
+        ? "unreachable"
+        : "dropped";
     }
   }
 

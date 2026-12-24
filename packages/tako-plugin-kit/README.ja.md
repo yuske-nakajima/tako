@@ -63,9 +63,9 @@ SIGTERM と SIGINT を受けると、ファイルを消してサーバーを閉�
 | `message` | 利用者の文と、書き終えた Claude の返答。画像は枚数だけ |
 
 - 届くのは、宣言して、利用者が追加の前に確認した種類だけです。`!` のコマンドと出力、サブエージェントの中の文とツールは届きません
-- tako は `/.tako/events` に、トークン付きの JSON-RPC の notification を 1 つずつ送ります。`handleEvents()` は、トークンを確かめ、答えを返してから処理を呼びます
+- tako は `/.tako/events` に、トークン付きの JSON-RPC の notification を 1 つずつ送ります。`handleEvents()` は、トークンを確かめ、答えを返してから処理を呼びます。処理が Promise を返すと、サーバーを止めるときに 3 秒までその終わりを待ちます
 - どのイベントにも、tako の起動の識別子（`takoInstanceId`）、セッションの識別子、番号（`seq`）、時刻（`at`）が付きます。番号は、セッションごとに、このプラグインに渡すイベントだけを 1 から数えます。tako を起動し直すと 1 に戻り、前のイベントは読み直せません
-- 会話はプラグインを待ちません。サーバーが止まっている間のイベントは、起動し直したあとに続きから届きます。10 秒答えないイベントは飛ばします。同じ番号が 2 度届くことがあります
+- 会話はプラグインを待ちません。サーバーが止まっている間のイベントは、起動し直したあとに続きから届きます。10 秒答えないイベントと、答えずに接続が切れることが 3 回続いたイベントは飛ばします。同じ番号が 2 度届くことがあります
 - 番号が飛んだら、`readEvents()` で、受け取った最後の番号より後を読み直せます。tako はセッションごとに新しい 1000 件を残し、終わったセッションの分は新しい 50 件のセッションまで残します。求めた範囲にもう残っていないイベントがあると、`missed` が `true` になります
 - 会話の途中で追加したプラグインには、追加したあとのイベントだけが届きます
 
@@ -91,6 +91,7 @@ const server = createServer((request, response) => {
   if (runtime.handleHealth(request, response)) return;
   const received = runtime.handleEvents(request, response, (event) => {
     queue = queue.then(() => receive(event)).catch(console.error);
+    return queue;
   });
   if (!received) response.writeHead(404).end();
 });

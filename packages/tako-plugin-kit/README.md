@@ -63,9 +63,9 @@ List kinds in `events` of the declaration to receive what happens in the session
 | `message` | The user's messages and Claude's finished answers. Images arrive only as a count |
 
 - Only the kinds you declare, and the user confirmed before adding the plugin, arrive. `!` commands and their output, and the messages and tools inside subagents, do not
-- tako sends JSON-RPC notifications with the token to `/.tako/events`, one at a time. `handleEvents()` checks the token and calls your handler after answering
+- tako sends JSON-RPC notifications with the token to `/.tako/events`, one at a time. `handleEvents()` checks the token and calls your handler after answering. When your handler returns a promise, the runtime waits for it, up to 3 seconds, before the server stops
 - Every event has the ID of the tako start (`takoInstanceId`), the session ID, a number (`seq`), and the time (`at`). The number counts only the events for this plugin, from 1 in each session. When tako restarts, it goes back to 1 and earlier events can no longer be read
-- The conversation does not wait for plugins. Events that happen while your server is down arrive after it restarts, from where it left off. tako skips an event that gets no answer for 10 seconds. The same number can arrive twice
+- The conversation does not wait for plugins. Events that happen while your server is down arrive after it restarts, from where it left off. tako skips an event that gets no answer for 10 seconds, or whose connection closes without an answer 3 times in a row. The same number can arrive twice
 - When a number is skipped, `readEvents()` reads the events after the last number you received. tako keeps the latest 1000 for each session, and for ended sessions, those of the latest 50 sessions. `missed` is `true` when some events in the range you asked for are gone
 - A plugin added in the middle of a conversation gets only the events after that
 
@@ -91,6 +91,7 @@ const server = createServer((request, response) => {
   if (runtime.handleHealth(request, response)) return;
   const received = runtime.handleEvents(request, response, (event) => {
     queue = queue.then(() => receive(event)).catch(console.error);
+    return queue;
   });
   if (!received) response.writeHead(404).end();
 });

@@ -165,6 +165,28 @@ describe("送信", () => {
     expect(received).toHaveLength(3);
   });
 
+  it("答えずに接続を切るイベントは、3 回試して飛ばす", async () => {
+    const received: number[] = [];
+    const server = createServer(async (request, response) => {
+      let text = "";
+      for await (const chunk of request) text += chunk;
+      const { seq } = JSON.parse(text).params;
+      received.push(seq);
+      if (seq === 1) request.socket.destroy();
+      else response.writeHead(204).end();
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", () => resolve()),
+    );
+    const { port } = server.address() as { port: number };
+    const target = receiver({ server: { port, token: TOKEN } });
+    const hub = hubFor(() => [target]);
+    hub.publish("s1", user("a"));
+    hub.publish("s1", user("b"));
+    await vi.waitFor(() => expect(received).toEqual([1, 1, 1, 2]));
+  });
+
   it("上限を超えて送れなかった分は、古いものから捨てる", async () => {
     const target = receiver();
     const hub = hubFor(() => [target]);

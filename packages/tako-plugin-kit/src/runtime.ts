@@ -20,6 +20,9 @@ export const EVENTS_PATH = "/.tako/events";
 /** セッションのイベントの notification の method。 */
 export const EVENT_METHOD = "tako/event";
 
+/** 止めるときに、進んでいるイベントの処理を待つ時間。tako が SIGKILL を送るまでの 5 秒より短くする。 */
+const EVENT_DRAIN_MS = 3_000;
+
 /** プラグインのサーバーが待ち受けるホスト。外の端末からは受け付けない。 */
 export const PLUGIN_HOST = "127.0.0.1";
 
@@ -226,13 +229,14 @@ export interface PluginRuntime {
   handleHealth(request: IncomingMessage, response: ServerResponse): boolean;
   /**
    * 宣言の events の種類のイベントを受け取る。答えを返してから onEvent を呼ぶので、
-   * 時間のかかる処理をしても tako を待たせない。onEvent は届いた順に呼ぶ。
+   * 時間のかかる処理をしても tako を待たせない。onEvent は届いた順に呼び、前の処理の終わりは待たない。
+   * onEvent が Promise を返すと、close() は 3 秒までその終わりを待つ。失敗は標準エラーに出す。
    * @returns 要求がイベントだったか。false のときは、呼び出し側が応答する
    */
   handleEvents(
     request: IncomingMessage,
     response: ServerResponse,
-    onEvent: (event: PluginEvent) => void,
+    onEvent: (event: PluginEvent) => void | Promise<void>,
   ): boolean;
   /**
    * 番号が飛んだときに、同じセッションの after より後のイベントを tako から読み直す。
@@ -246,7 +250,7 @@ export interface PluginRuntime {
   ): Promise<PluginEventBacklog>;
   /** server を待ち受け、起動情報を書く。tako はこのファイルの出現を待つ。 */
   listen(server: Server): Promise<RuntimeInfo>;
-  /** 起動情報を消し、server を閉じる。SIGTERM と SIGINT でも呼ぶ。 */
+  /** 起動情報を消し、server を閉じ、進んでいるイベントの処理を待つ。SIGTERM と SIGINT でも呼ぶ。 */
   close(): Promise<void>;
 }
 
@@ -262,6 +266,8 @@ export function createPluginRuntime(options: {
   const token = createRuntimeToken();
   let listening: Server | null = null;
   let closing: Promise<void> | null = null;
+  /** 終わっていないイベントの処理。 */
+  const handling = new Set<Promise<void>>();
 
   const runtime: PluginRuntime = {
     args,
@@ -289,12 +295,11 @@ export function createPluginRuntime(options: {
           const event = eventOf(text);
           response.writeHead(event ? 204 : 400).end();
           if (!event) return;
-          try {
-            onEvent(event);
-          } catch (error) {
-            // 1 つのイベントの処理の失敗で、サーバーを落とさない
-            console.error(error);
-          }
+          // 1 つのイベントの処理の失敗で、サーバーを落とさない
+          const handled = (async () => onEvent(event))()
+            .catch((error: unknown) => console.error(error))
+            .finally(() => handling.delete(handled));
+          handling.add(handled);
         },
         // 送り終える前に切れた要求には、答える相手がいない
         () => response.destroy(),
@@ -342,6 +347,15 @@ export function createPluginRuntime(options: {
           server.closeAllConnections();
           await closed;
         }
+        if (handling.size === 0) return;
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([
+          Promise.all(handling),
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, EVENT_DRAIN_MS);
+          }),
+        ]);
+        clearTimeout(timer);
       })();
       return closing;
     },
