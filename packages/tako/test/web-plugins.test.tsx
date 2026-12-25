@@ -69,7 +69,7 @@ describe("プラグインの画面", () => {
     for (const text of [
       "npm ci, npm run build",
       "node dist/server.mjs",
-      "Morning chart · Tools: Bash, Read",
+      '"Morning chart" · Tools: Bash, Read',
       "Draw a chart of yesterday's commits.",
     ])
       expect(confirm.textContent).toContain(text);

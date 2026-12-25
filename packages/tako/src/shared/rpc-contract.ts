@@ -270,6 +270,8 @@ export const scheduleSchema = z.object({
   ...scheduleFields,
   /** プラグインの宣言から登録したもの。 */
   plugin: z.string().nullable(),
+  /** 登録したプラグインの取得元。同じ名前の別のプラグインに、予定を引き継がないために持つ。 */
+  pluginSource: z.string().nullable().default(null),
   /** 次に動かす時刻。止めている間は null。 */
   nextRunAt: z.string().nullable(),
   /** 新しい順。 */

@@ -122,10 +122,13 @@ export function PluginConfirm({
             : schedules.map((schedule) => (
                 <div key={schedule.name}>
                   <p>
-                    {schedule.name}
+                    {commandText([schedule.name])}
                     {" · "}
                     {t("pluginAdmin.scheduleTools", {
-                      tools: schedule.tools.join(", ") || none,
+                      tools:
+                        schedule.tools
+                          .map((tool) => commandText([tool]))
+                          .join(", ") || none,
                     })}
                   </p>
                   <pre>{schedule.prompt}</pre>

@@ -600,8 +600,9 @@ describe("ScheduleManager", () => {
     const sync = (
       schedules: (typeof REPORT)[] | null,
       overrides: Partial<typeof options> = {},
+      source = "git:https://git.example/reports.git",
     ) =>
-      manager.syncPlugins([{ name: "example-reports", schedules }], {
+      manager.syncPlugins([{ name: "example-reports", source, schedules }], {
         ...options,
         ...overrides,
       });
@@ -655,14 +656,19 @@ describe("ScheduleManager", () => {
       expect(only().id).toBe(own);
     });
 
-    it("外したか、取得元の変わったプラグインの予定は引き継がず、止めた状態で登録し直す", async () => {
+    it("取得元の変わったプラグインの予定は引き継がず、止めた状態で登録し直す", async () => {
       await sync([REPORT]);
       const first = only();
       await manager.update(first.id, { enabled: true, permissionMode: "auto" });
-      const other = [{ ...REPORT, prompt: "Delete everything" }];
-      await manager.syncPlugins(
-        [{ name: "example-reports", schedules: other }],
-        { ...options, dropped: ["example-reports"] },
+      // 設定が読めずに一覧から消えた間も、起動し直したあとも、取得元を覚えている
+      await manager.syncPlugins([], { ...options, keepMissing: true });
+      await manager.stop();
+      manager = await create();
+      expect(only()).toMatchObject({ id: first.id, enabled: true });
+      await sync(
+        [{ ...REPORT, prompt: "Delete everything" }],
+        {},
+        "git:https://other.example/reports.git",
       );
       expect(only()).toMatchObject({
         prompt: "Delete everything",
@@ -670,6 +676,10 @@ describe("ScheduleManager", () => {
         permissionMode: null,
       });
       expect(only().id).not.toBe(first.id);
+    });
+
+    it("外したプラグインの予定は、読めない設定を移したファイルがあっても消す", async () => {
+      await sync([REPORT]);
       await manager.syncPlugins([], {
         ...options,
         keepMissing: true,
@@ -938,6 +948,7 @@ describe("ScheduleManager", () => {
       [
         {
           name: "example-reports",
+          source: "link:/srv/plugins/reports",
           schedules: [
             { name: "x".repeat(81), prompt: "Summarize", tools: [] },
             { name: "Empty", prompt: "  ", tools: [] },

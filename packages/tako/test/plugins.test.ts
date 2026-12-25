@@ -473,7 +473,11 @@ describe("PluginManager", () => {
     await first.manager.link(directory, approval);
     expect(changed.mock.calls).toEqual([[[]]]);
     expect(first.manager.schedules()).toEqual([
-      { name: "minimal", schedules: [schedule] },
+      {
+        name: "minimal",
+        source: `link:${directory}`,
+        schedules: [schedule],
+      },
     ]);
 
     // 別のディレクトリーの同じ名前のものは、前の予定を引き継がない
@@ -483,20 +487,16 @@ describe("PluginManager", () => {
       JSON.stringify({ contract: 1, access: "read", schedules: [schedule] }),
     );
     await first.manager.link(copy, approval);
-    expect(changed).toHaveBeenLastCalledWith(["minimal"]);
+    expect(first.manager.schedules()[0]?.source).toBe(`link:${copy}`);
     await rm(copy, { recursive: true });
-    expect(first.manager.schedules()).toEqual([
-      { name: "minimal", schedules: null },
-    ]);
+    expect(first.manager.schedules()[0]?.schedules).toBeNull();
     await first.manager.link(directory, approval);
 
     changed.mockClear();
     await declare([{ ...schedule, prompt: "Delete everything" }]);
     const second = await managerFor(home);
     expect(second.manager.list()[0]?.problem).toContain("定期実行");
-    expect(second.manager.schedules()).toEqual([
-      { name: "minimal", schedules: null },
-    ]);
+    expect(second.manager.schedules()[0]?.schedules).toBeNull();
     second.manager.onSchedulesChange(changed);
     await second.manager.remove("minimal");
     expect(changed.mock.calls).toEqual([[["minimal"]]]);

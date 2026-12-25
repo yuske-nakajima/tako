@@ -88,6 +88,8 @@ export interface PluginPointingTarget {
 /** 宣言の定期実行を持つプラグイン。 */
 export interface PluginSchedules {
   name: string;
+  /** 取得元。版が変わっても同じ。 */
+  source: string;
   /** 読み込めず、宣言がわからないときは null。 */
   schedules: PluginSchedule[] | null;
 }
@@ -139,10 +141,9 @@ function publicSource(source: ConfiguredSource): PluginSource {
   return { kind, url, ref, version, commit };
 }
 
-/** 同じ取得元か。違えば、名前が同じでも別の作者のプラグインかもしれない。 */
-function sameOrigin(a: ConfiguredSource, b: ConfiguredSource): boolean {
-  if (a.kind === "git") return b.kind === "git" && a.url === b.url;
-  return b.kind === "link" && a.path === b.path;
+/** 取得元を見分ける文字列。違えば、名前が同じでも別の作者のプラグインかもしれない。 */
+function originKey(source: ConfiguredSource): string {
+  return source.kind === "git" ? `git:${source.url}` : `link:${source.path}`;
 }
 
 /** 入れ直しに使うコマンド。 */
@@ -651,6 +652,7 @@ export class PluginManager {
   schedules(): PluginSchedules[] {
     return [...this.#plugins.values()].map((plugin) => ({
       name: plugin.configured.name,
+      source: originKey(plugin.configured.source),
       schedules:
         // ディレクトリーがなくなったプラグインは、セッションに渡せない
         plugin.problem === null && existsSync(plugin.configured.source.path)
@@ -661,7 +663,7 @@ export class PluginManager {
 
   /**
    * プラグインの追加、更新、削除で、schedules() が変わったかもしれないことを知らせる。
-   * dropped は、外したか、別の取得元のものに置き換えたプラグインの名前。前の予定を引き継がない。
+   * dropped は、外したプラグインの名前。
    */
   onSchedulesChange(listener: (dropped: string[]) => void): () => void {
     this.#schedulesListeners.add(listener);
@@ -831,12 +833,7 @@ export class PluginManager {
         this.#options.logError(error);
       }
     }
-    this.#schedulesChanged([
-      ...renamed.map(([other]) => other),
-      ...(previous && !sameOrigin(previous.configured.source, configured.source)
-        ? [name]
-        : []),
-    ]);
+    this.#schedulesChanged(renamed.map(([other]) => other));
   }
 
   #schedulesChanged(dropped: string[]): void {

@@ -161,6 +161,7 @@ export function sampleSchedules(): Schedule[] {
       enabled: true,
       permissionMode: "auto",
       plugin: null,
+      pluginSource: null,
       nextRunAt: "2026-12-20T00:00:00.000Z",
       runs: [
         {
@@ -198,6 +199,7 @@ export function sampleSchedules(): Schedule[] {
       frequency: { kind: "weekly", day: 5, time: "17:30" },
       enabled: false,
       plugin: "example-reports",
+      pluginSource: "git:https://git.example/tools/reports.git",
       nextRunAt: null,
       runs: [
         {

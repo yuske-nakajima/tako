@@ -58,8 +58,11 @@ export interface ScheduleManagerOptions {
   sessions: ScheduleSessions;
   publish: (event: ServerEvent) => void;
   logError: (error: unknown) => void;
-  /** problem は、入っているが読み込めない。 */
-  pluginState: (name: string) => "loaded" | "problem" | "missing";
+  /** problem は、入っているが、読み込めないか取得元が違う。 */
+  pluginState: (
+    name: string,
+    source: string | null,
+  ) => "loaded" | "problem" | "missing";
   now?: () => Date;
 }
 
@@ -363,6 +366,7 @@ export class ScheduleManager {
       ...fields,
       permissionMode: fields.permissionMode ?? null,
       plugin,
+      pluginSource: null,
       nextRunAt: this.#nextRunAt(fields.frequency, fields.enabled),
       runs: [],
     };
@@ -406,7 +410,8 @@ export class ScheduleManager {
     const schedule = this.#get(scheduleId);
     if (
       schedule.plugin !== null &&
-      this.#options.pluginState(schedule.plugin) !== "missing"
+      this.#options.pluginState(schedule.plugin, schedule.pluginSource) !==
+        "missing"
     )
       throw new CommandError(
         RPC_ERROR.conflict,
@@ -434,6 +439,7 @@ export class ScheduleManager {
   /**
    * プラグインの予定を、宣言にそろえる。宣言は頻度と cwd を持たないので、渡した既定で、
    * 止めた状態で登録する。同じプラグインの同じ名前の予定は、指示とツールだけを書き換える。
+   * 取得元が違えば、別の作者の指示が有効のまま動かないよう、止めた状態で登録し直す。
    * 宣言から消えた予定と、一覧にないプラグインの予定は消す。読み込めないプラグインの予定は残す。
    */
   async syncPlugins(
@@ -447,30 +453,32 @@ export class ScheduleManager {
       frequency: Frequency;
       /** 一覧にないプラグインの予定を残す。 */
       keepMissing: boolean;
-      /** 前の予定を引き継がないプラグイン。同じ名前の宣言があれば、止めた状態で登録し直す。 */
+      /** 外したプラグイン。keepMissing でも予定を消す。 */
       dropped?: readonly string[];
     },
   ): Promise<void> {
     let changed = false;
     const declared = new Map(
-      plugins.map(({ name, schedules }) => [
+      plugins.map(({ name, source, schedules }) => [
         name,
-        schedules && this.#declaredItems(name, schedules),
+        { source, items: schedules && this.#declaredItems(name, schedules) },
       ]),
     );
     for (const schedule of [...this.#schedules.values()]) {
       if (schedule.plugin === null) continue;
-      const items = declared.get(schedule.plugin);
+      const found = declared.get(schedule.plugin);
       const keep =
         !dropped.includes(schedule.plugin) &&
-        (items === undefined
+        (found === undefined
           ? keepMissing
-          : items === null || items.some(({ name }) => name === schedule.name));
+          : found.items === null ||
+            (found.source === schedule.pluginSource &&
+              found.items.some(({ name }) => name === schedule.name)));
       if (keep) continue;
       this.#forget(schedule);
       changed = true;
     }
-    for (const [plugin, items] of declared)
+    for (const [plugin, { source, items }] of declared)
       for (const item of items ?? []) {
         const existing = [...this.#schedules.values()].find(
           (schedule) =>
@@ -496,6 +504,7 @@ export class ScheduleManager {
             enabled: false,
             permissionMode: null,
             plugin,
+            pluginSource: source,
             nextRunAt: null,
             runs: [],
           });
@@ -524,8 +533,11 @@ export class ScheduleManager {
   }
 
   /** 予定のプラグインを読み込めているか。利用者の予定は、いつも動かせる。 */
-  #loaded({ plugin }: Schedule): boolean {
-    return plugin === null || this.#options.pluginState(plugin) === "loaded";
+  #loaded({ plugin, pluginSource }: Schedule): boolean {
+    return (
+      plugin === null ||
+      this.#options.pluginState(plugin, pluginSource) === "loaded"
+    );
   }
 
   /** 予定の時刻が来た予定を動かし、動いている回の様子を記録する。 */

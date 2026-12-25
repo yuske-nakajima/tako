@@ -1249,6 +1249,13 @@ pre {
   overflow-wrap: anywhere;
 }
 
+/* 長い指示の続きが隠れたまま、確認されないようにする */
+.plugin-facts pre,
+.schedule-item pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .plugin-facts {
   display: grid;
   gap: var(--tako-space-xs);

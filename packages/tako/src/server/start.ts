@@ -162,13 +162,22 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     sessions,
     publish: (event) => events.publish(event),
     logError: (error) => console.error(error),
-    pluginState: (name) => {
+    pluginState: (name, source) => {
       const plugin = plugins.schedules().find((item) => item.name === name);
       if (!plugin) return "missing";
-      return plugin.schedules ? "loaded" : "problem";
+      return plugin.schedules && plugin.source === source
+        ? "loaded"
+        : "problem";
     },
   });
-  const syncSchedules = async (dropped: string[] = []) => {
+  let syncing: Promise<void> = Promise.resolve();
+  const syncSchedules = (dropped: string[] = []): Promise<void> => {
+    syncing = syncing
+      .then(() => syncSchedulesNow(dropped))
+      .catch((error) => console.error(error));
+    return syncing;
+  };
+  const syncSchedulesNow = async (dropped: string[]) => {
     // 読めずに移した設定が残る間は、戻したときに利用者の決めた頻度と場所を失わないよう、予定を消さない
     const keepMissing = await hasBrokenConfig(configFile);
     await schedules.syncPlugins(plugins.schedules(), {
@@ -214,6 +223,8 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     // セッションの終了のイベントを、プラグインのサーバーを止める前に送る
     await pluginEvents.close();
     await plugins.stop();
+    // 進んでいた追加と削除を、予定に書き終える
+    await syncing;
     await sandbox.close();
     await appResults.flush();
     await app.close();
@@ -236,10 +247,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     if (!existing) {
       // 同時に起動して負けたサーバーが、同じ予定を動かさないよう、残ったときだけ始める
       // 起動の直後の追加と削除を取りこぼさないよう、先に知らせを受け始める
-      plugins.onSchedulesChange(
-        (dropped) =>
-          void syncSchedules(dropped).catch((error) => console.error(error)),
-      );
+      plugins.onSchedulesChange((dropped) => void syncSchedules(dropped));
       await syncSchedules();
       schedules.start();
       sessions.syncPendingTitles();
