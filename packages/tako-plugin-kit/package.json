@@ -1,6 +1,6 @@
 {
   "name": "@yuske-nakajima/tako-plugin-kit",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Types, validation, the server runtime, and view messages for building tako plugins.",
   "type": "module",
   "license": "MIT",
