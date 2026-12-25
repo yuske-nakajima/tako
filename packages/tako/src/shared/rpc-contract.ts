@@ -268,6 +268,8 @@ export const scheduleFields = {
 export const scheduleSchema = z.object({
   id: z.string(),
   ...scheduleFields,
+  /** プラグインの予定で、利用者がまだ場所を選んでいなければ null。選ぶまで動かせない。 */
+  cwd: scheduleFields.cwd.nullable(),
   /** プラグインの宣言から登録したもの。 */
   plugin: z.string().nullable(),
   /** 登録したプラグインの取得元。同じ名前の別のプラグインに、予定を引き継がないために持つ。 */

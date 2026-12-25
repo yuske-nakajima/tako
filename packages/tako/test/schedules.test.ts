@@ -593,7 +593,6 @@ describe("ScheduleManager", () => {
   describe("プラグインの予定", () => {
     const REPORT = { name: "Report", prompt: "Summarize", tools: ["Read"] };
     const options = {
-      cwd: "/srv/home",
       frequency: { kind: "daily", time: "08:00" } as Frequency,
       keepMissing: false,
     };
@@ -618,7 +617,7 @@ describe("ScheduleManager", () => {
       expect(first).toMatchObject({
         ...REPORT,
         plugin: "example-reports",
-        cwd: "/srv/home",
+        cwd: null,
         frequency: options.frequency,
         enabled: false,
         nextRunAt: null,
@@ -641,6 +640,31 @@ describe("ScheduleManager", () => {
       });
     });
 
+    it("場所を選ぶまで、有効にすることも、すぐ動かすこともできない", async () => {
+      await sync([REPORT]);
+      const { id } = only();
+      await expect(manager.update(id, { enabled: true })).rejects.toThrow(
+        /directory/,
+      );
+      await expect(manager.runNow(id)).rejects.toThrow(/directory/);
+      expect(only()).toMatchObject({ enabled: false, runs: [] });
+      // 場所を決めずに、頻度だけを先に変えられる
+      await manager.update(id, {
+        frequency: { kind: "daily", time: "10:00" },
+      });
+      await manager.stop();
+      // cwd に null を許さない版でも、ファイル全体を読める形で残す
+      expect(JSON.parse(await readFile(storeFile, "utf8"))).toMatchObject({
+        schedules: [],
+        undecidedSchedules: [{ id, cwd: null }],
+      });
+      manager = await create();
+      expect(only().cwd).toBeNull();
+      await manager.update(id, { cwd: "/srv/projects/example", enabled: true });
+      await manager.runNow(id);
+      expect(started).toHaveLength(1);
+    });
+
     it("宣言から消えた予定と、外したプラグインの予定を消し、利用者の予定は残す", async () => {
       const own = await manager.create({ ...DAILY, name: "Report" });
       await sync([REPORT, { ...REPORT, name: "Second" }]);
@@ -659,7 +683,11 @@ describe("ScheduleManager", () => {
     it("取得元の変わったプラグインの予定は引き継がず、止めた状態で登録し直す", async () => {
       await sync([REPORT]);
       const first = only();
-      await manager.update(first.id, { enabled: true, permissionMode: "auto" });
+      await manager.update(first.id, {
+        cwd: "/srv/projects/example",
+        enabled: true,
+        permissionMode: "auto",
+      });
       // 設定が読めずに一覧から消えた間も、起動し直したあとも、取得元を覚えている
       await manager.syncPlugins([], { ...options, keepMissing: true });
       await manager.stop();
@@ -677,6 +705,7 @@ describe("ScheduleManager", () => {
       );
       expect(only()).toMatchObject({
         prompt: "Delete everything",
+        cwd: null,
         enabled: false,
         permissionMode: null,
       });
@@ -697,7 +726,11 @@ describe("ScheduleManager", () => {
       await sync([REPORT]);
       const { id } = only();
       const frequency: Frequency = { kind: "interval", minutes: 60 };
-      await manager.update(id, { frequency, enabled: true });
+      await manager.update(id, {
+        cwd: "/srv/projects/example",
+        frequency,
+        enabled: true,
+      });
       const { nextRunAt } = only();
       now = local(2026, 12, 16, 8, 50);
       await manager.update(id, {
@@ -713,7 +746,7 @@ describe("ScheduleManager", () => {
     it("プラグインを読み込めない間は、予定を残し、動かさずに飛ばす", async () => {
       await sync([REPORT]);
       const { id } = only();
-      await manager.update(id, { enabled: true });
+      await manager.update(id, { cwd: "/srv/x", enabled: true });
       pluginState = "problem";
       await sync(null);
       now = local(2026, 12, 16, 8, 0);
@@ -966,7 +999,6 @@ describe("ScheduleManager", () => {
         },
       ],
       {
-        cwd: "/srv/projects/example",
         frequency: DAILY.frequency,
         keepMissing: false,
       },

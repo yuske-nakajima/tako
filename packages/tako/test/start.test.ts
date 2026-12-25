@@ -365,7 +365,11 @@ it("プラグインの定期実行を登録し、起動し直しても利用者�
   await call("plugin.link", { path: plugin, approved });
   await vi.waitFor(async () => expect(await list()).toHaveLength(1));
   const [schedule] = await list();
-  expect(schedule).toMatchObject({ plugin: "reports", enabled: false });
+  expect(schedule).toMatchObject({
+    plugin: "reports",
+    cwd: null,
+    enabled: false,
+  });
   const chosen = {
     cwd: plugin,
     frequency: { kind: "weekly" as const, day: 1, time: "07:00" },

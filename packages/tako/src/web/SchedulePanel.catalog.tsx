@@ -28,6 +28,16 @@ export default defineCatalog<{ schedules: Schedule[]; disabled: boolean }>({
       args: { schedules: sampleSchedules(), disabled: false },
     },
     {
+      name: "No directory yet",
+      note: "A plugin adds its schedules without a directory. They cannot be turned on or run until the user chooses one.",
+      args: {
+        schedules: sampleSchedules()
+          .filter((schedule) => schedule.plugin !== null)
+          .map((schedule) => ({ ...schedule, cwd: null, runs: [] })),
+        disabled: false,
+      },
+    },
+    {
       name: "Empty",
       args: { schedules: [], disabled: false },
     },

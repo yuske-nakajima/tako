@@ -247,6 +247,8 @@ export const ja: Dictionary = {
   "schedule.addTitle": "予定を足す",
   "schedule.name": "名前",
   "schedule.directory": "ディレクトリー",
+  "schedule.noDirectory":
+    "ディレクトリーが決まっていません。「変更」で選ぶと、有効にできます。",
   "schedule.prompt": "指示",
   "schedule.frequency": "頻度",
   "schedule.interval": "N 分ごと",

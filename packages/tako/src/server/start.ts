@@ -1,5 +1,4 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -181,7 +180,6 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     // 読めずに移した設定が残る間は、戻したときに利用者の決めた頻度と場所を失わないよう、予定を消さない
     const keepMissing = await hasBrokenConfig(configFile);
     await schedules.syncPlugins(plugins.schedules(), {
-      cwd: homedir(),
       frequency: { kind: "daily", time: "09:00" },
       keepMissing,
       dropped,

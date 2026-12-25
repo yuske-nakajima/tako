@@ -11,7 +11,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/web/App.js";
 import { installFakeServer } from "../src/web/catalog/fakeServer.js";
 import type { CallRecord } from "../src/web/catalog/messages.js";
-import { appHandlers, samplePlugin } from "../src/web/catalog/samples.js";
+import {
+  appHandlers,
+  samplePlugin,
+  sampleSchedules,
+} from "../src/web/catalog/samples.js";
 import { translator } from "../src/web/i18n.js";
 import {
   describeFrequency,
@@ -132,6 +136,35 @@ describe("定期実行の画面", () => {
     expect(
       calls.find((call) => call.method === "schedule.run")?.params,
     ).toEqual({ scheduleId: "d2" });
+  });
+
+  it("場所の決まっていない予定は、有効にもすぐ動かすこともできず、場所を選ぶよう示す", async () => {
+    const [, planned] = sampleSchedules();
+    server.use({
+      ...appHandlers({ executable: "/usr/local/bin/claude", state: {} }),
+      "schedule.list": () => ({
+        schedules: planned ? [{ ...planned, cwd: null }] : [],
+      }),
+    });
+    window.history.replaceState(null, "", "/schedules");
+    render(<App />);
+    expect(await screen.findByText(/No directory yet/)).toBeDefined();
+    expect(screen.getByRole("checkbox", { name: "On" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect(screen.getByRole("button", { name: "Run now" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toHaveProperty("disabled", true);
+    const form = within(save.closest("form") as HTMLElement);
+    fireEvent.change(form.getByLabelText("Directory"), {
+      target: { value: "/srv/projects/reports" },
+    });
+    expect(save).toHaveProperty("disabled", false);
   });
 
   it("プラグインの予定は、場所、頻度、モードだけを変えられ、消すボタンを出さない", async () => {
