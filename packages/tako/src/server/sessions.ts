@@ -844,7 +844,7 @@ export class SessionManager {
     // SDK は記録を読めないときも空を返すので、会話を消さずに次の機会に読み直す
     if (messages.length === 0 || !this.#dormant(session)) return;
     const ids = historyIds(messages);
-    // 動かしていた間の会話は記録より詳しいので、知らない返答が記録にあるときだけ置き換える
+    // 動かしていた間の会話は記録より詳しいので、知らない項目が記録にあるときだけ置き換える
     const changed = mark
       ? ids.size !== mark.ids.size || [...ids].some((id) => !mark.ids.has(id))
       : session.transcript.lacks(messages);
@@ -925,8 +925,11 @@ export class SessionManager {
     event: "started" | "resumed" = "resumed",
   ): Promise<string> {
     const executable = await this.#executable();
-    if (session.historyLoaded) await this.#refreshHistory(session);
-    else await this.#loadHistory(session);
+    if (session.historyLoaded) {
+      // 途中の確認は、増える前の記録を読んでいることがある
+      await session.refreshing;
+      await this.#refreshHistory(session);
+    } else await this.#loadHistory(session);
     if (session.closed || this.#shuttingDown) throw notFound();
     session.seq = Math.max(session.seq, this.#closedSeq.get(session.id) ?? 0);
     this.#closedSeq.delete(session.id);
@@ -1012,10 +1015,10 @@ export class SessionManager {
         (entry): entry is ShellEntry =>
           entry.kind === "shell" && !entry.sent && entry.status !== "running",
       );
-    const sent = finished.map((entry) =>
-      session.transcript.put({ ...entry, sent: true }),
-    );
     const uuid = randomUUID();
+    const sent = finished.map((entry) =>
+      session.transcript.markShellSent(entry, uuid),
+    );
     const entry = session.transcript.addUser(uuid, text, images, app);
     session.inbox.push(
       userMessage(

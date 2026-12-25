@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import { PLUGIN_NAME, TOOL_NAME } from "../shared/plugin-tool.js";
 import {
   type BackgroundTask,
@@ -126,6 +127,8 @@ export class Transcript {
   /** 書き終えた応答ごとの、文の数。 */
   readonly #finishedText = new Map<string, number>();
   readonly #denied = new Set<string>();
+  /** 送った `!` ごとの、付けた発言の識別子。 */
+  readonly #sentWith = new Map<string, string>();
   #tasks = new Map<string, BackgroundTask>();
   #notices = 0;
 
@@ -141,6 +144,12 @@ export class Transcript {
   put(entry: Entry): Entry {
     this.#entries.set(entry.id, entry);
     return entry;
+  }
+
+  /** 終わった `!` を、発言に付けて送ったものとして示す。 */
+  markShellSent(entry: Extract<Entry, { kind: "shell" }>, userId: string) {
+    this.#sentWith.set(entry.id, userId);
+    return this.put({ ...entry, sent: true });
   }
 
   #put(entry: Entry, changed: Entry[]): void {
@@ -486,8 +495,37 @@ export class Transcript {
     this.#streamedText.clear();
     this.#finishedText.clear();
     const changed: Entry[] = [];
+    let shell: Extract<Entry, { kind: "shell" }> | null = null;
     for (const message of messages) {
       const blocks = blocksOf(message.message);
+      const local = message.type === "user" ? localCommandOf(blocks) : null;
+      if (local) {
+        if (local.kind === "input") {
+          shell = {
+            kind: "shell",
+            id: `${message.uuid}:s0`,
+            command: local.command,
+            stdout: "",
+            stderr: "",
+            status: "exited",
+            exitCode: null,
+            sent: true,
+          };
+          this.put(shell);
+        } else if (local.kind === "output" && shell) {
+          this.put({ ...shell, stdout: local.stdout, stderr: local.stderr });
+          shell = null;
+        } else if (local.kind === "command")
+          this.addUser(message.uuid, local.text);
+        else if (local.kind === "notice" && local.text)
+          this.put({
+            kind: "notice",
+            id: message.uuid,
+            level: "info",
+            text: local.text,
+          });
+        continue;
+      }
       if (message.type === "assistant")
         this.#assistantBlocks(message.uuid, message.uuid, blocks, changed);
       else if (message.type === "user") {
@@ -523,8 +561,14 @@ export class Transcript {
   ): void {
     const before = this.entries();
     this.loadHistory(messages);
-    const recorded = new Set(this.entries().map(recordKey));
-    const kept = new Map<string | null, Entry[]>();
+    const loaded = this.entries();
+    const recorded = new Set(loaded.map(recordKey));
+    const merged = mergedUsers(before, loaded);
+    const lost = (key: string) =>
+      !recorded.has(key) && !previous.has(key) && !merged.has(key);
+    const kept = new Map<string, Entry[]>();
+    const head: Entry[] = [];
+    const tail: Entry[] = [];
     let anchor: string | null = null;
     for (const entry of before) {
       const key = recordKey(entry);
@@ -532,38 +576,46 @@ export class Transcript {
         anchor = key;
         continue;
       }
-      if (previous.has(key)) continue;
-      // 送った `!` は、送った発言の記録から組み立てる
-      if (entry.kind === "shell" ? entry.sent : anchor === null) continue;
-      kept.set(anchor, [...(kept.get(anchor) ?? []), entry]);
+      if (entry.kind === "shell" && entry.sent) {
+        // 記録に残った発言に付けた `!` は、その記録から組み立てる
+        const user = this.#sentWith.get(entry.id);
+        if (user === undefined || !lost(user)) continue;
+      } else if (!lost(key)) continue;
+      if (anchor !== null)
+        kept.set(anchor, [...(kept.get(anchor) ?? []), entry]);
+      else if (entry.kind === "shell" && !entry.sent) tail.push(entry);
+      else head.push(entry);
     }
-    if (kept.size === 0) return;
-    const loaded = this.entries();
     const last = new Map(
       loaded.map((entry, index) => [recordKey(entry), index]),
     );
     this.#entries.clear();
+    for (const entry of head) this.put(entry);
     for (const [index, entry] of loaded.entries()) {
       this.put(entry);
       const key = recordKey(entry);
       if (last.get(key) === index)
         for (const item of kept.get(key) ?? []) this.put(item);
     }
-    for (const item of kept.get(null) ?? []) this.put(item);
+    for (const entry of tail) this.put(entry);
   }
 
-  /** 記録に、この会話の知らない返答かツールがあるか。 */
+  /** 記録に、この会話の知らない項目か、ツールの終わりがあるか。 */
   lacks(messages: AgentHistoryMessage[]): boolean {
     const known = new Set(this.entries().map(recordKey));
     const history = new Transcript();
     history.loadHistory(messages);
-    return history
-      .entries()
-      .some(
-        (entry) =>
-          (entry.kind === "assistant" || entry.kind === "tool") &&
-          !known.has(recordKey(entry)),
+    return history.entries().some((entry) => {
+      if (entry.kind === "notice") return false;
+      if (!known.has(recordKey(entry))) return true;
+      const current = this.#entries.get(entry.id);
+      return (
+        entry.kind === "tool" &&
+        entry.status !== "running" &&
+        current?.kind === "tool" &&
+        current.status === "running"
       );
+    });
   }
 
   tasks(): BackgroundTask[] {
@@ -581,6 +633,78 @@ function recordKey(entry: Entry): string {
   // 記録から組み立てた `!` の id は、発言の識別子に番号を付けたもの
   if (entry.kind === "shell") return entry.id.replace(/:s\d+$/, "");
   return entry.id;
+}
+
+/**
+ * claude は、続けて届いた発言を 1 つにまとめ、最後の発言の識別子で記録することがある。
+ * @returns 次に記録された発言の本文に入っている、先の発言の識別子
+ */
+function mergedUsers(before: Entry[], loaded: Entry[]): Set<string> {
+  const texts = new Map(
+    loaded.flatMap((entry) =>
+      entry.kind === "user" ? [[entry.id, entry.text] as const] : [],
+    ),
+  );
+  const merged = new Set<string>();
+  let waiting: { id: string; text: string }[] = [];
+  for (const entry of before) {
+    if (entry.kind !== "user") continue;
+    const text = texts.get(entry.id);
+    if (text === undefined) {
+      waiting.push(entry);
+      continue;
+    }
+    if (text !== entry.text)
+      for (const user of waiting)
+        if (text.includes(user.text)) merged.add(user.id);
+    waiting = [];
+  }
+  return merged;
+}
+
+type LocalCommand =
+  | { kind: "input"; command: string }
+  | { kind: "output"; stdout: string; stderr: string }
+  | { kind: "command"; text: string }
+  | { kind: "notice"; text: string }
+  | { kind: "caveat" };
+
+const LOCAL_INPUT = /^<bash-input>([\s\S]*)<\/bash-input>$/;
+const LOCAL_OUTPUT =
+  /^<bash-stdout>([\s\S]*)<\/bash-stdout><bash-stderr>([\s\S]*)<\/bash-stderr>$/;
+const LOCAL_NOTICE =
+  /^<local-command-(?:stdout|stderr)>([\s\S]*)<\/local-command-(?:stdout|stderr)>$/;
+const LOCAL_CAVEAT = /^<local-command-caveat>[^<]*<\/local-command-caveat>$/;
+const LOCAL_COMMAND =
+  /^(?:<command-(name|message|args)>[\s\S]*?<\/command-\1>\s*)+$/;
+
+/** ターミナルの claude が、`!` と `/` のコマンドを記録した 1 通。ほかの発言では null。 */
+function localCommandOf(blocks: Block[]): LocalCommand | null {
+  const text = textOf(blocks).trim();
+  if (!text.startsWith("<")) return null;
+  const input = LOCAL_INPUT.exec(text);
+  if (input) return { kind: "input", command: input[1] ?? "" };
+  const output = LOCAL_OUTPUT.exec(text);
+  if (output)
+    return {
+      kind: "output",
+      stdout: truncate(output[1] ?? ""),
+      stderr: truncate(output[2] ?? ""),
+    };
+  const notice = LOCAL_NOTICE.exec(text);
+  if (notice)
+    return {
+      kind: "notice",
+      text: truncate(stripVTControlCharacters(notice[1] ?? "").trim()),
+    };
+  if (LOCAL_CAVEAT.test(text)) return { kind: "caveat" };
+  const name = /<command-name>([\s\S]*?)<\/command-name>/.exec(text)?.[1];
+  if (name === undefined || !LOCAL_COMMAND.test(text)) return null;
+  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1] ?? "";
+  return {
+    kind: "command",
+    text: `/${name.trim().replace(/^\//, "")} ${args.trim()}`.trim(),
+  };
 }
 
 /** 記録にあるメッセージとツールの識別子。 */

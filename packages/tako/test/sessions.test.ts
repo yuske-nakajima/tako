@@ -540,6 +540,12 @@ describe("ターミナルで進んだ会話", () => {
   const sessionEvents = () =>
     events.filter((event) => event.type === "session");
 
+  /** tako が送った発言の、claude の記録での識別子。 */
+  const sentId = async (sessionId: string, text: string) =>
+    (await manager.get(sessionId)).entries.find(
+      (entry) => entry.kind === "user" && entry.text === text,
+    )?.id ?? "";
+
   /** 止まっているセッションを開いた状態にする。 */
   async function stopped(messages: Parameters<typeof record>[1]) {
     const { sessionId } = await start();
@@ -599,24 +605,19 @@ describe("ターミナルで進んだ会話", () => {
 
   it("tako で動いている間は読み直さず、止まったあとに増えた分から読む", async () => {
     const { sessionId, query } = await start("one");
-    record(sessionId, [user("u1", "one")]);
+    const first = user(await sentId(sessionId, "one"), "one");
+    record(sessionId, [first]);
     expect(await texts(sessionId)).toEqual(["one"]);
     query.fail(new Error("boom"));
     await settle();
     // 記録にない、落ちたことの知らせを消さない
     expect(await texts(sessionId)).toEqual(["one", "boom"]);
     // 名前の変更だけの更新では置き換えない
-    record(sessionId, [user("u1", "one")]);
+    record(sessionId, [first]);
     expect(await texts(sessionId)).toEqual(["one", "boom"]);
-    record(sessionId, [user("u1", "one"), answer("a1", "two")]);
-    expect((await texts(sessionId)).at(-1)).toBe("two");
+    record(sessionId, [first, answer("a1", "two")]);
+    expect(await texts(sessionId)).toEqual(["one", "boom", "two"]);
   });
-
-  /** tako が送った発言の、claude の記録での識別子。 */
-  const sentId = async (sessionId: string, text: string) =>
-    (await manager.get(sessionId)).entries.find(
-      (entry) => entry.kind === "user" && entry.text === text,
-    )?.id ?? "";
 
   it("動いている間にターミナルで進んだ分も、止まったあとに出す", async () => {
     const { sessionId, query } = await start("one");
@@ -671,6 +672,97 @@ describe("ターミナルで進んだ会話", () => {
       "lost",
       "boom",
       "again",
+    ]);
+  });
+
+  it("まとめて記録された発言は、先の発言を重ねて出さない", async () => {
+    const { sessionId, query } = await start("A");
+    manager.send(sessionId, "B");
+    query.fail(new Error("boom"));
+    await settle();
+    record(sessionId, [
+      user(await sentId(sessionId, "B"), "A\nB"),
+      answer("a1", "two"),
+    ]);
+    expect(await texts(sessionId)).toEqual(["A\nB", "boom", "two"]);
+  });
+
+  it("記録に残らなかった最初の発言と、付けた ! を残す", async () => {
+    const { sessionId, query } = await start("one");
+    query.emit(success);
+    await settle();
+    await manager.runShell(sessionId, "ls");
+    shells[0]?.handlers.onExit(0);
+    manager.send(sessionId, "fix");
+    query.fail(new Error("boom"));
+    await settle();
+    record(sessionId, [user("u2", "three")]);
+    expect(await texts(sessionId)).toEqual([
+      "one",
+      "shell",
+      "fix",
+      "boom",
+      "three",
+    ]);
+  });
+
+  it("動いている間に増えた発言を、返答がまだなくても出す", async () => {
+    const { sessionId, query } = await start("one");
+    record(sessionId, [
+      user(await sentId(sessionId, "one"), "one"),
+      user("u2", "three"),
+    ]);
+    query.end();
+    await settle();
+    expect((await texts(sessionId)).at(-1)).toBe("three");
+  });
+
+  it("確認の途中で増えた分も、再開の前に読む", async () => {
+    const first = [user("u1", "one")];
+    const sessionId = await stopped(first);
+    const read = sdk.getSessionMessages;
+    let release = () => {};
+    record(sessionId, [...first, answer("a1", "two")]);
+    sdk.getSessionMessages = async (...args) => {
+      const messages = await read(...args);
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return messages;
+    };
+    const opening = manager.get(sessionId);
+    await settle();
+    sdk.getSessionMessages = read;
+    record(sessionId, [...first, answer("a1", "two"), user("u2", "three")]);
+    const resuming = manager.resume(sessionId);
+    release();
+    await Promise.all([opening, resuming]);
+    expect(await texts(sessionId)).toEqual(["one", "two", "three"]);
+  });
+
+  it("ターミナルの ! と / のコマンドを、タグのまま出さない", async () => {
+    const sessionId = await stopped([
+      user("u0", "<local-command-caveat>Caveat: x</local-command-caveat>"),
+      user("u1", "<bash-input>ls</bash-input>"),
+      user(
+        "u2",
+        "<bash-stdout>file</bash-stdout><bash-stderr>warn</bash-stderr>",
+      ),
+      user(
+        "u3",
+        "<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>opus</command-args>",
+      ),
+      user(
+        "u4",
+        "<local-command-stdout>Set to \u001b[1mopus\u001b[22m</local-command-stdout>",
+      ),
+      user("u5", "<b>not a command</b>"),
+    ]);
+    expect((await manager.get(sessionId)).entries).toMatchObject([
+      { kind: "shell", command: "ls", stdout: "file", stderr: "warn" },
+      { kind: "user", text: "/model opus" },
+      { kind: "notice", level: "info", text: "Set to opus" },
+      { kind: "user", text: "<b>not a command</b>" },
     ]);
   });
 
