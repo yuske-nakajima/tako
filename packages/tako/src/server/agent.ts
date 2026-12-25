@@ -1,3 +1,4 @@
+import type { UUID } from "node:crypto";
 import { access, constants } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -34,6 +35,8 @@ export interface AgentUserMessage {
   type: "user";
   message: { role: "user"; content: AgentUserContent };
   parent_tool_use_id: null;
+  /** claude の記録でも、このメッセージの識別子になる。 */
+  uuid: UUID;
 }
 
 /**
@@ -138,8 +141,11 @@ export interface AgentSdk {
   ): AgentQuery;
   /** 新しい順に、limit 件まで。 */
   listSessions(limit: number): Promise<AgentSessionInfo[]>;
-  /** 一覧の件数の上限によらず、id で探す。 */
-  findSession(sessionId: string): Promise<AgentSessionInfo | null>;
+  /** 一覧の件数の上限によらず、id で探す。cwd を渡すと、getSessionMessages と同じ場所だけを探す。 */
+  findSession(
+    sessionId: string,
+    cwd?: string,
+  ): Promise<AgentSessionInfo | null>;
   getSessionMessages(
     sessionId: string,
     cwd: string,
@@ -368,8 +374,11 @@ export function createAgentSdk(): AgentSdk {
         cwd: session.cwd ?? null,
       }));
     },
-    async findSession(sessionId) {
-      const session = await (await load()).getSessionInfo(sessionId);
+    async findSession(sessionId, cwd) {
+      const session = await (await load()).getSessionInfo(
+        sessionId,
+        cwd === undefined ? undefined : { dir: cwd },
+      );
       return session
         ? {
             sessionId: session.sessionId,

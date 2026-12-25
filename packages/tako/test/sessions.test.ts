@@ -9,6 +9,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentHistoryMessage } from "../src/server/agent.js";
 import { AppResultStore } from "../src/server/app-results.js";
 import { SessionManager } from "../src/server/sessions.js";
 import { SHELL_OUTPUT_LIMIT, type ShellHandlers } from "../src/server/shell.js";
@@ -525,10 +526,7 @@ describe("ターミナルで進んだ会話", () => {
   });
   let modified = 0;
   /** claude の記録を書き換える。 */
-  const record = (
-    sessionId: string,
-    messages: ReturnType<typeof user | typeof answer>[],
-  ) => {
+  const record = (sessionId: string, messages: AgentHistoryMessage[]) => {
     modified += 1;
     sdk.histories.set(sessionId, messages);
     sdk.sessions = [
@@ -611,7 +609,101 @@ describe("ターミナルで進んだ会話", () => {
     record(sessionId, [user("u1", "one")]);
     expect(await texts(sessionId)).toEqual(["one", "boom"]);
     record(sessionId, [user("u1", "one"), answer("a1", "two")]);
+    expect((await texts(sessionId)).at(-1)).toBe("two");
+  });
+
+  /** tako が送った発言の、claude の記録での識別子。 */
+  const sentId = async (sessionId: string, text: string) =>
+    (await manager.get(sessionId)).entries.find(
+      (entry) => entry.kind === "user" && entry.text === text,
+    )?.id ?? "";
+
+  it("動いている間にターミナルで進んだ分も、止まったあとに出す", async () => {
+    const { sessionId, query } = await start("one");
+    query.emit(assistantText("a1", "m1", "two"));
+    query.emit(success);
+    await settle();
+    const first = await sentId(sessionId, "one");
+    expect(query.receivedIds).toEqual([first]);
+    record(sessionId, [
+      user(first, "one"),
+      answer("a1", "two"),
+      user("u2", "three"),
+      answer("a2", "four"),
+    ]);
+    query.fail(new Error("boom"));
+    await settle();
+    expect(await texts(sessionId)).toEqual([
+      "one",
+      "two",
+      "boom",
+      "three",
+      "four",
+    ]);
+  });
+
+  it("記録に残らなかった発言と知らせを、元の位置に残す", async () => {
+    const { sessionId, query } = await start("one");
+    query.emit(assistantText("a1", "m1", "two"));
+    query.emit(success);
+    await settle();
+    manager.send(sessionId, "lost");
+    const history = [
+      user(await sentId(sessionId, "one"), "one"),
+      answer("a1", "two"),
+    ];
+    record(sessionId, history);
+    query.fail(new Error("boom"));
+    await settle();
+    expect(await texts(sessionId)).toEqual(["one", "two", "lost", "boom"]);
+    history.push(user("u2", "three"));
+    record(sessionId, [...history]);
+    const grown = ["one", "two", "lost", "boom", "three"];
+    expect(await texts(sessionId)).toEqual(grown);
+    history.push(answer("a2", "four"));
+    record(sessionId, [...history]);
+    expect(await texts(sessionId)).toEqual([...grown, "four"]);
+    // 巻き戻した記録では、消えた発言を残さない
+    record(sessionId, [...history.slice(0, 2), user("u3", "again")]);
+    expect(await texts(sessionId)).toEqual([
+      "one",
+      "two",
+      "lost",
+      "boom",
+      "again",
+    ]);
+  });
+
+  it("記録を読めずに空が返っても会話を消さず、次に読み直す", async () => {
+    const sessionId = await stopped([user("u1", "one")]);
+    record(sessionId, []);
+    expect(await texts(sessionId)).toEqual(["one"]);
+    sdk.histories.set(sessionId, [user("u1", "one"), answer("a1", "two")]);
     expect(await texts(sessionId)).toEqual(["one", "two"]);
+  });
+
+  it("最後のメッセージが同じでも、途中に増えた結果を出す", async () => {
+    const call = (uuid: string, id: string) => ({
+      type: "assistant",
+      uuid,
+      message: { content: [{ type: "tool_use", id, name: "Read", input: {} }] },
+    });
+    const result = (uuid: string, id: string) => ({
+      type: "user",
+      uuid,
+      message: {
+        content: [{ type: "tool_result", tool_use_id: id, content: "ok" }],
+      },
+    });
+    const calls = [call("a1", "t1"), call("a2", "t2")];
+    const sessionId = await stopped([...calls, result("r2", "t2")]);
+    const statuses = async () =>
+      (await manager.get(sessionId)).entries.map(
+        (entry) => entry.kind === "tool" && entry.status,
+      );
+    expect(await statuses()).toEqual(["running", "success"]);
+    record(sessionId, [...calls, result("r1", "t1"), result("r2", "t2")]);
+    expect(await statuses()).toEqual(["success", "success"]);
   });
 
   it("更新を確かめられなくても、前に読んだ会話を返す", async () => {

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, type UUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import path from "node:path";
@@ -54,6 +54,7 @@ import {
 import {
   type AppSource,
   formatAppMessage,
+  historyIds,
   type InitPlugins,
   Transcript,
 } from "./transcript.js";
@@ -77,8 +78,8 @@ const FOLLOW_REST = 10;
 interface HistoryMark {
   /** 記録の更新の時刻。記録がないときは null。 */
   modified: number | null;
-  /** 最後のメッセージの識別子。名前の変更だけで更新された記録を見分ける。 */
-  lastMessage: string | null;
+  /** メッセージとツールの識別子。名前の変更だけで更新された記録を見分ける。 */
+  ids: ReadonlySet<string>;
 }
 
 interface PendingPermission {
@@ -244,7 +245,11 @@ function titleOf(prompt: string): string {
   return line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT)}…` : line;
 }
 
-function userMessage(text: string, images: Image[] = []): AgentUserMessage {
+function userMessage(
+  uuid: UUID,
+  text: string,
+  images: Image[] = [],
+): AgentUserMessage {
   const content: AgentUserContent =
     images.length === 0
       ? text
@@ -263,6 +268,7 @@ function userMessage(text: string, images: Image[] = []): AgentUserMessage {
     type: "user",
     message: { role: "user", content },
     parent_tool_use_id: null,
+    uuid,
   };
 }
 
@@ -784,7 +790,7 @@ export class SessionManager {
   /** 読んでいる間に増えた分を取りこぼさないよう、記録を読む前に確かめる。 */
   async #historyModified(session: Session): Promise<number | null> {
     try {
-      const info = await this.#options.sdk.findSession(session.id);
+      const info = await this.#options.sdk.findSession(session.id, session.cwd);
       return info?.lastModified ?? null;
     } catch (error) {
       this.#options.logError(error);
@@ -797,11 +803,11 @@ export class SessionManager {
     modified: number | null,
     messages: AgentHistoryMessage[],
   ): void {
-    session.historyMark = {
-      modified,
-      lastMessage: messages.at(-1)?.uuid ?? null,
-    };
-    session.transcript.loadHistory(messages);
+    session.transcript.reloadHistory(
+      messages,
+      session.historyMark?.ids ?? new Set(),
+    );
+    session.historyMark = { modified, ids: historyIds(messages) };
     const results = this.#options.appResults;
     if (results)
       session.transcript.restoreStructured(results.forSession(session.id));
@@ -827,32 +833,27 @@ export class SessionManager {
   }
 
   async #readGrowth(session: Session): Promise<void> {
-    const info = await this.#options.sdk.findSession(session.id);
-    if (!this.#dormant(session)) return;
+    const info = await this.#options.sdk.findSession(session.id, session.cwd);
     const mark = session.historyMark;
-    if (!info) {
-      session.historyMark ??= { modified: null, lastMessage: null };
-      return;
-    }
+    if (!info || !this.#dormant(session)) return;
     if (info.lastModified === mark?.modified) return;
     const messages = await this.#options.sdk.getSessionMessages(
       session.id,
       session.cwd,
     );
-    if (!this.#dormant(session)) return;
-    // 止まった直後の会話は、記録に残らない知らせや途切れた返答も持つので、増えるまで置き換えない
-    if (!mark || mark.lastMessage === (messages.at(-1)?.uuid ?? null)) {
-      session.historyMark = {
-        modified: info.lastModified,
-        lastMessage: messages.at(-1)?.uuid ?? null,
-      };
+    // SDK は記録を読めないときも空を返すので、会話を消さずに次の機会に読み直す
+    if (messages.length === 0 || !this.#dormant(session)) return;
+    const ids = historyIds(messages);
+    // 動かしていた間の会話は記録より詳しいので、知らない返答が記録にあるときだけ置き換える
+    const changed = mark
+      ? ids.size !== mark.ids.size || [...ids].some((id) => !mark.ids.has(id))
+      : session.transcript.lacks(messages);
+    if (!changed) {
+      session.historyMark = { modified: info.lastModified, ids };
       return;
     }
     const before = session.transcript.entries();
     this.#applyHistory(session, info.lastModified, messages);
-    // まだ送っていない `!` は claude の記録にない
-    for (const entry of before)
-      if (entry.kind === "shell" && !entry.sent) session.transcript.put(entry);
     const after = session.transcript.entries();
     // 後ろに増えただけなら、増えた分だけを送る
     if (before.every((entry, index) => entry.id === after[index]?.id))
@@ -1014,9 +1015,11 @@ export class SessionManager {
     const sent = finished.map((entry) =>
       session.transcript.put({ ...entry, sent: true }),
     );
-    const entry = session.transcript.addUser(randomUUID(), text, images, app);
+    const uuid = randomUUID();
+    const entry = session.transcript.addUser(uuid, text, images, app);
     session.inbox.push(
       userMessage(
+        uuid,
         formatShellResults(finished) +
           (app ? formatAppMessage(app, text) : text),
         images,

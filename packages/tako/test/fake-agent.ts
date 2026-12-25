@@ -25,6 +25,8 @@ export class FakeQuery implements AgentQuery {
   readonly received: string[] = [];
   /** 受け取った content を、そのままの形で。 */
   readonly receivedContent: AgentUserContent[] = [];
+  /** 受け取った文の識別子。 */
+  readonly receivedIds: string[] = [];
   readonly stoppedTasks: string[] = [];
   /** addPlugins で足したディレクトリー。 */
   readonly addedPlugins: string[] = [];
@@ -42,6 +44,7 @@ export class FakeQuery implements AgentQuery {
       for await (const message of prompt) {
         const { content } = message.message;
         this.receivedContent.push(content);
+        this.receivedIds.push(message.uuid);
         this.received.push(
           typeof content === "string"
             ? content

@@ -513,6 +513,59 @@ export class Transcript {
     }
   }
 
+  /**
+   * 記録を読み直す。記録にない発言、知らせ、途切れた返答は、直前の項目の後ろに残す。
+   * @param previous 前に読んだ記録の識別子。いまの記録にないものは、巻き戻しや要約で消えた
+   */
+  reloadHistory(
+    messages: AgentHistoryMessage[],
+    previous: ReadonlySet<string>,
+  ): void {
+    const before = this.entries();
+    this.loadHistory(messages);
+    const recorded = new Set(this.entries().map(recordKey));
+    const kept = new Map<string | null, Entry[]>();
+    let anchor: string | null = null;
+    for (const entry of before) {
+      const key = recordKey(entry);
+      if (recorded.has(key)) {
+        anchor = key;
+        continue;
+      }
+      if (previous.has(key)) continue;
+      // 送った `!` は、送った発言の記録から組み立てる
+      if (entry.kind === "shell" ? entry.sent : anchor === null) continue;
+      kept.set(anchor, [...(kept.get(anchor) ?? []), entry]);
+    }
+    if (kept.size === 0) return;
+    const loaded = this.entries();
+    const last = new Map(
+      loaded.map((entry, index) => [recordKey(entry), index]),
+    );
+    this.#entries.clear();
+    for (const [index, entry] of loaded.entries()) {
+      this.put(entry);
+      const key = recordKey(entry);
+      if (last.get(key) === index)
+        for (const item of kept.get(key) ?? []) this.put(item);
+    }
+    for (const item of kept.get(null) ?? []) this.put(item);
+  }
+
+  /** 記録に、この会話の知らない返答かツールがあるか。 */
+  lacks(messages: AgentHistoryMessage[]): boolean {
+    const known = new Set(this.entries().map(recordKey));
+    const history = new Transcript();
+    history.loadHistory(messages);
+    return history
+      .entries()
+      .some(
+        (entry) =>
+          (entry.kind === "assistant" || entry.kind === "tool") &&
+          !known.has(recordKey(entry)),
+      );
+  }
+
   tasks(): BackgroundTask[] {
     return [...this.#tasks.values()];
   }
@@ -520,6 +573,28 @@ export class Transcript {
   clearTasks(): void {
     this.#tasks.clear();
   }
+}
+
+/** 動いている間に組み立てた項目と、記録から組み立てた項目を照らす識別子。 */
+function recordKey(entry: Entry): string {
+  if (entry.kind === "assistant") return entry.messageId ?? entry.id;
+  // 記録から組み立てた `!` の id は、発言の識別子に番号を付けたもの
+  if (entry.kind === "shell") return entry.id.replace(/:s\d+$/, "");
+  return entry.id;
+}
+
+/** 記録にあるメッセージとツールの識別子。 */
+export function historyIds(messages: AgentHistoryMessage[]): Set<string> {
+  return new Set(
+    messages.flatMap((message) => [
+      message.uuid,
+      ...blocksOf(message.message).flatMap((block) =>
+        block.type === "tool_use" && typeof block.id === "string"
+          ? [block.id]
+          : [],
+      ),
+    ]),
+  );
 }
 
 const SHELL_PREFIX =
