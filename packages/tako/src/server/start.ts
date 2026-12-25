@@ -249,6 +249,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
       await syncSchedules();
       schedules.start();
       sessions.syncPendingTitles();
+      sessions.follow(() => events.connected);
       plugins.start();
       return { record, close };
     }

@@ -9,6 +9,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentHistoryMessage } from "../src/server/agent.js";
 import { AppResultStore } from "../src/server/app-results.js";
 import { SessionManager } from "../src/server/sessions.js";
 import { SHELL_OUTPUT_LIMIT, type ShellHandlers } from "../src/server/shell.js";
@@ -510,6 +511,389 @@ it.each([
   );
   expect(errors).toHaveLength(1);
   errors.length = 0;
+});
+
+describe("ターミナルで進んだ会話", () => {
+  const user = (uuid: string, text: string) => ({
+    type: "user",
+    uuid,
+    message: { role: "user", content: text },
+  });
+  const answer = (uuid: string, text: string) => ({
+    type: "assistant",
+    uuid,
+    message: { content: [{ type: "text", text }] },
+  });
+  let modified = 0;
+  /** claude の記録を書き換える。 */
+  const record = (sessionId: string, messages: AgentHistoryMessage[]) => {
+    modified += 1;
+    sdk.histories.set(sessionId, messages);
+    sdk.sessions = [
+      { sessionId, summary: "s", lastModified: modified, cwd: directory },
+    ];
+  };
+  const texts = async (sessionId: string) =>
+    (await manager.get(sessionId)).entries.map((entry) =>
+      "text" in entry ? entry.text : entry.kind,
+    );
+  const sessionEvents = () =>
+    events.filter((event) => event.type === "session");
+
+  /** tako が送った発言の、claude の記録での識別子。 */
+  const sentId = async (sessionId: string, text: string) =>
+    (await manager.get(sessionId)).entries.find(
+      (entry) => entry.kind === "user" && entry.text === text,
+    )?.id ?? "";
+
+  /** 止まっているセッションを開いた状態にする。 */
+  async function stopped(messages: Parameters<typeof record>[1]) {
+    const { sessionId } = await start();
+    await manager.shutdown();
+    record(sessionId, messages);
+    manager = await createManager();
+    await manager.get(sessionId);
+    events.length = 0;
+    pluginEvents.length = 0;
+    return sessionId;
+  }
+
+  it("止まっているセッションの記録が増えたら、増えた分だけを画面に送る", async () => {
+    const first = [user("u1", "one"), answer("a1", "two")];
+    const sessionId = await stopped(first);
+    record(sessionId, [...first, user("u2", "three")]);
+    let watched = false;
+    manager.follow(() => watched, 5);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(sessionEvents()).toEqual([]);
+
+    watched = true;
+    await vi.waitFor(() => expect(sessionEvents()).toHaveLength(1));
+    expect(sessionEvents()[0]).toMatchObject({
+      reset: false,
+      entries: [{ kind: "user", text: "three" }],
+    });
+    expect(pluginEvents).toEqual([]);
+
+    // 増えていない間は何も送らない
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(sessionEvents()).toHaveLength(1);
+  });
+
+  it("開き直したときと再開のときにも、増えた分を読む", async () => {
+    const first = [user("u1", "one")];
+    const sessionId = await stopped(first);
+    record(sessionId, [...first, answer("a1", "two")]);
+    expect(await texts(sessionId)).toEqual(["one", "two"]);
+    record(sessionId, [...first, answer("a1", "two"), user("u2", "three")]);
+    await manager.resume(sessionId);
+    expect(await texts(sessionId)).toEqual(["one", "two", "three"]);
+  });
+
+  it("前の部分が変わった記録では、全体を置き換え、送っていない ! を残す", async () => {
+    const sessionId = await stopped([user("u1", "one"), answer("a1", "two")]);
+    await manager.runShell(sessionId, "ls");
+    record(sessionId, [user("u3", "summary"), answer("a3", "next")]);
+    expect(await texts(sessionId)).toEqual(["summary", "next", "shell"]);
+    expect(sessionEvents().at(-1)).toMatchObject({ reset: true });
+    shells[0]?.handlers.onOutput("stdout", "file");
+    expect((await manager.get(sessionId)).entries.at(-1)).toMatchObject({
+      kind: "shell",
+      stdout: "file",
+    });
+  });
+
+  it("tako で動いている間は読み直さず、止まったあとに増えた分から読む", async () => {
+    const { sessionId, query } = await start("one");
+    const first = user(await sentId(sessionId, "one"), "one");
+    record(sessionId, [first]);
+    expect(await texts(sessionId)).toEqual(["one"]);
+    query.fail(new Error("boom"));
+    await settle();
+    // 記録にない、落ちたことの知らせを消さない
+    expect(await texts(sessionId)).toEqual(["one", "boom"]);
+    // 名前の変更だけの更新では置き換えない
+    record(sessionId, [first]);
+    expect(await texts(sessionId)).toEqual(["one", "boom"]);
+    record(sessionId, [first, answer("a1", "two")]);
+    expect(await texts(sessionId)).toEqual(["one", "boom", "two"]);
+  });
+
+  it("動いている間にターミナルで進んだ分も、止まったあとに出す", async () => {
+    const { sessionId, query } = await start("one");
+    query.emit(assistantText("a1", "m1", "two"));
+    query.emit(success);
+    await settle();
+    const first = await sentId(sessionId, "one");
+    expect(query.receivedIds).toEqual([first]);
+    record(sessionId, [
+      user(first, "one"),
+      answer("a1", "two"),
+      user("u2", "three"),
+      answer("a2", "four"),
+    ]);
+    query.fail(new Error("boom"));
+    await settle();
+    expect(await texts(sessionId)).toEqual([
+      "one",
+      "two",
+      "boom",
+      "three",
+      "four",
+    ]);
+  });
+
+  it("記録に残らなかった発言と知らせを、元の位置に残す", async () => {
+    const { sessionId, query } = await start("one");
+    query.emit(assistantText("a1", "m1", "two"));
+    query.emit(success);
+    await settle();
+    manager.send(sessionId, "lost");
+    const history = [
+      user(await sentId(sessionId, "one"), "one"),
+      answer("a1", "two"),
+    ];
+    record(sessionId, history);
+    query.fail(new Error("boom"));
+    await settle();
+    expect(await texts(sessionId)).toEqual(["one", "two", "lost", "boom"]);
+    history.push(user("u2", "three"));
+    record(sessionId, [...history]);
+    const grown = ["one", "two", "lost", "boom", "three"];
+    expect(await texts(sessionId)).toEqual(grown);
+    history.push(answer("a2", "four"));
+    record(sessionId, [...history]);
+    expect(await texts(sessionId)).toEqual([...grown, "four"]);
+    // 巻き戻した記録では、消えた発言を残さない
+    record(sessionId, [...history.slice(0, 2), user("u3", "again")]);
+    expect(await texts(sessionId)).toEqual([
+      "one",
+      "two",
+      "lost",
+      "boom",
+      "again",
+    ]);
+  });
+
+  it("まとめて記録された発言は、先の発言を重ねて出さない", async () => {
+    const { sessionId, query } = await start("A");
+    manager.send(sessionId, "B");
+    query.fail(new Error("boom"));
+    await settle();
+    record(sessionId, [
+      user(await sentId(sessionId, "B"), "A\nB"),
+      answer("a1", "two"),
+    ]);
+    expect(await texts(sessionId)).toEqual(["A\nB", "boom", "two"]);
+  });
+
+  it("記録に残らなかった最初の発言と、付けた ! を残す", async () => {
+    const { sessionId, query } = await start("one");
+    query.emit(success);
+    await settle();
+    await manager.runShell(sessionId, "ls");
+    shells[0]?.handlers.onExit(0);
+    manager.send(sessionId, "fix");
+    query.fail(new Error("boom"));
+    await settle();
+    record(sessionId, [user("u2", "three")]);
+    expect(await texts(sessionId)).toEqual([
+      "one",
+      "shell",
+      "fix",
+      "boom",
+      "three",
+    ]);
+  });
+
+  it("動いている間に増えた発言を、返答がまだなくても出す", async () => {
+    const { sessionId, query } = await start("one");
+    record(sessionId, [
+      user(await sentId(sessionId, "one"), "one"),
+      user("u2", "three"),
+    ]);
+    query.end();
+    await settle();
+    expect((await texts(sessionId)).at(-1)).toBe("three");
+  });
+
+  it("確認の途中で増えた分も、再開の前に読む", async () => {
+    const first = [user("u1", "one")];
+    const sessionId = await stopped(first);
+    const read = sdk.getSessionMessages;
+    let release = () => {};
+    record(sessionId, [...first, answer("a1", "two")]);
+    sdk.getSessionMessages = async (...args) => {
+      const messages = await read(...args);
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return messages;
+    };
+    const opening = manager.get(sessionId);
+    await settle();
+    sdk.getSessionMessages = read;
+    record(sessionId, [...first, answer("a1", "two"), user("u2", "three")]);
+    const resuming = manager.resume(sessionId);
+    release();
+    await Promise.all([opening, resuming]);
+    expect(await texts(sessionId)).toEqual(["one", "two", "three"]);
+  });
+
+  it("ターミナルの ! と / のコマンドを、タグのまま出さない", async () => {
+    const sessionId = await stopped([
+      user("u0", "<local-command-caveat>Caveat: x</local-command-caveat>"),
+      user("u1", "<bash-input>ls</bash-input>"),
+      user(
+        "u2",
+        "<bash-stdout>file</bash-stdout><bash-stderr>warn</bash-stderr>",
+      ),
+      user(
+        "u3",
+        "<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>opus</command-args>",
+      ),
+      user(
+        "u4",
+        "<local-command-stdout>Set to \u001b[1mopus\u001b[22m</local-command-stdout>",
+      ),
+      user("u5", "<b>not a command</b>"),
+    ]);
+    expect((await manager.get(sessionId)).entries).toMatchObject([
+      { kind: "shell", command: "ls", stdout: "file", stderr: "warn" },
+      { kind: "user", text: "/model opus" },
+      { kind: "notice", level: "info", text: "Set to opus" },
+      { kind: "user", text: "<b>not a command</b>" },
+    ]);
+  });
+
+  it("記録に残らない ! の終わり方と画面の結果を、読み直しても残す", async () => {
+    const { sessionId, query } = await start("one");
+    query.emit(
+      toolUse("a1", "m1", "t1", "mcp__plugin_todo_todo__show_todos", {}),
+    );
+    query.emit({
+      ...toolResult("t1", "ok"),
+      tool_use_result: { structuredContent: { todos: [1] } },
+    });
+    query.emit(success);
+    await settle();
+    await manager.runShell(sessionId, "false");
+    shells[0]?.handlers.onExit(1);
+    manager.send(sessionId, "fix");
+    await settle();
+    const history: AgentHistoryMessage[] = [
+      user(await sentId(sessionId, "one"), "one"),
+      {
+        type: "assistant",
+        uuid: "a1",
+        message: {
+          content: [
+            {
+              type: "tool_use",
+              id: "t1",
+              name: "mcp__plugin_todo_todo__show_todos",
+              input: {},
+            },
+          ],
+        },
+      },
+      { type: "user", uuid: "r1", message: toolResult("t1", "ok").message },
+      user(
+        await sentId(sessionId, "fix"),
+        String(query.receivedContent.at(-1)),
+      ),
+    ];
+    query.end();
+    await settle();
+    for (const text of ["two", "three"]) {
+      history.push(answer(text, text));
+      record(sessionId, [...history]);
+      expect((await manager.get(sessionId)).entries).toMatchObject(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: "tool",
+            structuredContent: { todos: [1] },
+          }),
+          expect.objectContaining({
+            kind: "shell",
+            command: "false",
+            exitCode: 1,
+          }),
+          expect.objectContaining({ kind: "assistant", text }),
+        ]),
+      );
+    }
+  });
+
+  it("動いている間の要約で記録から消えた、前の ! も残す", async () => {
+    const sessionId = await stopped([
+      user("u1", "<bash-input>ls</bash-input>"),
+      answer("a1", "two"),
+    ]);
+    const created = sdk.nextQuery();
+    await manager.resume(sessionId);
+    const query = await created;
+    record(sessionId, [user("u2", "summary"), answer("a2", "next")]);
+    query.fail(new Error("boom"));
+    await settle();
+    expect(await texts(sessionId)).toEqual([
+      "shell",
+      "two",
+      "boom",
+      "summary",
+      "next",
+    ]);
+  });
+
+  it("コマンドのタグが続く長い発言でも、すぐに読める", async () => {
+    const text = `${"<command-name>x</command-name>\n".repeat(200)}why?`;
+    const started = performance.now();
+    const sessionId = await stopped([user("u1", text)]);
+    expect(await texts(sessionId)).toEqual([text]);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  it("記録を読めずに空が返っても会話を消さず、次に読み直す", async () => {
+    const sessionId = await stopped([user("u1", "one")]);
+    record(sessionId, []);
+    expect(await texts(sessionId)).toEqual(["one"]);
+    sdk.histories.set(sessionId, [user("u1", "one"), answer("a1", "two")]);
+    expect(await texts(sessionId)).toEqual(["one", "two"]);
+  });
+
+  it("最後のメッセージが同じでも、途中に増えた結果を出す", async () => {
+    const call = (uuid: string, id: string) => ({
+      type: "assistant",
+      uuid,
+      message: { content: [{ type: "tool_use", id, name: "Read", input: {} }] },
+    });
+    const result = (uuid: string, id: string) => ({
+      type: "user",
+      uuid,
+      message: {
+        content: [{ type: "tool_result", tool_use_id: id, content: "ok" }],
+      },
+    });
+    const calls = [call("a1", "t1"), call("a2", "t2")];
+    const sessionId = await stopped([...calls, result("r2", "t2")]);
+    const statuses = async () =>
+      (await manager.get(sessionId)).entries.map(
+        (entry) => entry.kind === "tool" && entry.status,
+      );
+    expect(await statuses()).toEqual(["running", "success"]);
+    record(sessionId, [...calls, result("r1", "t1"), result("r2", "t2")]);
+    expect(await statuses()).toEqual(["success", "success"]);
+  });
+
+  it("更新を確かめられなくても、前に読んだ会話を返す", async () => {
+    const sessionId = await stopped([user("u1", "one")]);
+    const failure = new Error("unreadable");
+    sdk.findSession = async () => {
+      throw failure;
+    };
+    expect(await texts(sessionId)).toEqual(["one"]);
+    expect(errors.splice(0)).toEqual([failure]);
+  });
 });
 
 describe("再開の重なりと失敗", () => {
