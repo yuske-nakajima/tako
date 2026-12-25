@@ -26,6 +26,11 @@ export class EventHub {
     };
   }
 
+  /** 画面が 1 つでもつながっているか。 */
+  get connected(): boolean {
+    return this.#sockets.size > 0;
+  }
+
   has(connectionId: string): boolean {
     for (const id of this.#sockets.values())
       if (id === connectionId) return true;

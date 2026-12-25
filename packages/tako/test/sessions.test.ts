@@ -512,6 +512,119 @@ it.each([
   errors.length = 0;
 });
 
+describe("ターミナルで進んだ会話", () => {
+  const user = (uuid: string, text: string) => ({
+    type: "user",
+    uuid,
+    message: { role: "user", content: text },
+  });
+  const answer = (uuid: string, text: string) => ({
+    type: "assistant",
+    uuid,
+    message: { content: [{ type: "text", text }] },
+  });
+  let modified = 0;
+  /** claude の記録を書き換える。 */
+  const record = (
+    sessionId: string,
+    messages: ReturnType<typeof user | typeof answer>[],
+  ) => {
+    modified += 1;
+    sdk.histories.set(sessionId, messages);
+    sdk.sessions = [
+      { sessionId, summary: "s", lastModified: modified, cwd: directory },
+    ];
+  };
+  const texts = async (sessionId: string) =>
+    (await manager.get(sessionId)).entries.map((entry) =>
+      "text" in entry ? entry.text : entry.kind,
+    );
+  const sessionEvents = () =>
+    events.filter((event) => event.type === "session");
+
+  /** 止まっているセッションを開いた状態にする。 */
+  async function stopped(messages: Parameters<typeof record>[1]) {
+    const { sessionId } = await start();
+    await manager.shutdown();
+    record(sessionId, messages);
+    manager = await createManager();
+    await manager.get(sessionId);
+    events.length = 0;
+    pluginEvents.length = 0;
+    return sessionId;
+  }
+
+  it("止まっているセッションの記録が増えたら、増えた分だけを画面に送る", async () => {
+    const first = [user("u1", "one"), answer("a1", "two")];
+    const sessionId = await stopped(first);
+    record(sessionId, [...first, user("u2", "three")]);
+    let watched = false;
+    manager.follow(() => watched, 5);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(sessionEvents()).toEqual([]);
+
+    watched = true;
+    await vi.waitFor(() => expect(sessionEvents()).toHaveLength(1));
+    expect(sessionEvents()[0]).toMatchObject({
+      reset: false,
+      entries: [{ kind: "user", text: "three" }],
+    });
+    expect(pluginEvents).toEqual([]);
+
+    // 増えていない間は何も送らない
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(sessionEvents()).toHaveLength(1);
+  });
+
+  it("開き直したときと再開のときにも、増えた分を読む", async () => {
+    const first = [user("u1", "one")];
+    const sessionId = await stopped(first);
+    record(sessionId, [...first, answer("a1", "two")]);
+    expect(await texts(sessionId)).toEqual(["one", "two"]);
+    record(sessionId, [...first, answer("a1", "two"), user("u2", "three")]);
+    await manager.resume(sessionId);
+    expect(await texts(sessionId)).toEqual(["one", "two", "three"]);
+  });
+
+  it("前の部分が変わった記録では、全体を置き換え、送っていない ! を残す", async () => {
+    const sessionId = await stopped([user("u1", "one"), answer("a1", "two")]);
+    await manager.runShell(sessionId, "ls");
+    record(sessionId, [user("u3", "summary"), answer("a3", "next")]);
+    expect(await texts(sessionId)).toEqual(["summary", "next", "shell"]);
+    expect(sessionEvents().at(-1)).toMatchObject({ reset: true });
+    shells[0]?.handlers.onOutput("stdout", "file");
+    expect((await manager.get(sessionId)).entries.at(-1)).toMatchObject({
+      kind: "shell",
+      stdout: "file",
+    });
+  });
+
+  it("tako で動いている間は読み直さず、止まったあとに増えた分から読む", async () => {
+    const { sessionId, query } = await start("one");
+    record(sessionId, [user("u1", "one")]);
+    expect(await texts(sessionId)).toEqual(["one"]);
+    query.fail(new Error("boom"));
+    await settle();
+    // 記録にない、落ちたことの知らせを消さない
+    expect(await texts(sessionId)).toEqual(["one", "boom"]);
+    // 名前の変更だけの更新では置き換えない
+    record(sessionId, [user("u1", "one")]);
+    expect(await texts(sessionId)).toEqual(["one", "boom"]);
+    record(sessionId, [user("u1", "one"), answer("a1", "two")]);
+    expect(await texts(sessionId)).toEqual(["one", "two"]);
+  });
+
+  it("更新を確かめられなくても、前に読んだ会話を返す", async () => {
+    const sessionId = await stopped([user("u1", "one")]);
+    const failure = new Error("unreadable");
+    sdk.findSession = async () => {
+      throw failure;
+    };
+    expect(await texts(sessionId)).toEqual(["one"]);
+    expect(errors.splice(0)).toEqual([failure]);
+  });
+});
+
 describe("再開の重なりと失敗", () => {
   it("再開の途中で閉じたら、あとから起動しない", async () => {
     const { sessionId, query } = await start();

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { PLUGIN_NAME, pluginToolOf, TOOL_NAME } from "../shared/plugin-tool.js";
 import {
   type Entry,
@@ -23,6 +24,7 @@ import {
   type SlashCommand,
 } from "../shared/rpc-contract.js";
 import type {
+  AgentHistoryMessage,
   AgentQuery,
   AgentSdk,
   AgentUserContent,
@@ -65,6 +67,19 @@ export const DEFAULT_SETTING_SOURCES: SettingSource[] = [
 ];
 
 const TITLE_LIMIT = 80;
+
+/** 止まっているセッションの、claude の記録の更新を確かめる間隔。 */
+const FOLLOW_INTERVAL_MS = 2_000;
+/** 記録を読むのに時間がかかるときは、読んでいる時間のこの倍だけ間を空ける。 */
+const FOLLOW_REST = 10;
+
+/** claude の記録を最後に読んだときの様子。 */
+interface HistoryMark {
+  /** 記録の更新の時刻。記録がないときは null。 */
+  modified: number | null;
+  /** 最後のメッセージの識別子。名前の変更だけで更新された記録を見分ける。 */
+  lastMessage: string | null;
+}
 
 interface PendingPermission {
   request: PermissionRequest;
@@ -124,6 +139,10 @@ class Session {
   viewed = false;
   /** 読み込み中の履歴。同時に読み込んで、あとから終わった読み込みが会話を上書きしないようにする。 */
   historyLoading: Promise<void> | null = null;
+  /** null は、動かしていた間に増えた記録を、まだ確かめていない。 */
+  historyMark: HistoryMark | null = null;
+  /** 記録の更新の確認。重ねて読まない。 */
+  refreshing: Promise<void> | null = null;
   seq = 0;
   /** いまのプロセスに渡したプラグインのディレクトリー。 */
   plugins: SessionPlugin[] = [];
@@ -326,6 +345,7 @@ export class SessionManager {
   >();
   readonly #stateListeners = new Set<(sessionId: string) => void>();
   #saving: Promise<void> = Promise.resolve();
+  #following: NodeJS.Timeout | null = null;
   /** tako の停止で止めている。確認待ちを、次の起動のために記録に残す。 */
   #shuttingDown = false;
 
@@ -386,11 +406,11 @@ export class SessionManager {
   #emit(
     session: Session,
     entries: Entry[],
-    { state = false, reset = false } = {},
+    { state = false, reset = false, history = false } = {},
   ): void {
     if (entries.length === 0 && !state && !reset) return;
     // 読み直した履歴は、いま起きたことではない
-    if (!reset) session.events.entries(entries);
+    if (!reset && !history) session.events.entries(entries);
     // 閉じてすぐ開き直すと、古いプロセスの残りの知らせが、新しいセッションと番号を取り合う
     if (session.closed && this.#sessions.has(session.id)) return;
     session.seq += 1;
@@ -438,6 +458,8 @@ export class SessionManager {
     session.closing = false;
     session.problem = null;
     session.status = "idle";
+    // 動いている間の記録は tako のプロセスが書くので、止まってから確かめ直す
+    session.historyMark = null;
     // 再開すると、前のプロセスで待っていた確認には答えられない
     for (const [id, pending] of session.permissions)
       if (pending.request.stale) session.permissions.delete(id);
@@ -571,6 +593,7 @@ export class SessionManager {
     this.#emit(session, entries, { state: true });
     session.events.end();
     void this.#save();
+    void this.#refreshHistory(session);
   }
 
   /**
@@ -743,19 +766,122 @@ export class SessionManager {
 
   #loadHistory(session: Session): Promise<void> {
     if (session.historyLoaded) return Promise.resolve();
-    session.historyLoading ??= this.#options.sdk
-      .getSessionMessages(session.id, session.cwd)
-      .then((messages) => {
-        session.transcript.loadHistory(messages);
-        const results = this.#options.appResults;
-        if (results)
-          session.transcript.restoreStructured(results.forSession(session.id));
-        session.historyLoaded = true;
-      })
-      .finally(() => {
-        session.historyLoading = null;
-      });
+    const load = async () => {
+      const modified = await this.#historyModified(session);
+      const messages = await this.#options.sdk.getSessionMessages(
+        session.id,
+        session.cwd,
+      );
+      this.#applyHistory(session, modified, messages);
+      session.historyLoaded = true;
+    };
+    session.historyLoading ??= load().finally(() => {
+      session.historyLoading = null;
+    });
     return session.historyLoading;
+  }
+
+  /** 読んでいる間に増えた分を取りこぼさないよう、記録を読む前に確かめる。 */
+  async #historyModified(session: Session): Promise<number | null> {
+    try {
+      const info = await this.#options.sdk.findSession(session.id);
+      return info?.lastModified ?? null;
+    } catch (error) {
+      this.#options.logError(error);
+      return null;
+    }
+  }
+
+  #applyHistory(
+    session: Session,
+    modified: number | null,
+    messages: AgentHistoryMessage[],
+  ): void {
+    session.historyMark = {
+      modified,
+      lastMessage: messages.at(-1)?.uuid ?? null,
+    };
+    session.transcript.loadHistory(messages);
+    const results = this.#options.appResults;
+    if (results)
+      session.transcript.restoreStructured(results.forSession(session.id));
+  }
+
+  /**
+   * 止まっているセッションの記録が、ターミナルの claude などで増えていれば読み直し、画面に送る。
+   * 失敗しても投げない。会話は、前に読んだところまで示し続ける。
+   */
+  #refreshHistory(session: Session): Promise<void> {
+    if (!session.historyLoaded || !this.#dormant(session))
+      return Promise.resolve();
+    session.refreshing ??= this.#readGrowth(session)
+      .catch(this.#options.logError)
+      .finally(() => {
+        session.refreshing = null;
+      });
+    return session.refreshing;
+  }
+
+  #dormant(session: Session): boolean {
+    return !session.query && !session.closed && !this.#shuttingDown;
+  }
+
+  async #readGrowth(session: Session): Promise<void> {
+    const info = await this.#options.sdk.findSession(session.id);
+    if (!this.#dormant(session)) return;
+    const mark = session.historyMark;
+    if (!info) {
+      session.historyMark ??= { modified: null, lastMessage: null };
+      return;
+    }
+    if (info.lastModified === mark?.modified) return;
+    const messages = await this.#options.sdk.getSessionMessages(
+      session.id,
+      session.cwd,
+    );
+    if (!this.#dormant(session)) return;
+    // 止まった直後の会話は、記録に残らない知らせや途切れた返答も持つので、増えるまで置き換えない
+    if (!mark || mark.lastMessage === (messages.at(-1)?.uuid ?? null)) {
+      session.historyMark = {
+        modified: info.lastModified,
+        lastMessage: messages.at(-1)?.uuid ?? null,
+      };
+      return;
+    }
+    const before = session.transcript.entries();
+    this.#applyHistory(session, info.lastModified, messages);
+    // まだ送っていない `!` は claude の記録にない
+    for (const entry of before)
+      if (entry.kind === "shell" && !entry.sent) session.transcript.put(entry);
+    const after = session.transcript.entries();
+    // 後ろに増えただけなら、増えた分だけを送る
+    if (before.every((entry, index) => entry.id === after[index]?.id))
+      this.#emit(
+        session,
+        after.filter(
+          (entry, index) => !isDeepStrictEqual(entry, before[index]),
+        ),
+        { history: true },
+      );
+    else this.#emit(session, after, { reset: true });
+  }
+
+  /**
+   * 止まっているセッションの記録を、決まった間隔で確かめ続ける。
+   * @param watched 画面が開いているか。開いていない間は確かめず、開いたときに get が確かめる
+   */
+  follow(watched: () => boolean, intervalMs = FOLLOW_INTERVAL_MS): void {
+    const check = async () => {
+      const started = performance.now();
+      if (watched())
+        for (const session of [...this.#sessions.values()])
+          await this.#refreshHistory(session);
+      if (this.#shuttingDown) return;
+      const rest = (performance.now() - started) * FOLLOW_REST;
+      this.#following = setTimeout(check, Math.max(intervalMs, rest));
+      this.#following.unref();
+    };
+    void check();
   }
 
   /** 止まったセッションか、tako の外で始めたセッションを、続けられる状態にする。 */
@@ -798,7 +924,8 @@ export class SessionManager {
     event: "started" | "resumed" = "resumed",
   ): Promise<string> {
     const executable = await this.#executable();
-    await this.#loadHistory(session);
+    if (session.historyLoaded) await this.#refreshHistory(session);
+    else await this.#loadHistory(session);
     if (session.closed || this.#shuttingDown) throw notFound();
     session.seq = Math.max(session.seq, this.#closedSeq.get(session.id) ?? 0);
     this.#closedSeq.delete(session.id);
@@ -864,7 +991,8 @@ export class SessionManager {
   ): Promise<SessionSnapshot> {
     const session = this.#get(sessionId);
     if (view) session.viewed = true;
-    if (!session.historyLoaded) await this.#loadHistory(session);
+    if (session.historyLoaded) await this.#refreshHistory(session);
+    else await this.#loadHistory(session);
     return this.#snapshot(session);
   }
 
@@ -1363,6 +1491,7 @@ export class SessionManager {
   /** すべてのプロセスを止める。記録は残すので、次の起動で止まったセッションとして並ぶ。 */
   async shutdown(): Promise<void> {
     this.#shuttingDown = true;
+    if (this.#following) clearTimeout(this.#following);
     for (const session of this.#sessions.values()) {
       // tako が終わると SIGKILL を待つ時計も止まるので、2 回呼んですぐに止める
       for (const run of session.shellGroups) {
