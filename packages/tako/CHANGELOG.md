@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/yuske-nakajima/tako/compare/tako-v0.6.0...tako-v0.7.0) (2026-12-25)
+
+
+### Features
+
+* **tako:** ターミナルで進んだ会話を画面に出す ([#43](https://github.com/yuske-nakajima/tako/issues/43)) ([28995fd](https://github.com/yuske-nakajima/tako/commit/28995fdb32e25c92452deab26606b7f9b7d447a1))
+
 ## [0.6.0](https://github.com/yuske-nakajima/tako/compare/tako-v0.5.0...tako-v0.6.0) (2026-12-25)
 
 
