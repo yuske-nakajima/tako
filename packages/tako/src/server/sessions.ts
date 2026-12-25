@@ -73,6 +73,8 @@ const TITLE_LIMIT = 80;
 const FOLLOW_INTERVAL_MS = 2_000;
 /** 記録を読むのに時間がかかるときは、読んでいる時間のこの倍だけ間を空ける。 */
 const FOLLOW_REST = 10;
+/** 確認の途中で機械が眠ると、かかった時間が長く出るので、間隔に上限を置く。 */
+const FOLLOW_REST_LIMIT_MS = 30_000;
 
 /** claude の記録を最後に読んだときの様子。 */
 interface HistoryMark {
@@ -878,7 +880,10 @@ export class SessionManager {
         for (const session of [...this.#sessions.values()])
           await this.#refreshHistory(session);
       if (this.#shuttingDown) return;
-      const rest = (performance.now() - started) * FOLLOW_REST;
+      const rest = Math.min(
+        (performance.now() - started) * FOLLOW_REST,
+        FOLLOW_REST_LIMIT_MS,
+      );
       this.#following = setTimeout(check, Math.max(intervalMs, rest));
       this.#following.unref();
     };

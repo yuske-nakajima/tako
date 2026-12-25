@@ -561,7 +561,7 @@ export class Transcript {
   ): void {
     const before = this.entries();
     this.loadHistory(messages);
-    const loaded = this.entries();
+    const loaded = this.#restoreDetails(before);
     const recorded = new Set(loaded.map(recordKey));
     const merged = mergedUsers(before, loaded);
     const lost = (key: string) =>
@@ -578,8 +578,7 @@ export class Transcript {
       }
       if (entry.kind === "shell" && entry.sent) {
         // 記録に残った発言に付けた `!` は、その記録から組み立てる
-        const user = this.#sentWith.get(entry.id);
-        if (user === undefined || !lost(user)) continue;
+        if (!lost(this.#sentWith.get(entry.id) ?? key)) continue;
       } else if (!lost(key)) continue;
       if (anchor !== null)
         kept.set(anchor, [...(kept.get(anchor) ?? []), entry]);
@@ -598,6 +597,34 @@ export class Transcript {
         for (const item of kept.get(key) ?? []) this.put(item);
     }
     for (const entry of tail) this.put(entry);
+  }
+
+  /** 記録に残らない、画面の結果と `!` の終わり方を、前の項目から移す。 */
+  #restoreDetails(before: Entry[]): Entry[] {
+    const shells = new Map<string, Extract<Entry, { kind: "shell" }>>();
+    const counts = new Map<string, number>();
+    for (const entry of before) {
+      if (entry.kind === "tool" && entry.structuredContent) {
+        const tool = this.#entries.get(entry.id);
+        if (tool?.kind === "tool")
+          this.put({ ...tool, structuredContent: entry.structuredContent });
+      }
+      if (entry.kind !== "shell") continue;
+      const user = this.#sentWith.get(entry.id);
+      if (user === undefined) {
+        shells.set(entry.id, entry);
+        continue;
+      }
+      const index = counts.get(user) ?? 0;
+      counts.set(user, index + 1);
+      shells.set(`${user}:s${index}`, entry);
+    }
+    for (const [id, { command, status, exitCode }] of shells) {
+      const shell = this.#entries.get(id);
+      if (shell?.kind === "shell" && shell.command === command)
+        this.put({ ...shell, status, exitCode });
+    }
+    return this.entries();
   }
 
   /** 記録に、この会話の知らない項目か、ツールの終わりがあるか。 */
@@ -676,7 +703,7 @@ const LOCAL_NOTICE =
   /^<local-command-(?:stdout|stderr)>([\s\S]*)<\/local-command-(?:stdout|stderr)>$/;
 const LOCAL_CAVEAT = /^<local-command-caveat>[^<]*<\/local-command-caveat>$/;
 const LOCAL_COMMAND =
-  /^(?:<command-(name|message|args)>[\s\S]*?<\/command-\1>\s*)+$/;
+  /^(?:<command-(name|message|args)>(?:(?!<\/command-)[\s\S])*<\/command-\1>\s*)+$/;
 
 /** ターミナルの claude が、`!` と `/` のコマンドを記録した 1 通。ほかの発言では null。 */
 function localCommandOf(blocks: Block[]): LocalCommand | null {

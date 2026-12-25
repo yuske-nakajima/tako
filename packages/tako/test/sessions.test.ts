@@ -766,6 +766,93 @@ describe("ターミナルで進んだ会話", () => {
     ]);
   });
 
+  it("記録に残らない ! の終わり方と画面の結果を、読み直しても残す", async () => {
+    const { sessionId, query } = await start("one");
+    query.emit(
+      toolUse("a1", "m1", "t1", "mcp__plugin_todo_todo__show_todos", {}),
+    );
+    query.emit({
+      ...toolResult("t1", "ok"),
+      tool_use_result: { structuredContent: { todos: [1] } },
+    });
+    query.emit(success);
+    await settle();
+    await manager.runShell(sessionId, "false");
+    shells[0]?.handlers.onExit(1);
+    manager.send(sessionId, "fix");
+    await settle();
+    const history: AgentHistoryMessage[] = [
+      user(await sentId(sessionId, "one"), "one"),
+      {
+        type: "assistant",
+        uuid: "a1",
+        message: {
+          content: [
+            {
+              type: "tool_use",
+              id: "t1",
+              name: "mcp__plugin_todo_todo__show_todos",
+              input: {},
+            },
+          ],
+        },
+      },
+      { type: "user", uuid: "r1", message: toolResult("t1", "ok").message },
+      user(
+        await sentId(sessionId, "fix"),
+        String(query.receivedContent.at(-1)),
+      ),
+    ];
+    query.end();
+    await settle();
+    for (const text of ["two", "three"]) {
+      history.push(answer(text, text));
+      record(sessionId, [...history]);
+      expect((await manager.get(sessionId)).entries).toMatchObject(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: "tool",
+            structuredContent: { todos: [1] },
+          }),
+          expect.objectContaining({
+            kind: "shell",
+            command: "false",
+            exitCode: 1,
+          }),
+          expect.objectContaining({ kind: "assistant", text }),
+        ]),
+      );
+    }
+  });
+
+  it("動いている間の要約で記録から消えた、前の ! も残す", async () => {
+    const sessionId = await stopped([
+      user("u1", "<bash-input>ls</bash-input>"),
+      answer("a1", "two"),
+    ]);
+    const created = sdk.nextQuery();
+    await manager.resume(sessionId);
+    const query = await created;
+    record(sessionId, [user("u2", "summary"), answer("a2", "next")]);
+    query.fail(new Error("boom"));
+    await settle();
+    expect(await texts(sessionId)).toEqual([
+      "shell",
+      "two",
+      "boom",
+      "summary",
+      "next",
+    ]);
+  });
+
+  it("コマンドのタグが続く長い発言でも、すぐに読める", async () => {
+    const text = `${"<command-name>x</command-name>\n".repeat(200)}why?`;
+    const started = performance.now();
+    const sessionId = await stopped([user("u1", text)]);
+    expect(await texts(sessionId)).toEqual([text]);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
   it("記録を読めずに空が返っても会話を消さず、次に読み直す", async () => {
     const sessionId = await stopped([user("u1", "one")]);
     record(sessionId, []);
