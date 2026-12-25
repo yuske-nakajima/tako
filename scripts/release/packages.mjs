@@ -7,7 +7,12 @@ export const PACKAGES = [
     directory: "packages/tako-plugin-kit",
     name: "@yuske-nakajima/tako-plugin-kit",
     component: "tako-plugin-kit",
-    required: ["dist/index.js", "dist/index.d.ts"],
+    required: [
+      "bin/tako-plugin-check.js",
+      "dist/check.js",
+      "dist/index.js",
+      "dist/index.d.ts",
+    ],
     // リポジトリの「最新の Release」には tako を表示する
     makeLatest: "false",
   },

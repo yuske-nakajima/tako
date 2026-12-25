@@ -7,6 +7,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
+import type { Socket } from "node:net";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import type { PluginEvent, PluginEventBacklog } from "./events.js";
@@ -265,6 +266,8 @@ export function createPluginRuntime(options: {
   const args = parseRuntimeArgs(options.argv ?? process.argv.slice(2));
   const token = createRuntimeToken();
   let listening: Server | null = null;
+  /** 開いている接続。WebSocket に切り替わったものは、server からは閉じられない。 */
+  const sockets = new Set<Socket>();
   let closing: Promise<void> | null = null;
   /** 終わっていないイベントの処理。 */
   const handling = new Set<Promise<void>>();
@@ -315,6 +318,10 @@ export function createPluginRuntime(options: {
       })) as PluginEventBacklog;
     },
     async listen(server) {
+      server.on("connection", (socket) => {
+        sockets.add(socket);
+        socket.once("close", () => sockets.delete(socket));
+      });
       await new Promise<void>((resolve, reject) => {
         server.once("error", reject);
         server.listen(args.port, PLUGIN_HOST, () => {
@@ -346,6 +353,7 @@ export function createPluginRuntime(options: {
           );
           // 開いたままの接続があると close が終わらない
           server.closeAllConnections();
+          for (const socket of sockets) socket.destroy();
           await closed;
         }
         if (handling.size === 0) return;
@@ -361,8 +369,9 @@ export function createPluginRuntime(options: {
       return closing;
     },
   };
+  // npx は受けた合図を子にも送るので、グループへの合図と合わせて 2 回届く。片付けの途中で落ちないよう受け続ける
   for (const signal of ["SIGTERM", "SIGINT"] as const)
-    process.once(signal, () => {
+    process.on(signal, () => {
       void runtime.close().finally(() => process.exit(0));
     });
   return runtime;

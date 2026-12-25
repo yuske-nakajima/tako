@@ -29,7 +29,7 @@ tako には、入れてサインインした Claude Code の CLI（`claude`）�
 | パッケージ | 内容 |
 | --- | --- |
 | [`@yuske-nakajima/tako`](./packages/tako) | ホストアプリと CLI |
-| [`@yuske-nakajima/tako-plugin-kit`](./packages/tako-plugin-kit) | プラグインを作るための型、宣言の検証、サーバーの起動の約束事、画面の受け取り、テーマのトークン |
+| [`@yuske-nakajima/tako-plugin-kit`](./packages/tako-plugin-kit) | プラグインを作るための型、宣言の検証、プラグインの検査、サーバーの起動の約束事、画面の受け取り、テーマのトークン |
 
 ## 開発
 
@@ -60,7 +60,7 @@ git config --local tako.privateTerms skip
 | `pnpm run sync:catalog` | `pnpm-workspace.yaml` の `catalog` を変えたあとに、依存の版を記録する |
 | `pnpm run check:public <file>` | Issue や PR に投稿する前に本文を調べる |
 
-設計は [docs/architecture.md](./docs/architecture.md)、公開の手順は [docs/releasing.md](./docs/releasing.md) にあります。
+設計は [docs/architecture.md](./docs/architecture.md)、プラグインの作り方は [docs/plugins.md](./docs/plugins.md)、公開の手順は [docs/releasing.md](./docs/releasing.md) にあります。
 
 ## ライセンス
 

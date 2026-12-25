@@ -1,10 +1,8 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { RPC_ERROR } from "../shared/rpc-contract.js";
-import { CommandError } from "./command-error.js";
 
 /** claude が MCP のサーバーとして起動するもの。 */
-interface McpDeclaration {
+export interface McpDeclaration {
   /** 確認に示す形。環境変数は `NAME=value` として前に置く。 */
   line: string[];
   /** stdio のサーバーのコマンド。URL につなぐサーバーは null。 */
@@ -23,9 +21,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** 読めない宣言を「なし」と示すと、確認していないものを claude が動かすので、断る。 */
-function unreadable(label: string): CommandError {
-  return new CommandError(
-    RPC_ERROR.invalidParams,
+function unreadable(label: string): Error {
+  return new Error(
     `${label} の宣言を読めないか、対応していない形です。何が動くかを示せないので追加できません`,
   );
 }
@@ -137,7 +134,22 @@ function hookCommands(value: unknown): string[][] {
   );
 }
 
-/** `.claude-plugin/plugin.json` と既定のファイルから、claude が自動で動かすものを集める。変数は展開しない。 */
+/** 確認に示すコマンドに、制御文字か見えない文字が混ざっているか。 */
+export function hasHiddenDeclaration({
+  mcp,
+  automatic,
+}: ClaudeDeclarations): boolean {
+  return [...mcp.flatMap(({ line }) => line), ...automatic.flat()].some(
+    (part) =>
+      // hooks のコマンドには、改行とタブを書ける。示すときは \n と \t にする
+      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(part.replace(/[\n\t]/g, "")),
+  );
+}
+
+/**
+ * `.claude-plugin/plugin.json` と既定のファイルから、claude が自動で動かすものを集める。変数は展開しない。
+ * @throws 読めないか、対応していない形の宣言があるとき
+ */
 export async function readClaudeDeclarations(
   directory: string,
   claudeManifest: unknown,
