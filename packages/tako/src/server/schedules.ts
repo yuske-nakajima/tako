@@ -29,6 +29,7 @@ export const SCHEDULE_RUN_LIMIT = 20;
 export const SCHEDULE_RESULT_LIMIT = 4_000;
 /** 予定の時刻と、動いている回の様子を確かめる間隔。 */
 const TICK_MS = 30_000;
+const NO_DIRECTORY = "Choose a directory for this schedule first";
 const PLUGIN_NOT_LOADED = "The plugin of this schedule is not loaded";
 
 /** 定期実行が使う、セッションの管理の機能。 */
@@ -68,14 +69,8 @@ export interface ScheduleManagerOptions {
 
 export type ScheduleFields = Pick<
   Schedule,
-  | "name"
-  | "prompt"
-  | "cwd"
-  | "tools"
-  | "frequency"
-  | "enabled"
-  | "permissionMode"
->;
+  "name" | "prompt" | "tools" | "frequency" | "enabled" | "permissionMode"
+> & { cwd: string };
 
 /** 使えるツールを覚えておく、回のセッションの数。古いものから忘れる。 */
 export const SCHEDULE_SESSION_LIMIT = 1_000;
@@ -83,6 +78,11 @@ export const SCHEDULE_SESSION_LIMIT = 1_000;
 const fileSchema = z.object({
   version: z.literal(1),
   schedules: z.array(scheduleSchema),
+  /**
+   * 場所の決まっていない予定。cwd に null を許さない v0.5.0 は、schedules に 1 つでも混ざると
+   * ファイル全体を読めないので、分けて書く。
+   */
+  undecidedSchedules: z.array(scheduleSchema).default([]),
   /** 回のセッションと、始めたときの使えるツール。予定を消しても残す。 */
   sessionTools: z
     .array(z.tuple([z.string(), z.array(z.string()).nullable()]))
@@ -207,7 +207,12 @@ export class ScheduleManager {
   }
 
   async #read(): Promise<StoreFile> {
-    const empty: StoreFile = { version: 1, schedules: [], sessionTools: [] };
+    const empty: StoreFile = {
+      version: 1,
+      schedules: [],
+      undecidedSchedules: [],
+      sessionTools: [],
+    };
     let text: string;
     try {
       text = await readFile(this.#options.storeFile, "utf8");
@@ -222,7 +227,13 @@ export class ScheduleManager {
       value = undefined;
     }
     const parsed = fileSchema.safeParse(value);
-    if (parsed.success) return parsed.data;
+    if (parsed.success) {
+      const { schedules, undecidedSchedules } = parsed.data;
+      return {
+        ...parsed.data,
+        schedules: [...schedules, ...undecidedSchedules],
+      };
+    }
     const broken = `${this.#options.storeFile}.broken-${Date.now()}`;
     await rename(this.#options.storeFile, broken);
     this.#options.logError(
@@ -233,13 +244,15 @@ export class ScheduleManager {
 
   /** 書き込みの失敗は記録だけにする。次の変化で書き直す。 */
   #save(): Promise<void> {
-    this.#saving = this.#saving.then(() =>
-      writeJsonFile(this.#options.storeFile, {
+    this.#saving = this.#saving.then(() => {
+      const schedules = [...this.#schedules.values()];
+      return writeJsonFile(this.#options.storeFile, {
         version: 1,
-        schedules: [...this.#schedules.values()],
+        schedules: schedules.filter(({ cwd }) => cwd !== null),
+        undecidedSchedules: schedules.filter(({ cwd }) => cwd === null),
         sessionTools: [...this.#sessionTools],
-      } satisfies StoreFile).catch((error) => this.#options.logError(error)),
-    );
+      } satisfies StoreFile).catch((error) => this.#options.logError(error));
+    });
     return this.#saving;
   }
 
@@ -395,6 +408,8 @@ export class ScheduleManager {
         "The name, prompt, and tools of this schedule come from its plugin",
       );
     const next = { ...current, ...fields };
+    if (next.enabled && next.cwd === null)
+      throw new CommandError(RPC_ERROR.conflict, NO_DIRECTORY);
     // 頻度も有効かどうかも同じなら、次の時刻を数え直さない
     if (
       JSON.stringify(next.frequency) !== JSON.stringify(current.frequency) ||
@@ -429,6 +444,8 @@ export class ScheduleManager {
         RPC_ERROR.conflict,
         "The previous run has not finished",
       );
+    if (schedule.cwd === null)
+      throw new CommandError(RPC_ERROR.conflict, NO_DIRECTORY);
     if (!this.#loaded(schedule))
       throw new CommandError(RPC_ERROR.conflict, PLUGIN_NOT_LOADED);
     const run = await this.#run(schedule);
@@ -437,8 +454,8 @@ export class ScheduleManager {
   }
 
   /**
-   * プラグインの予定を、宣言にそろえる。宣言は頻度と cwd を持たないので、渡した既定で、
-   * 止めた状態で登録する。同じプラグインの同じ名前の予定は、指示とツールだけを書き換える。
+   * プラグインの予定を、宣言にそろえる。宣言は頻度と cwd を持たないので、渡した頻度で、
+   * 場所を決めずに、止めた状態で登録する。同じプラグインの同じ名前の予定は、指示とツールだけを書き換える。
    * 取得元が違えば、別の作者の指示が有効のまま動かないよう、止めた状態で登録し直す。
    * 宣言から消えた予定と、一覧にないプラグインの予定は消す。読み込めないプラグインの予定は残す。
    */
@@ -447,9 +464,8 @@ export class ScheduleManager {
     {
       keepMissing,
       dropped = [],
-      ...defaults
+      frequency,
     }: {
-      cwd: string;
       frequency: Frequency;
       /** 一覧にないプラグインの予定を残す。 */
       keepMissing: boolean;
@@ -500,7 +516,8 @@ export class ScheduleManager {
           this.#schedules.set(id, {
             id,
             ...item,
-            ...defaults,
+            cwd: null,
+            frequency,
             enabled: false,
             permissionMode: null,
             plugin,
@@ -623,6 +640,7 @@ export class ScheduleManager {
     };
     this.#record(schedule, run);
     try {
+      if (schedule.cwd === null) throw new Error(NO_DIRECTORY);
       const sessionId = await this.#options.sessions.start({
         cwd: schedule.cwd,
         prompt: schedule.prompt,

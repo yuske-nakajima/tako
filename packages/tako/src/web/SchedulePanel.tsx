@@ -244,7 +244,7 @@ export function ScheduleSettingsForm({
   onClose: () => void;
 }) {
   const t = useT();
-  const [cwd, setCwd] = useState(schedule.cwd);
+  const [cwd, setCwd] = useState(schedule.cwd ?? "");
   const frequency = useFrequency(schedule.frequency);
   const [mode, setMode] = useState(schedule.permissionMode ?? null);
   const [error, setError] = useState<string | null>(null);
@@ -270,7 +270,11 @@ export function ScheduleSettingsForm({
     <form className="schedule-form" onSubmit={submit}>
       <label>
         <span>{t("schedule.directory")}</span>
-        <input value={cwd} onChange={(event) => setCwd(event.target.value)} />
+        <input
+          value={cwd}
+          placeholder="/path/to/project"
+          onChange={(event) => setCwd(event.target.value)}
+        />
       </label>
       {frequency.fields}
       <ModeSelect value={mode} onChange={setMode} />
@@ -337,13 +341,18 @@ export function ScheduleItem({
                 })
               : t("schedule.off")}
           </p>
-          <p className="session-cwd">{schedule.cwd}</p>
+          {schedule.cwd === null ? (
+            <p className="session-meta">{t("schedule.noDirectory")}</p>
+          ) : (
+            <p className="session-cwd">{schedule.cwd}</p>
+          )}
         </div>
         <div className="actions">
           <label>
             <input
               type="checkbox"
               checked={schedule.enabled}
+              disabled={schedule.cwd === null}
               onChange={(event) => onToggle(event.target.checked)}
             />
             <span>{t("schedule.on")}</span>
@@ -351,7 +360,7 @@ export function ScheduleItem({
           <button
             type="button"
             className="small"
-            disabled={active}
+            disabled={active || schedule.cwd === null}
             onClick={onRun}
           >
             {t("schedule.runNow")}

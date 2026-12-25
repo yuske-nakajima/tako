@@ -66,7 +66,7 @@ The terminal needs [node-pty](https://github.com/microsoft/node-pty), an optiona
 Under **Scheduled runs**, add a prompt to run in a directory every N minutes, daily, or weekly, and choose the built-in tools and the permission mode it uses.
 At each time, tako starts a session and records its last reply. tako does not answer permission requests: in auto mode Claude Code decides, and otherwise the run waits until you answer it in its session.
 tako must be running at the scheduled time. Runs missed while it was stopped are not run later.
-Plugins can add schedules too. They start turned off, in your home directory, daily at 09:00. Choose **Change** to set the directory, the time, and the permission mode, and then turn them on. They go away when you remove the plugin.
+Plugins can add schedules too. They start turned off, daily at 09:00, with no directory. Choose **Change** to set the directory, the time, and the permission mode, and then turn them on. You cannot turn them on or run them until you choose a directory. They go away when you remove the plugin.
 
 ### Plugins
 

@@ -244,6 +244,8 @@ export const en = {
   "schedule.addTitle": "Add a schedule",
   "schedule.name": "Name",
   "schedule.directory": "Directory",
+  "schedule.noDirectory":
+    "No directory yet. Choose one with Change to turn this on.",
   "schedule.prompt": "Prompt",
   "schedule.frequency": "Frequency",
   "schedule.interval": "Every N minutes",
