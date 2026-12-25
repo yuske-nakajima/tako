@@ -391,7 +391,11 @@ export class ScheduleManager {
         "The name, prompt, and tools of this schedule come from its plugin",
       );
     const next = { ...current, ...fields };
-    if (fields.frequency !== undefined || fields.enabled !== undefined)
+    // 頻度も有効かどうかも同じなら、次の時刻を数え直さない
+    if (
+      JSON.stringify(next.frequency) !== JSON.stringify(current.frequency) ||
+      next.enabled !== current.enabled
+    )
       next.nextRunAt = this.#nextRunAt(next.frequency, next.enabled);
     this.#schedules.set(scheduleId, next);
     await this.#changed();
@@ -436,12 +440,15 @@ export class ScheduleManager {
     plugins: readonly PluginSchedules[],
     {
       keepMissing,
+      dropped = [],
       ...defaults
     }: {
       cwd: string;
       frequency: Frequency;
       /** 一覧にないプラグインの予定を残す。 */
       keepMissing: boolean;
+      /** 前の予定を引き継がないプラグイン。同じ名前の宣言があれば、止めた状態で登録し直す。 */
+      dropped?: readonly string[];
     },
   ): Promise<void> {
     let changed = false;
@@ -455,9 +462,10 @@ export class ScheduleManager {
       if (schedule.plugin === null) continue;
       const items = declared.get(schedule.plugin);
       const keep =
-        items === undefined
+        !dropped.includes(schedule.plugin) &&
+        (items === undefined
           ? keepMissing
-          : items === null || items.some(({ name }) => name === schedule.name);
+          : items === null || items.some(({ name }) => name === schedule.name));
       if (keep) continue;
       this.#forget(schedule);
       changed = true;

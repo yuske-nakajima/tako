@@ -198,7 +198,7 @@ With `schedules` in the declaration, a plugin adds prompts to tako's **Scheduled
 
 - `name` has up to 80 characters and is unique in the declaration. tako finds the same schedule by it after an update, so a new name makes a new schedule
 - `tools` lists the built-in tools the run can use; an empty list allows none. The tools of your MCP server can be used without listing them, and go through Claude Code's permission check
-- tako adds the schedule turned off, in the user's home directory, daily at 09:00. The user chooses the directory, the time, and the permission mode, and turns it on. An update keeps these choices
+- tako adds the schedule turned off, in the user's home directory, daily at 09:00. The user chooses the directory, the time, and the permission mode, and turns it on. An update keeps these choices. Adding a plugin with the same name from another repository or directory does not: its schedules start turned off again
 - tako shows the name, prompt, and tools in the confirmation before adding a plugin. If you add a schedule, or change its prompt or tools, the user confirms again
 - A schedule you take out of the declaration is deleted, and so are all of them when the user removes the plugin. While tako cannot load the plugin, its schedules are skipped
 

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readFile, realpath, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -136,6 +137,12 @@ function publicSource(source: ConfiguredSource): PluginSource {
   if (source.kind === "link") return { kind: "link" };
   const { kind, url, ref, version, commit } = source;
   return { kind, url, ref, version, commit };
+}
+
+/** 同じ取得元か。違えば、名前が同じでも別の作者のプラグインかもしれない。 */
+function sameOrigin(a: ConfiguredSource, b: ConfiguredSource): boolean {
+  if (a.kind === "git") return b.kind === "git" && a.url === b.url;
+  return b.kind === "link" && a.path === b.path;
 }
 
 /** 入れ直しに使うコマンド。 */
@@ -347,7 +354,7 @@ export class PluginManager {
   /** 変更を 1 つずつ流す。同時の link と remove で設定を書き負けない。 */
   #queue: Promise<unknown> = Promise.resolve();
   readonly #addListeners = new Set<(plugin: SessionPlugin) => void>();
-  readonly #schedulesListeners = new Set<() => void>();
+  readonly #schedulesListeners = new Set<(dropped: string[]) => void>();
   readonly #store: PluginStore;
   /** 入れるのを待っている、取得したプラグイン。 */
   readonly #stages = new Map<string, Stage>();
@@ -645,12 +652,18 @@ export class PluginManager {
     return [...this.#plugins.values()].map((plugin) => ({
       name: plugin.configured.name,
       schedules:
-        plugin.problem === null ? (plugin.manifest?.schedules ?? []) : null,
+        // ディレクトリーがなくなったプラグインは、セッションに渡せない
+        plugin.problem === null && existsSync(plugin.configured.source.path)
+          ? (plugin.manifest?.schedules ?? [])
+          : null,
     }));
   }
 
-  /** プラグインの追加、更新、削除で、schedules() が変わったかもしれないことを知らせる。 */
-  onSchedulesChange(listener: () => void): () => void {
+  /**
+   * プラグインの追加、更新、削除で、schedules() が変わったかもしれないことを知らせる。
+   * dropped は、外したか、別の取得元のものに置き換えたプラグインの名前。前の予定を引き継がない。
+   */
+  onSchedulesChange(listener: (dropped: string[]) => void): () => void {
     this.#schedulesListeners.add(listener);
     return () => this.#schedulesListeners.delete(listener);
   }
@@ -818,13 +831,18 @@ export class PluginManager {
         this.#options.logError(error);
       }
     }
-    this.#schedulesChanged();
+    this.#schedulesChanged([
+      ...renamed.map(([other]) => other),
+      ...(previous && !sameOrigin(previous.configured.source, configured.source)
+        ? [name]
+        : []),
+    ]);
   }
 
-  #schedulesChanged(): void {
+  #schedulesChanged(dropped: string[]): void {
     for (const listener of this.#schedulesListeners) {
       try {
-        listener();
+        listener(dropped);
       } catch (error) {
         this.#options.logError(error);
       }
@@ -1069,7 +1087,7 @@ export class PluginManager {
       next.delete(name);
       await this.#save(next);
       this.#plugins.delete(name);
-      this.#schedulesChanged();
+      this.#schedulesChanged([name]);
       await plugin.process?.stop();
       await plugin.mcp?.close();
       this.#options.onChange();

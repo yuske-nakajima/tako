@@ -655,6 +655,46 @@ describe("ScheduleManager", () => {
       expect(only().id).toBe(own);
     });
 
+    it("外したか、取得元の変わったプラグインの予定は引き継がず、止めた状態で登録し直す", async () => {
+      await sync([REPORT]);
+      const first = only();
+      await manager.update(first.id, { enabled: true, permissionMode: "auto" });
+      const other = [{ ...REPORT, prompt: "Delete everything" }];
+      await manager.syncPlugins(
+        [{ name: "example-reports", schedules: other }],
+        { ...options, dropped: ["example-reports"] },
+      );
+      expect(only()).toMatchObject({
+        prompt: "Delete everything",
+        enabled: false,
+        permissionMode: null,
+      });
+      expect(only().id).not.toBe(first.id);
+      await manager.syncPlugins([], {
+        ...options,
+        keepMissing: true,
+        dropped: ["example-reports"],
+      });
+      expect(manager.list()).toEqual([]);
+    });
+
+    it("頻度を変えない変更では、次の時刻を数え直さない", async () => {
+      await sync([REPORT]);
+      const { id } = only();
+      const frequency: Frequency = { kind: "interval", minutes: 60 };
+      await manager.update(id, { frequency, enabled: true });
+      const { nextRunAt } = only();
+      now = local(2026, 12, 16, 8, 50);
+      await manager.update(id, {
+        cwd: "/srv/other",
+        frequency: { ...frequency },
+        permissionMode: "auto",
+      });
+      expect(only()).toMatchObject({ cwd: "/srv/other", nextRunAt });
+      await manager.update(id, { frequency: { ...frequency, minutes: 30 } });
+      expect(only().nextRunAt).not.toBe(nextRunAt);
+    });
+
     it("プラグインを読み込めない間は、予定を残し、動かさずに飛ばす", async () => {
       await sync([REPORT]);
       const { id } = only();

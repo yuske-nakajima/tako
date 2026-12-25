@@ -168,13 +168,14 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
       return plugin.schedules ? "loaded" : "problem";
     },
   });
-  const syncSchedules = async () => {
+  const syncSchedules = async (dropped: string[] = []) => {
     // 読めずに移した設定が残る間は、戻したときに利用者の決めた頻度と場所を失わないよう、予定を消さない
     const keepMissing = await hasBrokenConfig(configFile);
     await schedules.syncPlugins(plugins.schedules(), {
       cwd: homedir(),
       frequency: { kind: "daily", time: "09:00" },
       keepMissing,
+      dropped,
     });
   };
   sessions.setScheduledSessions(() => schedules.scheduledSessions());
@@ -234,10 +235,12 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     const existing = await claim(options.runtimeFile, record);
     if (!existing) {
       // 同時に起動して負けたサーバーが、同じ予定を動かさないよう、残ったときだけ始める
-      await syncSchedules();
+      // 起動の直後の追加と削除を取りこぼさないよう、先に知らせを受け始める
       plugins.onSchedulesChange(
-        () => void syncSchedules().catch((error) => console.error(error)),
+        (dropped) =>
+          void syncSchedules(dropped).catch((error) => console.error(error)),
       );
+      await syncSchedules();
       schedules.start();
       sessions.syncPendingTitles();
       plugins.start();
