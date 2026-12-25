@@ -3,7 +3,8 @@ import { compareVersions, publicationAction } from "./policy.mjs";
 
 const REGISTRY = "https://registry.npmjs.org";
 const REQUEST_TIMEOUT_MS = 30_000;
-const WAIT_TIMEOUT_MS = 5 * 60_000;
+/** npm は公開を受け付けたあと、取得できるまでに数分以上かかることがある。 */
+const WAIT_TIMEOUT_MS = 15 * 60_000;
 const WAIT_INTERVAL_MS = 5_000;
 
 async function fetchVersion(name, version) {
