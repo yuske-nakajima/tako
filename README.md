@@ -29,7 +29,7 @@ tako needs the Claude Code CLI (`claude`), installed and signed in. See [package
 | Package | Description |
 | --- | --- |
 | [`@yuske-nakajima/tako`](./packages/tako) | The host app and its CLI |
-| [`@yuske-nakajima/tako-plugin-kit`](./packages/tako-plugin-kit) | Types, validation, the server runtime, view messages, and theme tokens for building plugins |
+| [`@yuske-nakajima/tako-plugin-kit`](./packages/tako-plugin-kit) | Types, validation, a checker, the server runtime, view messages, and theme tokens for building plugins |
 
 ## Development
 
@@ -60,7 +60,7 @@ git config --local tako.privateTerms skip
 | `pnpm run sync:catalog` | Record the dependency versions after changing the `catalog` in `pnpm-workspace.yaml` |
 | `pnpm run check:public <file>` | Check text before posting it to an issue or a pull request |
 
-See [docs/architecture.md](./docs/architecture.md) (Japanese) for the design, and [docs/releasing.md](./docs/releasing.md) (Japanese) for releases.
+See [docs/architecture.md](./docs/architecture.md) (Japanese) for the design, [docs/plugins.md](./docs/plugins.md) (Japanese) for writing plugins, and [docs/releasing.md](./docs/releasing.md) (Japanese) for releases.
 
 ## License
 

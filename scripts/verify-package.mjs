@@ -115,6 +115,38 @@ export const manifest: PluginManifest = { contract: PLUGIN_CONTRACT_VERSION, acc
   await run(process.execPath, ["manifest.ts"], { cwd: consumer });
   console.log("tako-plugin-kit の型と値を、別のディレクトリーから使えました");
 
+  const plugin = path.join(consumer, "plugin");
+  for (const [file, value] of [
+    [".claude-plugin/plugin.json", { name: "sample" }],
+    [
+      ".tako-plugin/plugin.json",
+      {
+        contract: 1,
+        access: "read",
+        server: { command: "node", args: ["server.mjs"] },
+      },
+    ],
+  ]) {
+    await mkdir(path.dirname(path.join(plugin, file)), { recursive: true });
+    await writeFile(path.join(plugin, file), JSON.stringify(value));
+  }
+  await writeFile(
+    path.join(plugin, "server.mjs"),
+    `import { createServer } from "node:http";
+import { createPluginRuntime } from "@yuske-nakajima/tako-plugin-kit/runtime";
+const runtime = createPluginRuntime({ version: "1.0.0" });
+await runtime.listen(createServer((request, response) => {
+  if (!runtime.handleHealth(request, response)) response.writeHead(404).end();
+}));
+`,
+  );
+  await run(
+    path.join(consumer, "node_modules", ".bin", "tako-plugin-check"),
+    [plugin],
+    { cwd: consumer, env: environment, timeout: 60_000 },
+  );
+  console.log("tako-plugin-check で、最小のプラグインを確かめました");
+
   const { version } = packed[1];
   assert((await tako("--version")) === version, "--version の版が違います");
   assert(

@@ -5,6 +5,12 @@ export default defineConfig({
   resolve: {
     alias: {
       // テストはビルドの前に動くため、kit のソースを読む。長い名前を先に照合させる
+      "@yuske-nakajima/tako-plugin-kit/declarations": fileURLToPath(
+        new URL(
+          "packages/tako-plugin-kit/src/declarations.ts",
+          import.meta.url,
+        ),
+      ),
       "@yuske-nakajima/tako-plugin-kit/runtime": fileURLToPath(
         new URL("packages/tako-plugin-kit/src/runtime.ts", import.meta.url),
       ),

@@ -9,6 +9,10 @@ import {
   type PluginSchedule,
   validateManifest,
 } from "@yuske-nakajima/tako-plugin-kit";
+import {
+  hasHiddenDeclaration,
+  readClaudeDeclarations,
+} from "@yuske-nakajima/tako-plugin-kit/declarations";
 import { PLUGIN_HOST } from "@yuske-nakajima/tako-plugin-kit/runtime";
 import {
   type AppTool,
@@ -29,7 +33,6 @@ import {
   readPluginConfig,
   writePluginConfig,
 } from "./plugin-config.js";
-import { readClaudeDeclarations } from "./plugin-declarations.js";
 import { type AppResource, PluginMcp } from "./plugin-mcp.js";
 import { PluginProcess, type PluginProcessTimings } from "./plugin-process.js";
 import {
@@ -265,17 +268,12 @@ export async function inspectPlugin(
     );
   const { manifest } = validation;
   const declared = await readClaudeDeclarations(root, claude).catch((error) => {
-    if (requireDeclarations) throw error;
+    if (requireDeclarations) throw invalid((error as Error).message);
     return { mcp: [], automatic: [] };
   });
   const mcp = declared.mcp.map(({ line }) => line);
   const { automatic } = declared;
-  if (
-    [...mcp.flat(), ...automatic.flat()].some((part) =>
-      // hooks のコマンドには、改行とタブを書ける。示すときは \n と \t にする
-      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(part.replace(/[\n\t]/g, "")),
-    )
-  )
+  if (hasHiddenDeclaration(declared))
     throw invalid(
       "MCP のサーバーか hooks などのコマンドに、制御文字か、見えない文字があります",
     );

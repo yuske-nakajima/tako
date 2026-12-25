@@ -34,6 +34,32 @@ const manifest: PluginManifest = {
 - Otherwise, if there is a `package.json`, tako runs `pnpm install --frozen-lockfile` when `pnpm-lock.yaml` exists, `npm ci` when `package-lock.json` or `npm-shrinkwrap.json` exists, and `npm install` in other cases. Then it runs the `build` script if there is one
 - The build must not change what the declaration asks for
 
+## Checking a plugin
+
+`tako-plugin-check` starts a plugin the way tako does and checks that it keeps the rules on this page. Build the plugin first. It runs the commands in the declaration, so use it only on plugins you trust.
+
+```bash
+npx -p @yuske-nakajima/tako-plugin-kit tako-plugin-check .
+```
+
+| Check | What it looks at |
+| --- | --- |
+| Declarations | `.tako-plugin/plugin.json`, the name in `.claude-plugin/plugin.json`, and whether tako can read the MCP servers, hooks, LSP servers, and monitors |
+| Server start | The runtime file and `/.tako/health` are ready within 10 seconds, and only you can read the file |
+| Requests | Calls to `/.tako/health` without the right token are refused, and the server listens only on `127.0.0.1` |
+| Views | The pages in `views` and `renderers` return HTML that can be shown in an iframe. With `frame-ancestors` in the CSP, allow both `http://127.0.0.1:*` and `http://localhost:*` |
+| Events | A sample of each kind in `events` is accepted, and events without the right token are refused |
+| Server stop | Every process ends within 5 seconds after SIGTERM, and the runtime file is gone. Skipped on Windows |
+| MCP | `tako-<name>` in `.mcp.json` lists its tools, and their `ui://` views can be read. No tool is called |
+
+- The exit code is `0` when everything passes, `1` when something does not, and `2` for a wrong argument. Things the plugin does not declare are skipped
+- `TAKO_PLUGIN_DATA` is a temporary directory that is deleted at the end
+- When the declaration runs the plugin's own package with `npx`, the check runs the local file in `bin` of `package.json` instead of the published version, so you can check before publishing
+- `checkPlugin()` in `@yuske-nakajima/tako-plugin-kit/check` returns the same results for use in your tests
+- Published packages that the declaration runs with `npx` are downloaded before the start, as tako does when it adds a plugin
+- Commands in the plugin's own `node_modules/.bin` are not on `PATH`, because tako does not add them either. When the declaration runs the plugin's own package with `npx`, they are, because npx adds them
+- To check the Claude Code side of the plugin, use `claude plugin validate`
+
 ## Plugin server
 
 `@yuske-nakajima/tako-plugin-kit/runtime` runs a plugin's server the way tako expects (Node.js only).

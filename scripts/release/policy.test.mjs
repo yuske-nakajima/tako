@@ -218,6 +218,8 @@ describe("tarball の検査", () => {
     LICENSE: "MIT",
     "README.md": "# kit",
     "README.ja.md": "# kit",
+    "bin/tako-plugin-check.js": "export {};",
+    "dist/check.js": "export {};",
     "dist/index.js": "export {};",
     "dist/index.d.ts": "export {};",
   };

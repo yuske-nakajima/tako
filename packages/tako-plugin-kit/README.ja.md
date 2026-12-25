@@ -34,6 +34,32 @@ const manifest: PluginManifest = {
 - そのほかで `package.json` があるときは、`pnpm-lock.yaml` があれば `pnpm install --frozen-lockfile`、`package-lock.json` か `npm-shrinkwrap.json` があれば `npm ci`、どちらもなければ `npm install` を動かします。続けて、`build` のスクリプトがあれば動かします
 - ビルドで、宣言が求める内容を変えないでください
 
+## プラグインの検査
+
+`tako-plugin-check` は、プラグインを tako と同じように起動し、このページの約束事に沿っているかを確かめます。先にビルドを済ませてください。宣言のコマンドを動かすので、信用できるプラグインにだけ使ってください。
+
+```bash
+npx -p @yuske-nakajima/tako-plugin-kit tako-plugin-check .
+```
+
+| 検査 | 確かめること |
+| --- | --- |
+| 宣言 | `.tako-plugin/plugin.json` と、`.claude-plugin/plugin.json` の名前。MCP のサーバー、hooks、LSP のサーバー、監視を tako が読めるか |
+| サーバーの起動 | 起動情報ファイルと `/.tako/health` が 10 秒以内にそろい、ファイルを本人だけが読める |
+| 要求の検証 | 正しいトークンのない `/.tako/health` を断り、`127.0.0.1` だけで待ち受ける |
+| 画面 | `views` と `renderers` のページが、iframe に出せる HTML を返す。CSP に `frame-ancestors` を書くときは、`http://127.0.0.1:*` と `http://localhost:*` の両方を許す |
+| イベント | `events` の種類ごとの見本を受け取り、正しいトークンのないイベントを断る |
+| サーバーの停止 | SIGTERM のあと 5 秒以内にすべてのプロセスが終わり、起動情報ファイルが消える。Windows では飛ばす |
+| MCP | `.mcp.json` の `tako-<name>` がツールの一覧を返し、ツールの `ui://` の画面を読める。ツールは呼ばない |
+
+- 終了コードは、すべて通ると `0`、通らないものがあると `1`、引数の誤りでは `2` です。プラグインが宣言していないものは飛ばします
+- `TAKO_PLUGIN_DATA` には一時的なディレクトリーを渡し、終わったら消します
+- プラグイン自身のパッケージを `npx` で動かす宣言では、公開版ではなく、`package.json` の `bin` の手元のファイルを動かします。公開の前に確かめられます
+- `@yuske-nakajima/tako-plugin-kit/check` の `checkPlugin()` は、同じ結果を返します。プラグインのテストで使えます
+- 宣言が `npx` で動かす公開版のパッケージは、tako が追加のときに行うのと同じく、起動の前に取得します
+- プラグインの `node_modules/.bin` のコマンドは、tako から起動したときと同じく、`PATH` に入れません。宣言が自分のパッケージを `npx` で動かすときは、npx と同じく入れます
+- Claude Code の側の形は、`claude plugin validate` で確かめてください
+
 ## プラグインのサーバー
 
 `@yuske-nakajima/tako-plugin-kit/runtime` は、プラグインのサーバーを tako の約束事に沿って動かします（Node.js だけ）。

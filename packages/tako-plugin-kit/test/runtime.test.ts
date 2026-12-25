@@ -258,6 +258,18 @@ describe("createPluginRuntime", () => {
     expect(raw).toContain("404");
     expect(server.listening).toBe(true);
 
+    // WebSocket に切り替わった接続が残っていても、閉じ終わる
+    server.on("upgrade", (_request, socket) =>
+      socket.write("HTTP/1.1 101 Switching Protocols\r\n\r\n"),
+    );
+    const upgraded = connect(info.port, "127.0.0.1", () =>
+      upgraded.write(
+        "GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+      ),
+    );
+    upgraded.on("error", () => {});
+    await new Promise((resolve) => upgraded.once("data", resolve));
+
     await runtime.close();
     expect(await readRuntimeInfo(file)).toBeNull();
     expect(server.listening).toBe(false);

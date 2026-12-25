@@ -22,17 +22,29 @@
     "node": ">=22.22.0"
   },
   "files": [
+    "bin",
     "dist",
     "README.ja.md"
   ],
+  "bin": {
+    "tako-plugin-check": "bin/tako-plugin-check.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./declarations": {
+      "types": "./dist/declarations.d.ts",
+      "default": "./dist/declarations.js"
+    },
     "./runtime": {
       "types": "./dist/runtime.d.ts",
       "default": "./dist/runtime.js"
+    },
+    "./check": {
+      "types": "./dist/check.d.ts",
+      "default": "./dist/check.js"
     },
     "./package.json": "./package.json"
   },
