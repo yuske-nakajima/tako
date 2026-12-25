@@ -58,6 +58,10 @@ export const en = {
   "pluginAdmin.events": "Session events it receives",
   "pluginAdmin.renderers":
     "Output it draws (its view receives the input and output)",
+  "pluginAdmin.schedules": "Scheduled runs (new ones start turned off)",
+  "pluginAdmin.scheduleTools": "Tools: {tools}",
+  "pluginAdmin.scheduleEnabled":
+    "Turned on. It stays on and runs with this prompt and these tools.",
   "pluginAdmin.none": "None",
   "pluginAdmin.add": "Add",
   "pluginAdmin.update": "Update",
@@ -256,9 +260,13 @@ export const en = {
   "schedule.on": "On",
   "schedule.runNow": "Run now",
   "schedule.delete": "Delete",
+  "schedule.edit": "Change",
+  "schedule.save": "Save",
+  "schedule.cancel": "Cancel",
   "schedule.details": "Prompt, tools and mode",
   "schedule.toolsValue": "Tools: {tools}",
   "schedule.toolsDefault": "default",
+  "schedule.toolsNone": "none",
   "schedule.modeValue": "Mode: {mode}",
 
   "frequency.hours": "Every {hours} h",

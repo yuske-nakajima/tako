@@ -68,6 +68,7 @@ export function describeDisclosure(
   disclosure: PluginDisclosure,
   staged: StagedPlugin | null = null,
   action: "追加" | "更新" = "追加",
+  enabledSchedules: readonly string[] = staged?.enabledSchedules ?? [],
 ): string[] {
   return [
     `プラグイン ${disclosure.name} を${action}します`,
@@ -90,6 +91,16 @@ export function describeDisclosure(
             .join("、")
         : "なし"
     }`,
+    `  定期実行（新しい予定は止めた状態で足す）:${disclosure.schedules.length > 0 ? "" : " なし"}`,
+    ...disclosure.schedules.flatMap(({ name, prompt, tools }) => [
+      `    ${JSON.stringify(name)}（ツール: ${tools.map(quote).join("、") || "なし"}）`,
+      ...(enabledSchedules.includes(name)
+        ? [
+            `      有効にしてあります。${action}のあとも有効のまま、この指示とツールで動きます`,
+          ]
+        : []),
+      ...prompt.split("\n").map((line) => `      ${line}`),
+    ]),
   ];
 }
 
@@ -240,8 +251,16 @@ export async function runPlugin(
       return;
     }
     case "plugin-link": {
-      const disclosure = await call("plugin.inspect", { path: action.path });
-      for (const line of describeDisclosure(disclosure)) io.print(line);
+      const { enabledSchedules, ...disclosure } = await call("plugin.inspect", {
+        path: action.path,
+      });
+      for (const line of describeDisclosure(
+        disclosure,
+        null,
+        "追加",
+        enabledSchedules,
+      ))
+        io.print(line);
       await requireConsent(action.yes, io, "追加");
       const link = {
         path: action.path,
@@ -253,6 +272,7 @@ export async function runPlugin(
           access: disclosure.access,
           events: disclosure.events,
           renderers: disclosure.renderers,
+          schedules: disclosure.schedules,
         },
       };
       const { name } = await call("plugin.link", link, INSTALL_TIMEOUT_MS);

@@ -562,6 +562,32 @@ describe("更新", () => {
     expect(manager.eventReceivers()[0]?.kinds).toEqual(["message"]);
   });
 
+  it("定期実行の指示が変わる版は確認を求め、減るだけの版は求めない", async () => {
+    const schedules = [
+      { name: "Report", prompt: "Summarize", tools: ["Read"] },
+      { name: "Second", prompt: "Check", tools: [] },
+    ];
+    await write(".tako-plugin/plugin.json", { ...MANIFEST, schedules });
+    release("v1.0.0");
+    const manager = await installed();
+    await write(".tako-plugin/plugin.json", {
+      ...MANIFEST,
+      schedules: schedules.slice(0, 1),
+    });
+    release("v1.1.0");
+    expect(await manager.fetchUpdate("minimal")).toMatchObject({
+      confirm: false,
+    });
+    await write(".tako-plugin/plugin.json", {
+      ...MANIFEST,
+      schedules: [{ ...schedules[0], prompt: "Summarize everything" }],
+    });
+    release("v1.2.0");
+    expect(await manager.fetchUpdate("minimal")).toMatchObject({
+      confirm: true,
+    });
+  });
+
   it("新しくインストールのコマンドが要る版も、確認を求める", async () => {
     release("v1.0.0");
     const manager = await installed();
@@ -752,9 +778,11 @@ describe("更新", () => {
   });
 
   it("イベントの記録を、確かめている間と、戻したあとと、同じ種類の更新で引き継ぐ", async () => {
+    const schedules = [{ name: "Report", prompt: "Summarize", tools: [] }];
     await write(".tako-plugin/plugin.json", {
       ...MANIFEST,
       events: ["session"],
+      schedules,
     });
     release("v1.0.0");
     const manager = await installed();
@@ -762,13 +790,20 @@ describe("更新", () => {
     const { path: oldPath } = summary(manager);
     const good = await readFile(path.join(repository, "server.mjs"), "utf8");
     await write("server.mjs", "setTimeout(() => process.exit(1), 200);\n");
+    await write(".tako-plugin/plugin.json", {
+      ...MANIFEST,
+      events: ["session"],
+    });
     release("v1.1.0");
     const broken = await manager.fetchUpdate("minimal");
     const result = manager.install(broken?.stageId ?? "", false).catch(String);
     await waitFor(() => summary(manager).path !== oldPath);
     expect(manager.eventReceivers()[0]).toMatchObject({ server: null });
+    // 戻すかもしれない間は、前の版の予定を消さない
+    expect(manager.schedules()[0]?.schedules).toEqual(schedules);
     expect(manager.eventReceivers()[0]?.key).toBe(before?.key);
     expect(await result).toContain("前の版に戻しました");
+    expect(manager.schedules()[0]?.schedules).toEqual(schedules);
     expect(manager.eventReceivers()[0]?.key).toBe(before?.key);
 
     // 動き始めたら、設定に書く前でも読み直しを受け付ける

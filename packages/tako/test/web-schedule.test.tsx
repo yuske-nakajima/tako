@@ -5,12 +5,13 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/web/App.js";
 import { installFakeServer } from "../src/web/catalog/fakeServer.js";
 import type { CallRecord } from "../src/web/catalog/messages.js";
-import { appHandlers } from "../src/web/catalog/samples.js";
+import { appHandlers, samplePlugin } from "../src/web/catalog/samples.js";
 import { translator } from "../src/web/i18n.js";
 import {
   describeFrequency,
@@ -131,5 +132,47 @@ describe("定期実行の画面", () => {
     expect(
       calls.find((call) => call.method === "schedule.run")?.params,
     ).toEqual({ scheduleId: "d2" });
+  });
+
+  it("プラグインの予定は、場所、頻度、モードだけを変えられ、消すボタンを出さない", async () => {
+    server.use({
+      ...appHandlers({ executable: "/usr/local/bin/claude", state: {} }),
+      "plugin.list": () => ({
+        plugins: [{ ...samplePlugin(), name: "example-reports" }],
+      }),
+    });
+    window.history.replaceState(null, "", "/schedules");
+    render(<App />);
+    const change = await screen.findByRole("button", { name: "Change" });
+    // 消せるのは、利用者の予定だけ
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "Delete" })).toHaveLength(1),
+    );
+    fireEvent.click(change);
+    const form = within(
+      screen
+        .getByRole("button", { name: "Save" })
+        .closest("form") as HTMLElement,
+    );
+    expect(form.queryByLabelText("Prompt")).toBeNull();
+    expect(form.getByLabelText("Day")).toHaveProperty("value", "5");
+    fireEvent.change(form.getByLabelText("Directory"), {
+      target: { value: " /srv/projects/reports " },
+    });
+    fireEvent.change(form.getByLabelText("Frequency"), {
+      target: { value: "daily" },
+    });
+    fireEvent.click(form.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Save" })).toBeNull(),
+    );
+    expect(
+      calls.find((call) => call.method === "schedule.update")?.params,
+    ).toEqual({
+      scheduleId: "d2",
+      cwd: "/srv/projects/reports",
+      frequency: { kind: "daily", time: "17:30" },
+      permissionMode: null,
+    });
   });
 });

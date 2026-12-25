@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -9,6 +10,7 @@ import { AppResultStore } from "./app-results.js";
 import { AppSandbox } from "./app-sandbox.js";
 import { createCommands } from "./commands.js";
 import { EventHub } from "./event-hub.js";
+import { hasBrokenConfig } from "./plugin-config.js";
 import { PluginEventHub } from "./plugin-events.js";
 import type { PluginProcessTimings } from "./plugin-process.js";
 import { PluginManager } from "./plugins.js";
@@ -111,8 +113,9 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
   const sdk = options.sdk ?? createAgentSdk();
   // サーバーの記録と同じ場所に置き、開発中の起動を利用者の設定から分ける
   const home = path.dirname(options.runtimeFile);
+  const configFile = path.join(home, "config.json");
   const plugins = await PluginManager.create({
-    configFile: path.join(home, "config.json"),
+    configFile,
     runDirectory: path.join(home, "run"),
     dataDirectory: path.join(home, "data"),
     pluginDirectory: path.join(home, "plugins"),
@@ -159,7 +162,31 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     sessions,
     publish: (event) => events.publish(event),
     logError: (error) => console.error(error),
+    pluginState: (name, source) => {
+      const plugin = plugins.schedules().find((item) => item.name === name);
+      if (!plugin) return "missing";
+      return plugin.schedules && plugin.source === source
+        ? "loaded"
+        : "problem";
+    },
   });
+  let syncing: Promise<void> = Promise.resolve();
+  const syncSchedules = (dropped: string[] = []): Promise<void> => {
+    syncing = syncing
+      .then(() => syncSchedulesNow(dropped))
+      .catch((error) => console.error(error));
+    return syncing;
+  };
+  const syncSchedulesNow = async (dropped: string[]) => {
+    // 読めずに移した設定が残る間は、戻したときに利用者の決めた頻度と場所を失わないよう、予定を消さない
+    const keepMissing = await hasBrokenConfig(configFile);
+    await schedules.syncPlugins(plugins.schedules(), {
+      cwd: homedir(),
+      frequency: { kind: "daily", time: "09:00" },
+      keepMissing,
+      dropped,
+    });
+  };
   sessions.setScheduledSessions(() => schedules.scheduledSessions());
   const app = await createApp({
     events,
@@ -196,6 +223,8 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     // セッションの終了のイベントを、プラグインのサーバーを止める前に送る
     await pluginEvents.close();
     await plugins.stop();
+    // 進んでいた追加と削除を、予定に書き終える
+    await syncing;
     await sandbox.close();
     await appResults.flush();
     await app.close();
@@ -217,6 +246,9 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     const existing = await claim(options.runtimeFile, record);
     if (!existing) {
       // 同時に起動して負けたサーバーが、同じ予定を動かさないよう、残ったときだけ始める
+      // 起動の直後の追加と削除を取りこぼさないよう、先に知らせを受け始める
+      plugins.onSchedulesChange((dropped) => void syncSchedules(dropped));
+      await syncSchedules();
       schedules.start();
       sessions.syncPendingTitles();
       plugins.start();

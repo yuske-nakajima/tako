@@ -77,6 +77,7 @@ let started: FakeRun[];
 let events: ServerEvent[];
 let errors: unknown[];
 let failStart: Error | null;
+let pluginState: "loaded" | "problem" | "missing";
 let manager: ScheduleManager;
 let closeListeners: ((sessionId: string, snapshot: SessionSnapshot) => void)[];
 let forkListeners: ((sourceId: string, forkId: string) => void)[];
@@ -186,6 +187,7 @@ function create(): Promise<ScheduleManager> {
     sessions,
     publish: (event) => events.push(event),
     logError: (error) => errors.push(error),
+    pluginState: () => pluginState,
     now: () => now,
   });
 }
@@ -207,6 +209,7 @@ beforeEach(async () => {
   events = [];
   errors = [];
   failStart = null;
+  pluginState = "loaded";
   closeListeners = [];
   forkListeners = [];
   stateListeners = [];
@@ -587,37 +590,162 @@ describe("ScheduleManager", () => {
     ).toBe(true);
   });
 
-  it("プラグインの宣言から、止めた状態で登録し、登録し直すと内容だけを書き換える", async () => {
-    const defaults = {
-      cwd: "/srv/projects/example",
+  describe("プラグインの予定", () => {
+    const REPORT = { name: "Report", prompt: "Summarize", tools: ["Read"] };
+    const options = {
+      cwd: "/srv/home",
       frequency: { kind: "daily", time: "08:00" } as Frequency,
+      keepMissing: false,
     };
-    await manager.registerPluginSchedules(
-      "example-reports",
-      [{ name: "Weekly report", prompt: "Summarize", tools: ["Read"] }],
-      defaults,
-    );
-    const [first] = manager.list();
-    expect(first).toMatchObject({
-      name: "Weekly report",
-      plugin: "example-reports",
-      enabled: false,
-      nextRunAt: null,
-      tools: ["Read"],
+    const sync = (
+      schedules: (typeof REPORT)[] | null,
+      overrides: Partial<typeof options> = {},
+      source = "git:https://git.example/reports.git",
+    ) =>
+      manager.syncPlugins([{ name: "example-reports", source, schedules }], {
+        ...options,
+        ...overrides,
+      });
+    const only = () => {
+      const [schedule, ...others] = manager.list();
+      if (!schedule || others.length > 0) throw new Error("not one schedule");
+      return schedule;
+    };
+
+    it("止めた状態で登録し、宣言が変わると、指示とツールだけを書き換える", async () => {
+      await sync([REPORT]);
+      const first = only();
+      expect(first).toMatchObject({
+        ...REPORT,
+        plugin: "example-reports",
+        cwd: "/srv/home",
+        frequency: options.frequency,
+        enabled: false,
+        nextRunAt: null,
+      });
+      const chosen = {
+        cwd: "/srv/projects/example",
+        frequency: { kind: "daily", time: "21:00" } as Frequency,
+        enabled: true,
+      };
+      await manager.update(first.id, chosen);
+      const published = events.length;
+      await sync([REPORT]);
+      expect(events).toHaveLength(published);
+      await sync([{ ...REPORT, prompt: "Summarize again", tools: [] }]);
+      expect(only()).toMatchObject({
+        ...chosen,
+        id: first.id,
+        prompt: "Summarize again",
+        tools: [],
+      });
     });
-    if (!first) throw new Error("no schedule");
-    await manager.update(first.id, { enabled: true });
-    await manager.registerPluginSchedules(
-      "example-reports",
-      [{ name: "Weekly report", prompt: "Summarize again", tools: [] }],
-      defaults,
-    );
-    expect(manager.list()).toHaveLength(1);
-    expect(manager.list()[0]).toMatchObject({
-      id: first.id,
-      prompt: "Summarize again",
-      tools: [],
-      enabled: true,
+
+    it("宣言から消えた予定と、外したプラグインの予定を消し、利用者の予定は残す", async () => {
+      const own = await manager.create({ ...DAILY, name: "Report" });
+      await sync([REPORT, { ...REPORT, name: "Second" }]);
+      expect(manager.list()).toHaveLength(3);
+      await sync([REPORT]);
+      expect(manager.list().map(({ name }) => name)).toEqual([
+        "Report",
+        "Report",
+      ]);
+      await manager.syncPlugins([], { ...options, keepMissing: true });
+      expect(manager.list()).toHaveLength(2);
+      await manager.syncPlugins([], options);
+      expect(only().id).toBe(own);
+    });
+
+    it("取得元の変わったプラグインの予定は引き継がず、止めた状態で登録し直す", async () => {
+      await sync([REPORT]);
+      const first = only();
+      await manager.update(first.id, { enabled: true, permissionMode: "auto" });
+      // 設定が読めずに一覧から消えた間も、起動し直したあとも、取得元を覚えている
+      await manager.syncPlugins([], { ...options, keepMissing: true });
+      await manager.stop();
+      manager = await create();
+      expect(only()).toMatchObject({ id: first.id, enabled: true });
+      const { pluginSource } = only();
+      expect(
+        manager.enabledNames("example-reports", pluginSource ?? ""),
+      ).toEqual(["Report"]);
+      expect(manager.enabledNames("example-reports", "git:other")).toEqual([]);
+      await sync(
+        [{ ...REPORT, prompt: "Delete everything" }],
+        {},
+        "git:https://other.example/reports.git",
+      );
+      expect(only()).toMatchObject({
+        prompt: "Delete everything",
+        enabled: false,
+        permissionMode: null,
+      });
+      expect(only().id).not.toBe(first.id);
+    });
+
+    it("外したプラグインの予定は、読めない設定を移したファイルがあっても消す", async () => {
+      await sync([REPORT]);
+      await manager.syncPlugins([], {
+        ...options,
+        keepMissing: true,
+        dropped: ["example-reports"],
+      });
+      expect(manager.list()).toEqual([]);
+    });
+
+    it("頻度を変えない変更では、次の時刻を数え直さない", async () => {
+      await sync([REPORT]);
+      const { id } = only();
+      const frequency: Frequency = { kind: "interval", minutes: 60 };
+      await manager.update(id, { frequency, enabled: true });
+      const { nextRunAt } = only();
+      now = local(2026, 12, 16, 8, 50);
+      await manager.update(id, {
+        cwd: "/srv/other",
+        frequency: { ...frequency },
+        permissionMode: "auto",
+      });
+      expect(only()).toMatchObject({ cwd: "/srv/other", nextRunAt });
+      await manager.update(id, { frequency: { ...frequency, minutes: 30 } });
+      expect(only().nextRunAt).not.toBe(nextRunAt);
+    });
+
+    it("プラグインを読み込めない間は、予定を残し、動かさずに飛ばす", async () => {
+      await sync([REPORT]);
+      const { id } = only();
+      await manager.update(id, { enabled: true });
+      pluginState = "problem";
+      await sync(null);
+      now = local(2026, 12, 16, 8, 0);
+      await manager.tick();
+      now = local(2026, 12, 17, 8, 0);
+      await manager.tick();
+      expect(started).toEqual([]);
+      // 続けて飛ばした回は、終わった回の結果を押し出さないよう 1 つにまとめる
+      expect(only().runs).toMatchObject([
+        {
+          startedAt: now.toISOString(),
+          status: "skipped",
+          reason: "The plugin of this schedule is not loaded",
+        },
+      ]);
+      await expect(manager.runNow(id)).rejects.toThrow("not loaded");
+      pluginState = "loaded";
+      await manager.runNow(id);
+      expect(started).toHaveLength(1);
+    });
+
+    it("宣言が決める欄を変えさせず、プラグインが入っている間は消させない", async () => {
+      await sync([REPORT]);
+      const { id } = only();
+      for (const fields of [{ name: "x" }, { prompt: "x" }, { tools: null }])
+        await expect(manager.update(id, fields)).rejects.toThrow(
+          "come from its plugin",
+        );
+      await expect(manager.delete(id)).rejects.toThrow("remove its plugin");
+      pluginState = "missing";
+      await manager.delete(id);
+      expect(manager.list()).toEqual([]);
     });
   });
 
@@ -825,14 +953,23 @@ describe("ScheduleManager", () => {
   });
 
   it("形の違うプラグインの宣言は登録せず、ほかの予定を巻き込まない", async () => {
-    await manager.registerPluginSchedules(
-      "example-reports",
+    await manager.syncPlugins(
       [
-        { name: "x".repeat(81), prompt: "Summarize", tools: [] },
-        { name: "Empty", prompt: "  ", tools: [] },
-        { name: "Good", prompt: "Summarize", tools: [] },
+        {
+          name: "example-reports",
+          source: "link:/srv/plugins/reports",
+          schedules: [
+            { name: "x".repeat(81), prompt: "Summarize", tools: [] },
+            { name: "Empty", prompt: "  ", tools: [] },
+            { name: "Good", prompt: "Summarize", tools: [] },
+          ],
+        },
       ],
-      { cwd: "/srv/projects/example", frequency: DAILY.frequency },
+      {
+        cwd: "/srv/projects/example",
+        frequency: DAILY.frequency,
+        keepMissing: false,
+      },
     );
     expect(manager.list().map((schedule) => schedule.name)).toEqual(["Good"]);
     expect(errors).toHaveLength(2);

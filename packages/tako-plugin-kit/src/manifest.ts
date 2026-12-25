@@ -43,11 +43,13 @@ export interface PluginPointing {
   styles: PointingStyle[];
 }
 
-/** 定期実行する内容。 */
+/** 定期実行する内容。動かす場所、頻度、許可のモードは、利用者が決める。 */
 export interface PluginSchedule {
+  /** 80 文字まで。宣言の中で重ねない。変えると、別の予定として登録される。 */
   name: string;
+  /** Claude への指示。 */
   prompt: string;
-  /** 実行中に使うツールの名前。 */
+  /** 使える組み込みのツールの名前。プラグインの MCP のツールは、書かなくても使える。 */
   tools: string[];
 }
 
@@ -85,6 +87,8 @@ export interface PluginManifest {
 export type ManifestValidation =
   { ok: true; manifest: PluginManifest } | { ok: false; errors: string[] };
 
+const SCHEDULE_NAME_LIMIT = 80;
+
 const MANIFEST_KEYS = new Set([
   "contract",
   "server",
@@ -112,6 +116,11 @@ function isText(value: unknown): value is string {
  */
 function hasHiddenCharacters(text: string): boolean {
   return /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(text);
+}
+
+/** 指示には改行とタブを書ける。 */
+function hasHiddenCharactersInText(text: string): boolean {
+  return hasHiddenCharacters(text.replace(/[\n\t]/g, ""));
 }
 
 function isTextList(value: unknown): value is string[] {
@@ -208,11 +217,28 @@ export function validateManifest(value: unknown): ManifestValidation {
   checkPointing(value.highlight, "highlight", errors);
   if (value.data !== undefined && typeof value.data !== "boolean")
     errors.push("data は true か false にしてください");
+  const scheduleNames = new Set<string>();
   checkList(value.schedules, "schedules", errors, (schedule, at) => {
     if (!isText(schedule.name)) errors.push(`${at}.name を書いてください`);
+    else {
+      const name = schedule.name.trim();
+      if (name.length > SCHEDULE_NAME_LIMIT)
+        errors.push(`${at}.name は ${SCHEDULE_NAME_LIMIT} 文字までです`);
+      if (hasHiddenCharacters(name))
+        errors.push(`${at}.name に制御文字を含めないでください`);
+      if (scheduleNames.has(name))
+        errors.push(`${at}.name がほかの予定と同じです`);
+      scheduleNames.add(name);
+    }
     if (!isText(schedule.prompt)) errors.push(`${at}.prompt を書いてください`);
+    else if (hasHiddenCharactersInText(schedule.prompt))
+      errors.push(
+        `${at}.prompt に、改行とタブのほかの制御文字を含めないでください`,
+      );
     if (!isTextList(schedule.tools))
       errors.push(`${at}.tools は文字列の配列にしてください`);
+    else if (schedule.tools.some(hasHiddenCharacters))
+      errors.push(`${at}.tools に制御文字を含めないでください`);
   });
   checkList(value.renderers, "renderers", errors, (renderer, at) => {
     if (!isText(renderer.tool)) errors.push(`${at}.tool を書いてください`);

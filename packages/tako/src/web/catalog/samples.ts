@@ -161,6 +161,7 @@ export function sampleSchedules(): Schedule[] {
       enabled: true,
       permissionMode: "auto",
       plugin: null,
+      pluginSource: null,
       nextRunAt: "2026-12-20T00:00:00.000Z",
       runs: [
         {
@@ -198,6 +199,7 @@ export function sampleSchedules(): Schedule[] {
       frequency: { kind: "weekly", day: 5, time: "17:30" },
       enabled: false,
       plugin: "example-reports",
+      pluginSource: "git:git.example/tools/reports",
       nextRunAt: null,
       runs: [
         {
@@ -278,6 +280,7 @@ export function samplePlugin(): PluginSummary {
     views: [{ path: "/", title: "Notes" }],
     origin: null,
     renderers: [],
+    schedules: [],
   };
 }
 
@@ -302,6 +305,14 @@ export function sampleStagedPlugin(update: boolean): StagedPlugin {
       access: "write",
       events: update ? ["session", "tool"] : ["session"],
       renderers: [{ tool: "Bash", command: "git", path: "/log" }],
+      schedules: [
+        {
+          name: "Morning chart",
+          prompt:
+            "Draw a chart of yesterday's commits.\nSave it to the data directory.",
+          tools: ["Bash", "Read"],
+        },
+      ],
     },
     install: [
       ["npm", "ci"],
@@ -320,5 +331,6 @@ export function sampleStagedPlugin(update: boolean): StagedPlugin {
         }
       : null,
     confirm: true,
+    enabledSchedules: update ? ["Morning chart"] : [],
   };
 }

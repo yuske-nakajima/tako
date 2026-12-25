@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readFile, realpath, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   type PluginManifest,
   type PluginPointing,
+  type PluginSchedule,
   validateManifest,
 } from "@yuske-nakajima/tako-plugin-kit";
 import { PLUGIN_HOST } from "@yuske-nakajima/tako-plugin-kit/runtime";
@@ -83,6 +85,15 @@ export interface PluginPointingTarget {
   origin: string | null;
 }
 
+/** 宣言の定期実行を持つプラグイン。 */
+export interface PluginSchedules {
+  name: string;
+  /** 取得元。版が変わっても同じ。 */
+  source: string;
+  /** 読み込めず、宣言がわからないときは null。 */
+  schedules: PluginSchedule[] | null;
+}
+
 /** セッションのイベントを受け取るプラグイン。 */
 export interface PluginEventReceiver {
   name: string;
@@ -130,6 +141,36 @@ function publicSource(source: ConfiguredSource): PluginSource {
   return { kind, url, ref, version, commit };
 }
 
+/** 同じリポジトリを指す書き方の違いをそろえる。確かに同じと言えないものは、違うまま残す。 */
+function repositoryKey(text: string): string {
+  let url: URL;
+  try {
+    url = new URL(text.replace(/^git@([^/:]+):(?!\/)/, "ssh://git@$1/"));
+  } catch {
+    return text;
+  }
+  const { protocol, username, host, pathname, search } = url;
+  // file では、末尾の .git の有無で別のディレクトリーになる
+  if (protocol === "file:") return text;
+  const shared =
+    protocol === "https:" || (protocol === "ssh:" && username === "git");
+  const prefix = shared ? "" : `${protocol}//${username && `${username}@`}`;
+  const repository = pathname.replace(/\/+$/, "").replace(/\.git$/, "");
+  return `${prefix}${host.toLowerCase()}${repository}${search}`;
+}
+
+/** 取得元を見分ける文字列。違えば、名前が同じでも別の作者のプラグインかもしれない。 */
+export function originKey(
+  source: { kind: "git"; url: string } | { kind: "link"; path: string },
+): string {
+  return source.kind === "git"
+    ? `git:${repositoryKey(source.url)}`
+    : `link:${source.path}`;
+}
+
+/** 取得を終えたもの。予定の様子は、予定を持つ側が足す。 */
+type FetchedPlugin = Omit<StagedPlugin, "enabledSchedules">;
+
 /** 入れ直しに使うコマンド。 */
 function addCommand(source: ConfiguredSource): string {
   return source.kind === "link" ? "tako plugin link" : "tako plugin add";
@@ -146,8 +187,9 @@ function commandsWithin(
 
 /** 示した内容をそのまま確認したものとして残す。 */
 function approvalOf(disclosure: PluginDisclosure): PluginApproval {
-  const { command, mcp, automatic, access, events, renderers } = disclosure;
-  return { command, mcp, automatic, access, events, renderers };
+  const { command, mcp, automatic, access, events, renderers, schedules } =
+    disclosure;
+  return { command, mcp, automatic, access, events, renderers, schedules };
 }
 
 /** プラグインのサーバーは 127.0.0.1 だけで待ち受ける。 */
@@ -272,6 +314,11 @@ export async function inspectPlugin(
         command: command ?? null,
         path,
       })),
+      schedules: (manifest.schedules ?? []).map(({ name, prompt, tools }) => ({
+        name,
+        prompt,
+        tools,
+      })),
     },
   };
 }
@@ -293,6 +340,17 @@ function rendersWithin(
   return a.every((renderer) => known.has(rendererKey(renderer)));
 }
 
+/** a の schedules が、内容も含めて、すべて b にあるか。 */
+function schedulesWithin(
+  a: readonly PluginSchedule[],
+  b: readonly PluginSchedule[],
+): boolean {
+  const key = ({ name, prompt, tools }: PluginSchedule) =>
+    JSON.stringify([name, prompt, tools]);
+  const known = new Set(b.map(key));
+  return a.every((schedule) => known.has(key(schedule)));
+}
+
 /** 確認した内容が、宣言の内容を覆っているか。コマンドは同じでなければならない。 */
 function covers(
   approved: PluginApproval,
@@ -310,7 +368,8 @@ function covers(
     return false;
   return (
     disclosure.events.every((kind) => approved.events.includes(kind)) &&
-    rendersWithin(disclosure.renderers, approved.renderers)
+    rendersWithin(disclosure.renderers, approved.renderers) &&
+    schedulesWithin(disclosure.schedules, approved.schedules)
   );
 }
 
@@ -321,6 +380,7 @@ export class PluginManager {
   /** 変更を 1 つずつ流す。同時の link と remove で設定を書き負けない。 */
   #queue: Promise<unknown> = Promise.resolve();
   readonly #addListeners = new Set<(plugin: SessionPlugin) => void>();
+  readonly #schedulesListeners = new Set<(dropped: string[]) => void>();
   readonly #store: PluginStore;
   /** 入れるのを待っている、取得したプラグイン。 */
   readonly #stages = new Map<string, Stage>();
@@ -371,7 +431,7 @@ export class PluginManager {
           manifest: null,
           process: null,
           mcp: null,
-          problem: `宣言の起動するコマンド、MCP のサーバー、hooks など自動で動くもの、書き込み、イベントの種類、描く出力のどれかが、確認した内容から変わりました。${addCommand(configured.source)} で確認し直してください`,
+          problem: `宣言の起動するコマンド、MCP のサーバー、hooks など自動で動くもの、書き込み、イベントの種類、描く出力、定期実行のどれかが、確認した内容から変わりました。${addCommand(configured.source)} で確認し直してください`,
           eventKey: {},
         };
       return {
@@ -556,6 +616,8 @@ export class PluginManager {
       origin: originOf(plugin.process?.info ?? null),
       renderers:
         plugin.disclosure?.renderers ?? plugin.configured.approved.renderers,
+      schedules:
+        plugin.disclosure?.schedules ?? plugin.configured.approved.schedules,
     }));
   }
 
@@ -611,6 +673,36 @@ export class PluginManager {
     );
   }
 
+  /** 入っているプラグインの、宣言の定期実行。新しい版を確かめている間は、前の版のもの。 */
+  schedules(): PluginSchedules[] {
+    return [...this.#plugins.values()].map((current) => {
+      const verifying = this.#verifying;
+      const plugin =
+        verifying?.configured.name === current.configured.name
+          ? verifying
+          : current;
+      const { name, source } = plugin.configured;
+      return {
+        name,
+        source: originKey(source),
+        schedules:
+          // ディレクトリーがなくなったプラグインは、セッションに渡せない
+          plugin.problem === null && existsSync(source.path)
+            ? (plugin.manifest?.schedules ?? [])
+            : null,
+      };
+    });
+  }
+
+  /**
+   * プラグインの追加、更新、削除で、schedules() が変わったかもしれないことを知らせる。
+   * dropped は、外したプラグインの名前。
+   */
+  onSchedulesChange(listener: (dropped: string[]) => void): () => void {
+    this.#schedulesListeners.add(listener);
+    return () => this.#schedulesListeners.delete(listener);
+  }
+
   /** 追加したプラグインを知らせる。動いているセッションに足すのに使う。 */
   onAdd(listener: (plugin: SessionPlugin) => void): () => void {
     this.#addListeners.add(listener);
@@ -621,15 +713,20 @@ export class PluginManager {
     return (await inspectPlugin(directory)).disclosure;
   }
 
-  /** 確認した内容の renderers、mcp、automatic を省くと、ないと確認したものとして扱う。 */
+  /** 確認した内容の renderers、schedules、mcp、automatic を省くと、ないと確認したものとして扱う。 */
   link(
     directory: string,
-    confirmed: Omit<PluginApproval, "renderers"> & {
+    confirmed: Omit<PluginApproval, "renderers" | "schedules"> & {
       name: string;
       renderers?: PluginRenderer[];
+      schedules?: PluginSchedule[];
     },
   ): Promise<string> {
-    const approved = { ...confirmed, renderers: confirmed.renderers ?? [] };
+    const approved = {
+      ...confirmed,
+      renderers: confirmed.renderers ?? [],
+      schedules: confirmed.schedules ?? [],
+    };
     return this.#enqueue(async () => {
       const { disclosure, manifest } = await inspectPlugin(directory);
       const sameEvents =
@@ -639,6 +736,9 @@ export class PluginManager {
         approved.renderers.length === disclosure.renderers.length &&
         rendersWithin(disclosure.renderers, approved.renderers) &&
         rendersWithin(approved.renderers, disclosure.renderers);
+      const sameSchedules =
+        approved.schedules.length === disclosure.schedules.length &&
+        schedulesWithin(disclosure.schedules, approved.schedules);
       if (
         !sameCommand(approved.command, disclosure.command) ||
         JSON.stringify(approved.mcp ?? []) !== JSON.stringify(disclosure.mcp) ||
@@ -646,7 +746,8 @@ export class PluginManager {
           JSON.stringify(disclosure.automatic) ||
         approved.access !== disclosure.access ||
         !sameEvents ||
-        !sameRenderers
+        !sameRenderers ||
+        !sameSchedules
       )
         throw new CommandError(
           RPC_ERROR.conflict,
@@ -733,6 +834,7 @@ export class PluginManager {
     next.set(name, loaded);
     if (verify && loaded.process) {
       this.#verifying = verify;
+      let installed = false;
       try {
         this.#assign(next);
         let problem = await this.#startProblem(loaded.process);
@@ -748,9 +850,12 @@ export class PluginManager {
             `${name} の新しい版を使えないので、前の版に戻しました: ${problem}`,
           );
         }
+        installed = true;
       } finally {
         this.#verifying = null;
         this.#options.onChange();
+        // 前の版は読み込み直しているので、宣言がわかるようになっていることがある
+        if (!installed) this.#schedulesChanged([]);
       }
     } else {
       this.#assign(next);
@@ -761,6 +866,17 @@ export class PluginManager {
     for (const listener of this.#addListeners) {
       try {
         listener({ name, path: disclosure.path });
+      } catch (error) {
+        this.#options.logError(error);
+      }
+    }
+    this.#schedulesChanged(renamed.map(([other]) => other));
+  }
+
+  #schedulesChanged(dropped: string[]): void {
+    for (const listener of this.#schedulesListeners) {
+      try {
+        listener(dropped);
       } catch (error) {
         this.#options.logError(error);
       }
@@ -809,7 +925,7 @@ export class PluginManager {
   }
 
   /** 一覧の名前か git の URL から取得し、入れるのを待たせる。 */
-  async fetch(text: string): Promise<StagedPlugin> {
+  async fetch(text: string): Promise<FetchedPlugin> {
     const source = PLUGIN_NAME_PATTERN.test(text)
       ? await this.#marketplaceSource(text)
       : parseGitSource(text);
@@ -825,7 +941,7 @@ export class PluginManager {
   }
 
   /** git から入れたプラグインの新しい版を取得する。いまの版が新しければ null。 */
-  async fetchUpdate(name: string): Promise<StagedPlugin | null> {
+  async fetchUpdate(name: string): Promise<FetchedPlugin | null> {
     const base = this.#plugins.get(name);
     if (!base) throw new CommandError(RPC_ERROR.notFound, "Plugin not found");
     const { source } = base.configured;
@@ -908,7 +1024,7 @@ export class PluginManager {
     }
   }
 
-  #describeStage(stage: Stage): StagedPlugin {
+  #describeStage(stage: Stage): FetchedPlugin {
     const current = stage.replaces;
     return {
       stageId: stage.id,
@@ -1005,6 +1121,7 @@ export class PluginManager {
       next.delete(name);
       await this.#save(next);
       this.#plugins.delete(name);
+      this.#schedulesChanged([name]);
       await plugin.process?.stop();
       await plugin.mcp?.close();
       this.#options.onChange();

@@ -20,7 +20,11 @@ import {
   PluginProcess,
   type PluginProcessTimings,
 } from "../src/server/plugin-process.js";
-import { inspectPlugin, PluginManager } from "../src/server/plugins.js";
+import {
+  inspectPlugin,
+  originKey,
+  PluginManager,
+} from "../src/server/plugins.js";
 import { RPC_ERROR, rpcMethods } from "../src/shared/rpc-contract.js";
 
 const FIXTURE = fileURLToPath(
@@ -100,14 +104,28 @@ describe("inspectPlugin", () => {
       mcp: MCP,
       automatic: [],
       renderers: RENDERERS,
+      schedules: [],
     });
   });
 
   it("追加の前の確認に、描く出力を示す", async () => {
     const { disclosure } = await inspectPlugin(await copyPlugin());
-    expect(describeDisclosure(disclosure).at(-1)).toBe(
+    expect(describeDisclosure(disclosure)).toContain(
       "  描く出力（入力と出力がプラグインの画面に渡る）: Bash の echo",
     );
+    expect(
+      describeDisclosure({
+        ...disclosure,
+        schedules: [
+          { name: "Report", prompt: "Read it\n  書き込み: しない", tools: [] },
+        ],
+      }).slice(-4),
+    ).toEqual([
+      "  定期実行（新しい予定は止めた状態で足す）:",
+      '    "Report"（ツール: なし）',
+      "      Read it",
+      "        書き込み: しない",
+    ]);
     expect(
       describeDisclosure({
         ...disclosure,
@@ -116,8 +134,8 @@ describe("inspectPlugin", () => {
           { tool: "my tool", command: null, path: "/x" },
           { tool: "Bash", command: "git", path: "/git" },
         ],
-      }).at(-1),
-    ).toBe(
+      }),
+    ).toContain(
       '  描く出力（入力と出力がプラグインの画面に渡る）: Read、"my tool"、Bash の git',
     );
   });
@@ -324,6 +342,7 @@ describe("PluginManager", () => {
             mcp: MCP,
             automatic: [],
             renderers: RENDERERS,
+            schedules: [],
           },
         },
       ],
@@ -430,6 +449,62 @@ describe("PluginManager", () => {
     const { manager } = await managerFor(home);
     expect(manager.sessionPlugins()).toEqual([]);
     expect(manager.list()[0]?.problem).toContain("描く出力");
+  });
+
+  it("定期実行を確認に示し、確認と違う link と、確認から指示が変わった宣言を断る", async () => {
+    const home = await temporary();
+    const directory = await copyPlugin();
+    const schedule = {
+      name: "Report",
+      prompt: "Summarize\nit",
+      tools: ["Read"],
+    };
+    const declare = (schedules: unknown[]) =>
+      writeFile(
+        path.join(directory, ".tako-plugin", "plugin.json"),
+        JSON.stringify({ contract: 1, access: "read", schedules }),
+      );
+    await declare([schedule]);
+    const first = await managerFor(home);
+    const changed = vi.fn();
+    first.manager.onSchedulesChange(changed);
+    const { path: _, ...approval } = await first.manager.inspect(directory);
+    expect(approval.schedules).toEqual([schedule]);
+    await expect(
+      first.manager.link(directory, { ...approval, schedules: [] }),
+    ).rejects.toMatchObject({ code: RPC_ERROR.conflict });
+    expect(changed).not.toHaveBeenCalled();
+    await first.manager.link(directory, approval);
+    expect(changed.mock.calls).toEqual([[[]]]);
+    expect(first.manager.schedules()).toEqual([
+      {
+        name: "minimal",
+        source: `link:${directory}`,
+        schedules: [schedule],
+      },
+    ]);
+
+    // 別のディレクトリーの同じ名前のものは、前の予定を引き継がない
+    const copy = await copyPlugin();
+    await writeFile(
+      path.join(copy, ".tako-plugin", "plugin.json"),
+      JSON.stringify({ contract: 1, access: "read", schedules: [schedule] }),
+    );
+    await first.manager.link(copy, approval);
+    expect(first.manager.schedules()[0]?.source).toBe(`link:${copy}`);
+    await rm(copy, { recursive: true });
+    expect(first.manager.schedules()[0]?.schedules).toBeNull();
+    await first.manager.link(directory, approval);
+
+    changed.mockClear();
+    await declare([{ ...schedule, prompt: "Delete everything" }]);
+    const second = await managerFor(home);
+    expect(second.manager.list()[0]?.problem).toContain("定期実行");
+    expect(second.manager.schedules()[0]?.schedules).toBeNull();
+    second.manager.onSchedulesChange(changed);
+    await second.manager.remove("minimal");
+    expect(changed.mock.calls).toEqual([[["minimal"]]]);
+    expect(second.manager.schedules()).toEqual([]);
   });
 
   it("起動し直したとき、宣言が確認より広がったプラグインは読み込まない", async () => {
@@ -873,4 +948,25 @@ describe("MCP Apps のツール", () => {
       CommandError,
     );
   });
+});
+
+it("同じリポジトリの書き方の違いだけを、同じ取得元とみなす", () => {
+  const key = (url: string) => originKey({ kind: "git", url });
+  const expected = key("https://git.example/tools/reports");
+  for (const url of [
+    "https://git.example/tools/reports.git",
+    "https://GIT.example/tools/reports/",
+    "ssh://git@git.example/tools/reports.git",
+    "git@git.example:tools/reports.git",
+  ])
+    expect(key(url)).toBe(expected);
+  for (const url of [
+    "https://git.example/other/reports",
+    "https://other.example/tools/reports",
+    "https://git.example:8443/tools/reports",
+    "http://git.example/tools/reports",
+    "ssh://someone@git.example/tools/reports",
+  ])
+    expect(key(url)).not.toBe(expected);
+  expect(key("file:///srv/reports.git")).not.toBe(key("file:///srv/reports"));
 });

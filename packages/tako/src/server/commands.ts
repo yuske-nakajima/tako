@@ -10,11 +10,12 @@ import {
   type RpcParams,
   type RpcResult,
   rpcMethods,
+  type StagedPlugin,
 } from "../shared/rpc-contract.js";
 import type { AgentSdk } from "./agent.js";
 import { CommandError } from "./command-error.js";
 import type { PluginEventHub } from "./plugin-events.js";
-import type { PluginManager } from "./plugins.js";
+import { originKey, type PluginManager } from "./plugins.js";
 import type { PointingHub } from "./pointing.js";
 import type { ScheduleManager } from "./schedules.js";
 import { DEFAULT_SETTING_SOURCES, type SessionManager } from "./sessions.js";
@@ -85,6 +86,15 @@ export function createCommands(context: CommandContext): Commands {
     if (given.length !== expected.length || !timingSafeEqual(given, expected))
       throw new CommandError(RPC_ERROR.unauthorized, "Invalid page token");
   };
+  const withEnabledSchedules = (
+    staged: Omit<StagedPlugin, "enabledSchedules">,
+  ): StagedPlugin => ({
+    ...staged,
+    enabledSchedules: schedules.enabledNames(
+      staged.disclosure.name,
+      originKey(staged.source),
+    ),
+  });
   const handlers: Handlers = {
     "server.health": () => ({
       name: "tako",
@@ -225,14 +235,25 @@ export function createCommands(context: CommandContext): Commands {
       runId: await schedules.runNow(scheduleId),
     }),
     "plugin.list": () => ({ plugins: plugins.list() }),
-    "plugin.inspect": ({ path }) => plugins.inspect(path),
+    "plugin.inspect": async ({ path }) => {
+      const disclosure = await plugins.inspect(path);
+      return {
+        ...disclosure,
+        enabledSchedules: schedules.enabledNames(
+          disclosure.name,
+          originKey({ kind: "link", path: disclosure.path }),
+        ),
+      };
+    },
     "plugin.link": async ({ path, approved }) => ({
       name: await plugins.link(path, approved),
     }),
-    "plugin.fetch": ({ source }) => plugins.fetch(source),
-    "plugin.fetchUpdate": async ({ name }) => ({
-      staged: await plugins.fetchUpdate(name),
-    }),
+    "plugin.fetch": async ({ source }) =>
+      withEnabledSchedules(await plugins.fetch(source)),
+    "plugin.fetchUpdate": async ({ name }) => {
+      const staged = await plugins.fetchUpdate(name);
+      return { staged: staged && withEnabledSchedules(staged) };
+    },
     "plugin.install": async ({ stageId, confirmed }) => ({
       name: await plugins.install(stageId, confirmed),
     }),

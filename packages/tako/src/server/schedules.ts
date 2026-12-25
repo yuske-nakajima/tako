@@ -14,6 +14,7 @@ import {
   scheduleSchema,
 } from "../shared/rpc-contract.js";
 import { CommandError } from "./command-error.js";
+import type { PluginSchedules } from "./plugins.js";
 import { nextRunAfter } from "./schedule-time.js";
 import { writeJsonFile } from "./session-store.js";
 import {
@@ -28,6 +29,7 @@ export const SCHEDULE_RUN_LIMIT = 20;
 export const SCHEDULE_RESULT_LIMIT = 4_000;
 /** 予定の時刻と、動いている回の様子を確かめる間隔。 */
 const TICK_MS = 30_000;
+const PLUGIN_NOT_LOADED = "The plugin of this schedule is not loaded";
 
 /** 定期実行が使う、セッションの管理の機能。 */
 export interface ScheduleSessions {
@@ -56,6 +58,11 @@ export interface ScheduleManagerOptions {
   sessions: ScheduleSessions;
   publish: (event: ServerEvent) => void;
   logError: (error: unknown) => void;
+  /** problem は、入っているが、読み込めないか取得元が違う。 */
+  pluginState: (
+    name: string,
+    source: string | null,
+  ) => "loaded" | "problem" | "missing";
   now?: () => Date;
 }
 
@@ -359,6 +366,7 @@ export class ScheduleManager {
       ...fields,
       permissionMode: fields.permissionMode ?? null,
       plugin,
+      pluginSource: null,
       nextRunAt: this.#nextRunAt(fields.frequency, fields.enabled),
       runs: [],
     };
@@ -376,8 +384,22 @@ export class ScheduleManager {
     fields: Partial<ScheduleFields>,
   ): Promise<void> {
     const current = this.#get(scheduleId);
+    if (
+      current.plugin !== null &&
+      (fields.name !== undefined ||
+        fields.prompt !== undefined ||
+        fields.tools !== undefined)
+    )
+      throw new CommandError(
+        RPC_ERROR.conflict,
+        "The name, prompt, and tools of this schedule come from its plugin",
+      );
     const next = { ...current, ...fields };
-    if (fields.frequency !== undefined || fields.enabled !== undefined)
+    // 頻度も有効かどうかも同じなら、次の時刻を数え直さない
+    if (
+      JSON.stringify(next.frequency) !== JSON.stringify(current.frequency) ||
+      next.enabled !== current.enabled
+    )
       next.nextRunAt = this.#nextRunAt(next.frequency, next.enabled);
     this.#schedules.set(scheduleId, next);
     await this.#changed();
@@ -385,8 +407,17 @@ export class ScheduleManager {
 
   /** 動いている回のセッションは閉じない。利用者が一覧から続けられる。 */
   async delete(scheduleId: string): Promise<void> {
-    for (const run of this.#get(scheduleId).runs) this.#launches.delete(run.id);
-    this.#schedules.delete(scheduleId);
+    const schedule = this.#get(scheduleId);
+    if (
+      schedule.plugin !== null &&
+      this.#options.pluginState(schedule.plugin, schedule.pluginSource) !==
+        "missing"
+    )
+      throw new CommandError(
+        RPC_ERROR.conflict,
+        "This schedule goes away when you remove its plugin",
+      );
+    this.#forget(schedule);
     await this.#changed();
   }
 
@@ -398,58 +429,127 @@ export class ScheduleManager {
         RPC_ERROR.conflict,
         "The previous run has not finished",
       );
+    if (!this.#loaded(schedule))
+      throw new CommandError(RPC_ERROR.conflict, PLUGIN_NOT_LOADED);
     const run = await this.#run(schedule);
     await this.#changed();
     return run.id;
   }
 
   /**
-   * プラグインの宣言の予定を登録する。宣言は頻度と cwd を持たないので、渡した既定で、
-   * 止めた状態で登録する。同じプラグインの同じ名前の予定は、内容だけを書き換える。
+   * プラグインの予定を、宣言にそろえる。宣言は頻度と cwd を持たないので、渡した既定で、
+   * 止めた状態で登録する。同じプラグインの同じ名前の予定は、指示とツールだけを書き換える。
+   * 取得元が違えば、別の作者の指示が有効のまま動かないよう、止めた状態で登録し直す。
+   * 宣言から消えた予定と、一覧にないプラグインの予定は消す。読み込めないプラグインの予定は残す。
    */
-  async registerPluginSchedules(
-    plugin: string,
-    declared: PluginSchedule[],
-    defaults: { cwd: string; frequency: Frequency },
+  async syncPlugins(
+    plugins: readonly PluginSchedules[],
+    {
+      keepMissing,
+      dropped = [],
+      ...defaults
+    }: {
+      cwd: string;
+      frequency: Frequency;
+      /** 一覧にないプラグインの予定を残す。 */
+      keepMissing: boolean;
+      /** 外したプラグイン。keepMissing でも予定を消す。 */
+      dropped?: readonly string[];
+    },
   ): Promise<void> {
-    for (const declaredItem of declared) {
-      const parsed = pluginItemSchema.safeParse(declaredItem);
-      if (!parsed.success) {
-        this.#options.logError(
-          new Error(
-            `${plugin} の定期実行の宣言 ${JSON.stringify(declaredItem.name)} は形が違うので登録しません`,
-          ),
-        );
-        continue;
-      }
-      const item = parsed.data;
-      const existing = [...this.#schedules.values()].find(
-        (schedule) => schedule.plugin === plugin && schedule.name === item.name,
-      );
-      if (existing)
-        this.#schedules.set(existing.id, {
-          ...existing,
-          prompt: item.prompt,
-          tools: item.tools,
-        });
-      else {
-        const id = randomUUID();
-        this.#schedules.set(id, {
-          id,
-          name: item.name,
-          prompt: item.prompt,
-          tools: item.tools,
-          cwd: defaults.cwd,
-          frequency: defaults.frequency,
-          enabled: false,
-          permissionMode: null,
-          plugin,
-          nextRunAt: null,
-          runs: [],
-        });
-      }
+    let changed = false;
+    const declared = new Map(
+      plugins.map(({ name, source, schedules }) => [
+        name,
+        { source, items: schedules && this.#declaredItems(name, schedules) },
+      ]),
+    );
+    for (const schedule of [...this.#schedules.values()]) {
+      if (schedule.plugin === null) continue;
+      const found = declared.get(schedule.plugin);
+      const keep =
+        !dropped.includes(schedule.plugin) &&
+        (found === undefined
+          ? keepMissing
+          : found.items === null ||
+            (found.source === schedule.pluginSource &&
+              found.items.some(({ name }) => name === schedule.name)));
+      if (keep) continue;
+      this.#forget(schedule);
+      changed = true;
     }
-    await this.#changed();
+    for (const [plugin, { source, items }] of declared)
+      for (const item of items ?? []) {
+        const existing = [...this.#schedules.values()].find(
+          (schedule) =>
+            schedule.plugin === plugin && schedule.name === item.name,
+        );
+        if (existing) {
+          if (
+            existing.prompt === item.prompt &&
+            JSON.stringify(existing.tools) === JSON.stringify(item.tools)
+          )
+            continue;
+          this.#schedules.set(existing.id, {
+            ...existing,
+            prompt: item.prompt,
+            tools: item.tools,
+          });
+        } else {
+          const id = randomUUID();
+          this.#schedules.set(id, {
+            id,
+            ...item,
+            ...defaults,
+            enabled: false,
+            permissionMode: null,
+            plugin,
+            pluginSource: source,
+            nextRunAt: null,
+            runs: [],
+          });
+        }
+        changed = true;
+      }
+    if (changed) await this.#changed();
+  }
+
+  #declaredItems(plugin: string, schedules: PluginSchedule[]) {
+    return schedules.flatMap((declared) => {
+      const parsed = pluginItemSchema.safeParse(declared);
+      if (parsed.success) return [parsed.data];
+      this.#options.logError(
+        new Error(
+          `${plugin} の定期実行の宣言 ${JSON.stringify(declared.name)} は形が違うので登録しません`,
+        ),
+      );
+      return [];
+    });
+  }
+
+  /** 同じ取得元のプラグインを入れても、有効のまま残る予定の名前。 */
+  enabledNames(plugin: string, source: string): string[] {
+    return [...this.#schedules.values()]
+      .filter(
+        (schedule) =>
+          schedule.plugin === plugin &&
+          schedule.pluginSource === source &&
+          schedule.enabled,
+      )
+      .map(({ name }) => name);
+  }
+
+  #forget(schedule: Schedule): void {
+    for (const run of schedule.runs) this.#launches.delete(run.id);
+    this.#schedules.delete(schedule.id);
+  }
+
+  /** 予定のプラグインを読み込めているか。利用者の予定は、いつも動かせる。 */
+  #loaded({ plugin, pluginSource }: Schedule): boolean {
+    return (
+      plugin === null ||
+      this.#options.pluginState(plugin, pluginSource) === "loaded"
+    );
   }
 
   /** 予定の時刻が来た予定を動かし、動いている回の様子を記録する。 */
@@ -475,14 +575,19 @@ export class ScheduleManager {
           now,
         ).toISOString();
         changed = true;
-        if (schedule.runs.some(isActive))
+        const skipped = schedule.runs.some(isActive)
+          ? "The previous run has not finished"
+          : this.#loaded(schedule)
+            ? null
+            : PLUGIN_NOT_LOADED;
+        if (skipped !== null)
           this.#record(schedule, {
             id: randomUUID(),
             startedAt: now.toISOString(),
             status: "skipped",
             sessionId: null,
             result: null,
-            reason: "The previous run has not finished",
+            reason: skipped,
           });
         else await this.#run(schedule);
       }
@@ -494,7 +599,11 @@ export class ScheduleManager {
 
   /** 古い回から消す。動いている回は追い続けるため消さない。 */
   #record(schedule: Schedule, run: ScheduleRun): void {
-    const runs = [run, ...schedule.runs];
+    const [latest, ...earlier] = schedule.runs;
+    // 読み込めないまま続けて飛ばした回は 1 つにまとめ、終わった回の結果を押し出さない
+    const repeated =
+      run.reason === PLUGIN_NOT_LOADED && latest?.reason === run.reason;
+    const runs = [run, ...(repeated ? earlier : schedule.runs)];
     while (runs.length > SCHEDULE_RUN_LIMIT) {
       const oldest = runs.findLastIndex((item) => !isActive(item));
       if (oldest < 0) break;

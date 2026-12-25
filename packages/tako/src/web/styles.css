@@ -1234,13 +1234,25 @@ pre {
   gap: var(--tako-space-sm);
 }
 
-/* 長い URL に押されて、ボタンが折り返さないようにする */
+/* 長い URL やパスに押されて、ボタンが折り返さないようにする */
+.schedule-head .actions,
 .schedule-head .plugin-actions {
   flex-shrink: 0;
 }
 
+.schedule-form .actions span {
+  white-space: nowrap;
+}
+
 .plugin-source,
 .plugin-facts dd {
+  overflow-wrap: anywhere;
+}
+
+/* 長い指示の続きが隠れたまま、確認されないようにする */
+.plugin-facts pre,
+.schedule-item pre {
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 

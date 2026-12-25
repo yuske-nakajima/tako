@@ -241,7 +241,7 @@ export const scheduleRunSchema = z.object({
   startedAt: z.string(),
   /**
    * running は動いている。waiting は許可の確認を待っている。
-   * skipped は前の回が終わっていないので動かさなかった。
+   * skipped は、前の回が終わっていないか、予定のプラグインを読み込めないので動かさなかった。
    */
   status: z.enum(["running", "waiting", "done", "failed", "skipped"]),
   /** 動かしたセッション。飛ばした回は null。 */
@@ -270,6 +270,8 @@ export const scheduleSchema = z.object({
   ...scheduleFields,
   /** プラグインの宣言から登録したもの。 */
   plugin: z.string().nullable(),
+  /** 登録したプラグインの取得元。同じ名前の別のプラグインに、予定を引き継がないために持つ。 */
+  pluginSource: z.string().nullable().default(null),
   /** 次に動かす時刻。止めている間は null。 */
   nextRunAt: z.string().nullable(),
   /** 新しい順。 */
@@ -397,6 +399,13 @@ export const pluginRendererSchema = z.object({
 });
 export type PluginRenderer = z.infer<typeof pluginRendererSchema>;
 
+/** 宣言の schedules の 1 つ。 */
+export const pluginScheduleSchema = z.object({
+  name: z.string(),
+  prompt: z.string(),
+  tools: z.array(z.string()),
+});
+
 /** 追加の前に利用者へ示す、プラグインが行うこと。 */
 export const pluginDisclosureSchema = z.object({
   name: z.string(),
@@ -412,8 +421,13 @@ export const pluginDisclosureSchema = z.object({
   events: z.array(pluginEventKindSchema),
   /** 出力を描くツールとコマンド。当てはまった出力は、プラグインの画面に渡る。返さない版のサーバーには空とみなす。 */
   renderers: z.array(pluginRendererSchema).default([]),
+  /** 止めた状態で登録する定期実行。返さない版のサーバーには空とみなす。 */
+  schedules: z.array(pluginScheduleSchema).default([]),
 });
 export type PluginDisclosure = z.infer<typeof pluginDisclosureSchema>;
+
+/** 有効にしてあり、入れたあとも有効のまま、示した指示とツールで動く予定の名前。 */
+const enabledSchedulesSchema = z.array(z.string()).default([]);
 
 /** git から取得したプラグインの取得元と版。 */
 export const pluginGitSourceSchema = z.object({
@@ -448,6 +462,7 @@ export const stagedPluginSchema = z.object({
     .nullable(),
   /** 入れる前に利用者の確認が要る。更新で、確認した内容から広がらないときだけ false。 */
   confirm: z.boolean(),
+  enabledSchedules: enabledSchedulesSchema,
 });
 export type StagedPlugin = z.infer<typeof stagedPluginSchema>;
 
@@ -693,6 +708,7 @@ export const rpcMethods = {
     params: z.strictObject(scheduleFields),
     result: z.object({ scheduleId: z.string() }),
   },
+  /** プラグインの予定では、名前、指示、ツールを変えられず conflict。 */
   "schedule.update": {
     params: z.strictObject({
       scheduleId: z.string().min(1),
@@ -700,11 +716,12 @@ export const rpcMethods = {
     }),
     result: ok,
   },
+  /** 入っているプラグインの予定は、プラグインを外すと消えるので conflict。 */
   "schedule.delete": {
     params: z.strictObject({ scheduleId: z.string().min(1) }),
     result: ok,
   },
-  /** 予定の時刻を待たずに 1 回動かす。前の回が終わっていなければ conflict。 */
+  /** 予定の時刻を待たずに 1 回動かす。前の回が終わっていないか、予定のプラグインを読み込めなければ conflict。 */
   "schedule.run": {
     params: z.strictObject({ scheduleId: z.string().min(1) }),
     result: z.object({ runId: z.string() }),
@@ -716,7 +733,9 @@ export const rpcMethods = {
   /** 追加する前に、プラグインが行うことを読む。宣言が誤っていれば invalidParams。 */
   "plugin.inspect": {
     params: z.strictObject({ path: z.string().min(1) }),
-    result: pluginDisclosureSchema,
+    result: pluginDisclosureSchema.extend({
+      enabledSchedules: enabledSchedulesSchema,
+    }),
   },
   /**
    * 手元のディレクトリーのプラグインを追加する。同じ名前は置き換える。
@@ -733,6 +752,7 @@ export const rpcMethods = {
         access: z.enum(["read", "write"]),
         events: z.array(pluginEventKindSchema),
         renderers: z.array(pluginRendererSchema).default([]),
+        schedules: z.array(pluginScheduleSchema).default([]),
       }),
     }),
     result: z.object({ name: z.string() }),

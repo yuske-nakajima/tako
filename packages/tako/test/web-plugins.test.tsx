@@ -66,8 +66,14 @@ describe("プラグインの画面", () => {
     expect(paramsOf("plugin.fetch")).toEqual([
       { source: "https://git.example/tools/charts.git" },
     ]);
-    for (const text of ["npm ci, npm run build", "node dist/server.mjs"])
+    for (const text of [
+      "npm ci, npm run build",
+      "node dist/server.mjs",
+      '"Morning chart" · Tools: Bash, Read',
+      "Draw a chart of yesterday's commits.",
+    ])
       expect(confirm.textContent).toContain(text);
+    expect(confirm.textContent).not.toContain("Turned on.");
     expect(paramsOf("plugin.install")).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     await screen.findByText("Added charts.");
@@ -89,8 +95,17 @@ describe("プラグインの画面", () => {
   });
 
   it("絶対パスは、手元のディレクトリーとして追加する", async () => {
-    const { name, path, command, mcp, automatic, access, events, renderers } =
-      samplePlugin();
+    const {
+      name,
+      path,
+      command,
+      mcp,
+      automatic,
+      access,
+      events,
+      renderers,
+      schedules,
+    } = samplePlugin();
     const approved = {
       name,
       command,
@@ -99,9 +114,10 @@ describe("プラグインの画面", () => {
       access,
       events,
       renderers,
+      schedules,
     };
     open({
-      "plugin.inspect": () => ({ ...approved, path }),
+      "plugin.inspect": () => ({ ...approved, path, enabledSchedules: [] }),
       "plugin.link": () => ({ name }),
     });
     await submit(path);
@@ -128,6 +144,8 @@ describe("プラグインの画面", () => {
     fireEvent.click(screen.getByRole("button", { name: "Update charts" }));
     await screen.findByText("Update charts?");
     expect(screen.getByText("v1.2.0 → v1.3.0")).toBeDefined();
+    // 有効な予定が、新しい指示で動き続けることを示す
+    expect(screen.getByText(/^Turned on\./)).toBeDefined();
     expect(paramsOf("plugin.install")).toHaveLength(1);
     // 手元のディレクトリーのプラグインは更新できない
     expect(screen.queryByRole("button", { name: "Update notes" })).toBeNull();
