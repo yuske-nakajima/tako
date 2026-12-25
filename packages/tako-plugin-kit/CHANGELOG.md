@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.0](https://github.com/yuske-nakajima/tako/compare/tako-plugin-kit-v0.5.0...tako-plugin-kit-v0.6.0) (2026-12-25)
+
+
+### Features
+
+* **kit:** プラグインの検査コマンドを追加する ([#42](https://github.com/yuske-nakajima/tako/issues/42)) ([37d4731](https://github.com/yuske-nakajima/tako/commit/37d4731eb4a15ddaa420bd43da88c3d3e40a4c73))
+* **tako:** プラグインの定期実行を登録する ([#39](https://github.com/yuske-nakajima/tako/issues/39)) ([d09a83b](https://github.com/yuske-nakajima/tako/commit/d09a83ba615e1bc6ab653e04fc94d8e56ed9938c))
+
+
+### Bug Fixes
+
+* **tako:** プラグインの予定を場所なしで登録する ([#41](https://github.com/yuske-nakajima/tako/issues/41)) ([bd0f42b](https://github.com/yuske-nakajima/tako/commit/bd0f42b4127ef66d2ee0c73f85aea0c4c0d766aa))
+
 ## [0.5.0](https://github.com/yuske-nakajima/tako/compare/tako-plugin-kit-v0.4.0...tako-plugin-kit-v0.5.0) (2026-12-24)
 
 
