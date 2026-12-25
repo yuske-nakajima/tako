@@ -778,9 +778,11 @@ describe("更新", () => {
   });
 
   it("イベントの記録を、確かめている間と、戻したあとと、同じ種類の更新で引き継ぐ", async () => {
+    const schedules = [{ name: "Report", prompt: "Summarize", tools: [] }];
     await write(".tako-plugin/plugin.json", {
       ...MANIFEST,
       events: ["session"],
+      schedules,
     });
     release("v1.0.0");
     const manager = await installed();
@@ -788,13 +790,20 @@ describe("更新", () => {
     const { path: oldPath } = summary(manager);
     const good = await readFile(path.join(repository, "server.mjs"), "utf8");
     await write("server.mjs", "setTimeout(() => process.exit(1), 200);\n");
+    await write(".tako-plugin/plugin.json", {
+      ...MANIFEST,
+      events: ["session"],
+    });
     release("v1.1.0");
     const broken = await manager.fetchUpdate("minimal");
     const result = manager.install(broken?.stageId ?? "", false).catch(String);
     await waitFor(() => summary(manager).path !== oldPath);
     expect(manager.eventReceivers()[0]).toMatchObject({ server: null });
+    // 戻すかもしれない間は、前の版の予定を消さない
+    expect(manager.schedules()[0]?.schedules).toEqual(schedules);
     expect(manager.eventReceivers()[0]?.key).toBe(before?.key);
     expect(await result).toContain("前の版に戻しました");
+    expect(manager.schedules()[0]?.schedules).toEqual(schedules);
     expect(manager.eventReceivers()[0]?.key).toBe(before?.key);
 
     // 動き始めたら、設定に書く前でも読み直しを受け付ける

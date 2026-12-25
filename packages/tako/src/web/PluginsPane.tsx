@@ -10,7 +10,11 @@ import { useT } from "./i18n.js";
 
 /** 入れる前に確認を待っているプラグイン。 */
 export type PendingPlugin =
-  | { kind: "link"; disclosure: PluginDisclosure }
+  | {
+      kind: "link";
+      disclosure: PluginDisclosure;
+      enabledSchedules: string[];
+    }
   | { kind: "staged"; staged: StagedPlugin; update: boolean };
 
 /** 手元のディレクトリーか。`/` か `~` で始まるものと、Windows のドライブ名で始まるもの。 */
@@ -52,6 +56,8 @@ export function PluginConfirm({
     renderers,
     schedules,
   } = disclosure;
+  const { enabledSchedules } =
+    pending.kind === "staged" ? pending.staged : pending;
   const none = t("pluginAdmin.none");
   const replaced = staged?.replaces;
   return (
@@ -131,6 +137,11 @@ export function PluginConfirm({
                           .join(", ") || none,
                     })}
                   </p>
+                  {enabledSchedules.includes(schedule.name) && (
+                    <p>
+                      <strong>{t("pluginAdmin.scheduleEnabled")}</strong>
+                    </p>
+                  )}
                   <pre>{schedule.prompt}</pre>
                 </div>
               ))}
@@ -271,8 +282,11 @@ export function PluginsPane({
     if (disabled || pending || !text) return;
     void run(t("pluginAdmin.fetching"), async () => {
       if (isLocalPath(text)) {
-        const disclosure = await rpcCall("plugin.inspect", { path: text });
-        setPending({ kind: "link", disclosure });
+        const { enabledSchedules, ...disclosure } = await rpcCall(
+          "plugin.inspect",
+          { path: text },
+        );
+        setPending({ kind: "link", disclosure, enabledSchedules });
       } else await ask(await rpcCall("plugin.fetch", { source: text }), false);
     });
   };

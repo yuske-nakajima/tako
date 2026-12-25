@@ -60,6 +60,8 @@ export const en = {
     "Output it draws (its view receives the input and output)",
   "pluginAdmin.schedules": "Scheduled runs (new ones start turned off)",
   "pluginAdmin.scheduleTools": "Tools: {tools}",
+  "pluginAdmin.scheduleEnabled":
+    "Turned on. It stays on and runs with this prompt and these tools.",
   "pluginAdmin.none": "None",
   "pluginAdmin.add": "Add",
   "pluginAdmin.update": "Update",

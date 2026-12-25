@@ -20,7 +20,11 @@ import {
   PluginProcess,
   type PluginProcessTimings,
 } from "../src/server/plugin-process.js";
-import { inspectPlugin, PluginManager } from "../src/server/plugins.js";
+import {
+  inspectPlugin,
+  originKey,
+  PluginManager,
+} from "../src/server/plugins.js";
 import { RPC_ERROR, rpcMethods } from "../src/shared/rpc-contract.js";
 
 const FIXTURE = fileURLToPath(
@@ -944,4 +948,25 @@ describe("MCP Apps のツール", () => {
       CommandError,
     );
   });
+});
+
+it("同じリポジトリの書き方の違いだけを、同じ取得元とみなす", () => {
+  const key = (url: string) => originKey({ kind: "git", url });
+  const expected = key("https://git.example/tools/reports");
+  for (const url of [
+    "https://git.example/tools/reports.git",
+    "https://GIT.example/tools/reports/",
+    "ssh://git@git.example/tools/reports.git",
+    "git@git.example:tools/reports.git",
+  ])
+    expect(key(url)).toBe(expected);
+  for (const url of [
+    "https://git.example/other/reports",
+    "https://other.example/tools/reports",
+    "https://git.example:8443/tools/reports",
+    "http://git.example/tools/reports",
+    "ssh://someone@git.example/tools/reports",
+  ])
+    expect(key(url)).not.toBe(expected);
+  expect(key("file:///srv/reports.git")).not.toBe(key("file:///srv/reports"));
 });

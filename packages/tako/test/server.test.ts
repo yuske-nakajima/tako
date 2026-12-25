@@ -696,6 +696,7 @@ describe("プラグインの操作", () => {
       automatic: [],
       renderers: [{ tool: "Bash", command: "echo", path: "/render" }],
       schedules: [],
+      enabledSchedules: [],
     });
     await rpcCall(
       "plugin.link",

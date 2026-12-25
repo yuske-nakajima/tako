@@ -199,7 +199,7 @@ export function sampleSchedules(): Schedule[] {
       frequency: { kind: "weekly", day: 5, time: "17:30" },
       enabled: false,
       plugin: "example-reports",
-      pluginSource: "git:https://git.example/tools/reports.git",
+      pluginSource: "git:git.example/tools/reports",
       nextRunAt: null,
       runs: [
         {
@@ -331,5 +331,6 @@ export function sampleStagedPlugin(update: boolean): StagedPlugin {
         }
       : null,
     confirm: true,
+    enabledSchedules: update ? ["Morning chart"] : [],
   };
 }

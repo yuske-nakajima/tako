@@ -62,6 +62,8 @@ export const ja: Dictionary = {
   "pluginAdmin.renderers": "描く出力（入力と出力がプラグインの画面に渡ります）",
   "pluginAdmin.schedules": "定期実行（新しい予定は止めた状態で足します）",
   "pluginAdmin.scheduleTools": "ツール: {tools}",
+  "pluginAdmin.scheduleEnabled":
+    "有効にしてあります。入れたあとも有効のまま、この指示とツールで動きます。",
   "pluginAdmin.none": "なし",
   "pluginAdmin.add": "追加",
   "pluginAdmin.update": "更新",

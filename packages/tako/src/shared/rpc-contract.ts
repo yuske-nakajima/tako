@@ -426,6 +426,9 @@ export const pluginDisclosureSchema = z.object({
 });
 export type PluginDisclosure = z.infer<typeof pluginDisclosureSchema>;
 
+/** 有効にしてあり、入れたあとも有効のまま、示した指示とツールで動く予定の名前。 */
+const enabledSchedulesSchema = z.array(z.string()).default([]);
+
 /** git から取得したプラグインの取得元と版。 */
 export const pluginGitSourceSchema = z.object({
   kind: z.literal("git"),
@@ -459,6 +462,7 @@ export const stagedPluginSchema = z.object({
     .nullable(),
   /** 入れる前に利用者の確認が要る。更新で、確認した内容から広がらないときだけ false。 */
   confirm: z.boolean(),
+  enabledSchedules: enabledSchedulesSchema,
 });
 export type StagedPlugin = z.infer<typeof stagedPluginSchema>;
 
@@ -729,7 +733,9 @@ export const rpcMethods = {
   /** 追加する前に、プラグインが行うことを読む。宣言が誤っていれば invalidParams。 */
   "plugin.inspect": {
     params: z.strictObject({ path: z.string().min(1) }),
-    result: pluginDisclosureSchema,
+    result: pluginDisclosureSchema.extend({
+      enabledSchedules: enabledSchedulesSchema,
+    }),
   },
   /**
    * 手元のディレクトリーのプラグインを追加する。同じ名前は置き換える。

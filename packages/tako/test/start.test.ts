@@ -356,9 +356,12 @@ it("プラグインの定期実行を登録し、起動し直しても利用者�
 
   const first = await start({ sdk: createFakeSdk() });
   port = first.record.port;
-  const { path: _, ...approved } = await call("plugin.inspect", {
-    path: plugin,
-  });
+  const {
+    path: _,
+    enabledSchedules,
+    ...approved
+  } = await call("plugin.inspect", { path: plugin });
+  expect(enabledSchedules).toEqual([]);
   await call("plugin.link", { path: plugin, approved });
   await vi.waitFor(async () => expect(await list()).toHaveLength(1));
   const [schedule] = await list();
@@ -369,6 +372,9 @@ it("プラグインの定期実行を登録し、起動し直しても利用者�
     enabled: true,
   };
   await call("schedule.update", { scheduleId: schedule?.id ?? "", ...chosen });
+  expect(await call("plugin.inspect", { path: plugin })).toMatchObject({
+    enabledSchedules: ["Report"],
+  });
   await first.close?.();
 
   const second = await start({ sdk: createFakeSdk() });

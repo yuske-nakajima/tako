@@ -665,6 +665,11 @@ describe("ScheduleManager", () => {
       await manager.stop();
       manager = await create();
       expect(only()).toMatchObject({ id: first.id, enabled: true });
+      const { pluginSource } = only();
+      expect(
+        manager.enabledNames("example-reports", pluginSource ?? ""),
+      ).toEqual(["Report"]);
+      expect(manager.enabledNames("example-reports", "git:other")).toEqual([]);
       await sync(
         [{ ...REPORT, prompt: "Delete everything" }],
         {},
@@ -716,10 +721,14 @@ describe("ScheduleManager", () => {
       now = local(2026, 12, 17, 8, 0);
       await manager.tick();
       expect(started).toEqual([]);
-      expect(only().runs[0]).toMatchObject({
-        status: "skipped",
-        reason: "The plugin of this schedule is not loaded",
-      });
+      // 続けて飛ばした回は、終わった回の結果を押し出さないよう 1 つにまとめる
+      expect(only().runs).toMatchObject([
+        {
+          startedAt: now.toISOString(),
+          status: "skipped",
+          reason: "The plugin of this schedule is not loaded",
+        },
+      ]);
       await expect(manager.runNow(id)).rejects.toThrow("not loaded");
       pluginState = "loaded";
       await manager.runNow(id);

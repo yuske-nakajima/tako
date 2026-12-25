@@ -527,6 +527,18 @@ export class ScheduleManager {
     });
   }
 
+  /** 同じ取得元のプラグインを入れても、有効のまま残る予定の名前。 */
+  enabledNames(plugin: string, source: string): string[] {
+    return [...this.#schedules.values()]
+      .filter(
+        (schedule) =>
+          schedule.plugin === plugin &&
+          schedule.pluginSource === source &&
+          schedule.enabled,
+      )
+      .map(({ name }) => name);
+  }
+
   #forget(schedule: Schedule): void {
     for (const run of schedule.runs) this.#launches.delete(run.id);
     this.#schedules.delete(schedule.id);
@@ -587,7 +599,11 @@ export class ScheduleManager {
 
   /** 古い回から消す。動いている回は追い続けるため消さない。 */
   #record(schedule: Schedule, run: ScheduleRun): void {
-    const runs = [run, ...schedule.runs];
+    const [latest, ...earlier] = schedule.runs;
+    // 読み込めないまま続けて飛ばした回は 1 つにまとめ、終わった回の結果を押し出さない
+    const repeated =
+      run.reason === PLUGIN_NOT_LOADED && latest?.reason === run.reason;
+    const runs = [run, ...(repeated ? earlier : schedule.runs)];
     while (runs.length > SCHEDULE_RUN_LIMIT) {
       const oldest = runs.findLastIndex((item) => !isActive(item));
       if (oldest < 0) break;
