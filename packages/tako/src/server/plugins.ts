@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   type PluginManifest,
   type PluginPointing,
+  type PluginSchedule,
   validateManifest,
 } from "@yuske-nakajima/tako-plugin-kit";
 import { PLUGIN_HOST } from "@yuske-nakajima/tako-plugin-kit/runtime";
@@ -83,6 +84,13 @@ export interface PluginPointingTarget {
   origin: string | null;
 }
 
+/** 宣言の定期実行を持つプラグイン。 */
+export interface PluginSchedules {
+  name: string;
+  /** 読み込めず、宣言がわからないときは null。 */
+  schedules: PluginSchedule[] | null;
+}
+
 /** セッションのイベントを受け取るプラグイン。 */
 export interface PluginEventReceiver {
   name: string;
@@ -146,8 +154,9 @@ function commandsWithin(
 
 /** 示した内容をそのまま確認したものとして残す。 */
 function approvalOf(disclosure: PluginDisclosure): PluginApproval {
-  const { command, mcp, automatic, access, events, renderers } = disclosure;
-  return { command, mcp, automatic, access, events, renderers };
+  const { command, mcp, automatic, access, events, renderers, schedules } =
+    disclosure;
+  return { command, mcp, automatic, access, events, renderers, schedules };
 }
 
 /** プラグインのサーバーは 127.0.0.1 だけで待ち受ける。 */
@@ -272,6 +281,11 @@ export async function inspectPlugin(
         command: command ?? null,
         path,
       })),
+      schedules: (manifest.schedules ?? []).map(({ name, prompt, tools }) => ({
+        name,
+        prompt,
+        tools,
+      })),
     },
   };
 }
@@ -293,6 +307,17 @@ function rendersWithin(
   return a.every((renderer) => known.has(rendererKey(renderer)));
 }
 
+/** a の schedules が、内容も含めて、すべて b にあるか。 */
+function schedulesWithin(
+  a: readonly PluginSchedule[],
+  b: readonly PluginSchedule[],
+): boolean {
+  const key = ({ name, prompt, tools }: PluginSchedule) =>
+    JSON.stringify([name, prompt, tools]);
+  const known = new Set(b.map(key));
+  return a.every((schedule) => known.has(key(schedule)));
+}
+
 /** 確認した内容が、宣言の内容を覆っているか。コマンドは同じでなければならない。 */
 function covers(
   approved: PluginApproval,
@@ -310,7 +335,8 @@ function covers(
     return false;
   return (
     disclosure.events.every((kind) => approved.events.includes(kind)) &&
-    rendersWithin(disclosure.renderers, approved.renderers)
+    rendersWithin(disclosure.renderers, approved.renderers) &&
+    schedulesWithin(disclosure.schedules, approved.schedules)
   );
 }
 
@@ -321,6 +347,7 @@ export class PluginManager {
   /** 変更を 1 つずつ流す。同時の link と remove で設定を書き負けない。 */
   #queue: Promise<unknown> = Promise.resolve();
   readonly #addListeners = new Set<(plugin: SessionPlugin) => void>();
+  readonly #schedulesListeners = new Set<() => void>();
   readonly #store: PluginStore;
   /** 入れるのを待っている、取得したプラグイン。 */
   readonly #stages = new Map<string, Stage>();
@@ -371,7 +398,7 @@ export class PluginManager {
           manifest: null,
           process: null,
           mcp: null,
-          problem: `宣言の起動するコマンド、MCP のサーバー、hooks など自動で動くもの、書き込み、イベントの種類、描く出力のどれかが、確認した内容から変わりました。${addCommand(configured.source)} で確認し直してください`,
+          problem: `宣言の起動するコマンド、MCP のサーバー、hooks など自動で動くもの、書き込み、イベントの種類、描く出力、定期実行のどれかが、確認した内容から変わりました。${addCommand(configured.source)} で確認し直してください`,
           eventKey: {},
         };
       return {
@@ -556,6 +583,8 @@ export class PluginManager {
       origin: originOf(plugin.process?.info ?? null),
       renderers:
         plugin.disclosure?.renderers ?? plugin.configured.approved.renderers,
+      schedules:
+        plugin.disclosure?.schedules ?? plugin.configured.approved.schedules,
     }));
   }
 
@@ -611,6 +640,21 @@ export class PluginManager {
     );
   }
 
+  /** 入っているプラグインの、宣言の定期実行。 */
+  schedules(): PluginSchedules[] {
+    return [...this.#plugins.values()].map((plugin) => ({
+      name: plugin.configured.name,
+      schedules:
+        plugin.problem === null ? (plugin.manifest?.schedules ?? []) : null,
+    }));
+  }
+
+  /** プラグインの追加、更新、削除で、schedules() が変わったかもしれないことを知らせる。 */
+  onSchedulesChange(listener: () => void): () => void {
+    this.#schedulesListeners.add(listener);
+    return () => this.#schedulesListeners.delete(listener);
+  }
+
   /** 追加したプラグインを知らせる。動いているセッションに足すのに使う。 */
   onAdd(listener: (plugin: SessionPlugin) => void): () => void {
     this.#addListeners.add(listener);
@@ -621,15 +665,20 @@ export class PluginManager {
     return (await inspectPlugin(directory)).disclosure;
   }
 
-  /** 確認した内容の renderers、mcp、automatic を省くと、ないと確認したものとして扱う。 */
+  /** 確認した内容の renderers、schedules、mcp、automatic を省くと、ないと確認したものとして扱う。 */
   link(
     directory: string,
-    confirmed: Omit<PluginApproval, "renderers"> & {
+    confirmed: Omit<PluginApproval, "renderers" | "schedules"> & {
       name: string;
       renderers?: PluginRenderer[];
+      schedules?: PluginSchedule[];
     },
   ): Promise<string> {
-    const approved = { ...confirmed, renderers: confirmed.renderers ?? [] };
+    const approved = {
+      ...confirmed,
+      renderers: confirmed.renderers ?? [],
+      schedules: confirmed.schedules ?? [],
+    };
     return this.#enqueue(async () => {
       const { disclosure, manifest } = await inspectPlugin(directory);
       const sameEvents =
@@ -639,6 +688,9 @@ export class PluginManager {
         approved.renderers.length === disclosure.renderers.length &&
         rendersWithin(disclosure.renderers, approved.renderers) &&
         rendersWithin(approved.renderers, disclosure.renderers);
+      const sameSchedules =
+        approved.schedules.length === disclosure.schedules.length &&
+        schedulesWithin(disclosure.schedules, approved.schedules);
       if (
         !sameCommand(approved.command, disclosure.command) ||
         JSON.stringify(approved.mcp ?? []) !== JSON.stringify(disclosure.mcp) ||
@@ -646,7 +698,8 @@ export class PluginManager {
           JSON.stringify(disclosure.automatic) ||
         approved.access !== disclosure.access ||
         !sameEvents ||
-        !sameRenderers
+        !sameRenderers ||
+        !sameSchedules
       )
         throw new CommandError(
           RPC_ERROR.conflict,
@@ -761,6 +814,17 @@ export class PluginManager {
     for (const listener of this.#addListeners) {
       try {
         listener({ name, path: disclosure.path });
+      } catch (error) {
+        this.#options.logError(error);
+      }
+    }
+    this.#schedulesChanged();
+  }
+
+  #schedulesChanged(): void {
+    for (const listener of this.#schedulesListeners) {
+      try {
+        listener();
       } catch (error) {
         this.#options.logError(error);
       }
@@ -1005,6 +1069,7 @@ export class PluginManager {
       next.delete(name);
       await this.#save(next);
       this.#plugins.delete(name);
+      this.#schedulesChanged();
       await plugin.process?.stop();
       await plugin.mcp?.close();
       this.#options.onChange();

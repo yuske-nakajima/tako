@@ -66,7 +66,12 @@ describe("プラグインの画面", () => {
     expect(paramsOf("plugin.fetch")).toEqual([
       { source: "https://git.example/tools/charts.git" },
     ]);
-    for (const text of ["npm ci, npm run build", "node dist/server.mjs"])
+    for (const text of [
+      "npm ci, npm run build",
+      "node dist/server.mjs",
+      "Morning chart · Tools: Bash, Read",
+      "Draw a chart of yesterday's commits.",
+    ])
       expect(confirm.textContent).toContain(text);
     expect(paramsOf("plugin.install")).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
@@ -89,8 +94,17 @@ describe("プラグインの画面", () => {
   });
 
   it("絶対パスは、手元のディレクトリーとして追加する", async () => {
-    const { name, path, command, mcp, automatic, access, events, renderers } =
-      samplePlugin();
+    const {
+      name,
+      path,
+      command,
+      mcp,
+      automatic,
+      access,
+      events,
+      renderers,
+      schedules,
+    } = samplePlugin();
     const approved = {
       name,
       command,
@@ -99,6 +113,7 @@ describe("プラグインの画面", () => {
       access,
       events,
       renderers,
+      schedules,
     };
     open({
       "plugin.inspect": () => ({ ...approved, path }),

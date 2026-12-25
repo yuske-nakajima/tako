@@ -5,6 +5,7 @@ import {
   pluginEventKindSchema,
   pluginGitSourceSchema,
   pluginRendererSchema,
+  pluginScheduleSchema,
 } from "../shared/rpc-contract.js";
 import { writeJsonFile } from "./session-store.js";
 
@@ -20,6 +21,8 @@ export const pluginApprovalSchema = z.object({
   events: z.array(pluginEventKindSchema),
   /** 描く出力。記録のない設定は、何も描かないと確認したものとして読む。 */
   renderers: z.array(pluginRendererSchema).default([]),
+  /** 定期実行。記録のない設定は、何も登録しないと確認したものとして読む。 */
+  schedules: z.array(pluginScheduleSchema).default([]),
 });
 export type PluginApproval = z.infer<typeof pluginApprovalSchema>;
 

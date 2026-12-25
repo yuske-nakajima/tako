@@ -42,6 +42,7 @@ function plugin(overrides: Partial<PluginSummary> = {}): PluginSummary {
     ],
     origin: ORIGIN,
     renderers: [],
+    schedules: [],
     ...overrides,
   };
 }

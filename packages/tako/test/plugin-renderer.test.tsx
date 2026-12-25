@@ -42,6 +42,7 @@ function plugin(overrides: Partial<PluginSummary> = {}): PluginSummary {
     views: [],
     origin: ORIGIN,
     renderers: [{ tool: "Bash", command: "git", path: "/git" }],
+    schedules: [],
     ...overrides,
   };
 }

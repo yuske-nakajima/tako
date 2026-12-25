@@ -12,8 +12,10 @@ export default defineCatalog<{ schedules: Schedule[]; disabled: boolean }>({
   render: (args) => (
     <SchedulePanel
       {...args}
+      plugins={["example-reports"]}
       onCreate={async () => {}}
       onUpdate={noop}
+      onSave={async () => {}}
       onDelete={noop}
       onRun={noop}
       onOpenSession={noop}

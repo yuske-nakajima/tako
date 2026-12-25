@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -9,6 +10,7 @@ import { AppResultStore } from "./app-results.js";
 import { AppSandbox } from "./app-sandbox.js";
 import { createCommands } from "./commands.js";
 import { EventHub } from "./event-hub.js";
+import { hasBrokenConfig } from "./plugin-config.js";
 import { PluginEventHub } from "./plugin-events.js";
 import type { PluginProcessTimings } from "./plugin-process.js";
 import { PluginManager } from "./plugins.js";
@@ -111,8 +113,9 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
   const sdk = options.sdk ?? createAgentSdk();
   // サーバーの記録と同じ場所に置き、開発中の起動を利用者の設定から分ける
   const home = path.dirname(options.runtimeFile);
+  const configFile = path.join(home, "config.json");
   const plugins = await PluginManager.create({
-    configFile: path.join(home, "config.json"),
+    configFile,
     runDirectory: path.join(home, "run"),
     dataDirectory: path.join(home, "data"),
     pluginDirectory: path.join(home, "plugins"),
@@ -159,7 +162,21 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     sessions,
     publish: (event) => events.publish(event),
     logError: (error) => console.error(error),
+    pluginState: (name) => {
+      const plugin = plugins.schedules().find((item) => item.name === name);
+      if (!plugin) return "missing";
+      return plugin.schedules ? "loaded" : "problem";
+    },
   });
+  const syncSchedules = async () => {
+    // 読めずに移した設定が残る間は、戻したときに利用者の決めた頻度と場所を失わないよう、予定を消さない
+    const keepMissing = await hasBrokenConfig(configFile);
+    await schedules.syncPlugins(plugins.schedules(), {
+      cwd: homedir(),
+      frequency: { kind: "daily", time: "09:00" },
+      keepMissing,
+    });
+  };
   sessions.setScheduledSessions(() => schedules.scheduledSessions());
   const app = await createApp({
     events,
@@ -217,6 +234,10 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     const existing = await claim(options.runtimeFile, record);
     if (!existing) {
       // 同時に起動して負けたサーバーが、同じ予定を動かさないよう、残ったときだけ始める
+      await syncSchedules();
+      plugins.onSchedulesChange(
+        () => void syncSchedules().catch((error) => console.error(error)),
+      );
       schedules.start();
       sessions.syncPendingTitles();
       plugins.start();

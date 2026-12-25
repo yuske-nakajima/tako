@@ -62,6 +62,77 @@ function parseTools(text: string): string[] | null {
   return tools.length > 0 ? tools : null;
 }
 
+/** 頻度の値と、選ぶ欄。種類を切り替えても、入れた値を残す。 */
+function useFrequency(initial: Frequency = { kind: "daily", time: "09:00" }) {
+  const t = useT();
+  const [kind, setKind] = useState(initial.kind);
+  const [minutes, setMinutes] = useState(
+    initial.kind === "interval" ? initial.minutes : 60,
+  );
+  const [time, setTime] = useState(
+    initial.kind === "interval" ? "09:00" : initial.time,
+  );
+  const [day, setDay] = useState(initial.kind === "weekly" ? initial.day : 1);
+  const value: Frequency =
+    kind === "interval"
+      ? { kind, minutes }
+      : kind === "daily"
+        ? { kind, time }
+        : { kind, day, time };
+  const fields = (
+    <div className="actions">
+      <label>
+        <span>{t("schedule.frequency")}</span>
+        <select
+          value={kind}
+          onChange={(event) => setKind(event.target.value as Frequency["kind"])}
+        >
+          <option value="interval">{t("schedule.interval")}</option>
+          <option value="daily">{t("schedule.daily")}</option>
+          <option value="weekly">{t("schedule.weekly")}</option>
+        </select>
+      </label>
+      {kind === "interval" && (
+        <label>
+          <span>{t("schedule.minutes")}</span>
+          <input
+            type="number"
+            min={5}
+            value={minutes}
+            onChange={(event) => setMinutes(Number(event.target.value))}
+          />
+        </label>
+      )}
+      {kind === "weekly" && (
+        <label>
+          <span>{t("schedule.day")}</span>
+          <select
+            value={day}
+            onChange={(event) => setDay(Number(event.target.value))}
+          >
+            {DAYS.map((label, index) => (
+              <option key={label} value={index}>
+                {t(label)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {kind !== "interval" && (
+        <label>
+          <span>{t("schedule.time")}</span>
+          <input
+            type="time"
+            value={time}
+            onChange={(event) => setTime(event.target.value)}
+          />
+        </label>
+      )}
+    </div>
+  );
+  return { value, fields };
+}
+
 /** 定期実行の予定を足す欄。 */
 export function ScheduleForm({
   disabled,
@@ -74,21 +145,11 @@ export function ScheduleForm({
   const [name, setName] = useState("");
   const [cwd, setCwd] = useState("");
   const [prompt, setPrompt] = useState("");
-  const [kind, setKind] = useState<Frequency["kind"]>("daily");
-  const [minutes, setMinutes] = useState(60);
-  const [time, setTime] = useState("09:00");
-  const [day, setDay] = useState(1);
+  const frequency = useFrequency();
   const [tools, setTools] = useState("");
   const [mode, setMode] = useState<PermissionMode | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-
-  const frequency: Frequency =
-    kind === "interval"
-      ? { kind, minutes }
-      : kind === "daily"
-        ? { kind, time }
-        : { kind, day, time };
 
   const canCreate =
     !disabled &&
@@ -107,7 +168,7 @@ export function ScheduleForm({
         cwd: cwd.trim(),
         prompt: prompt.trim(),
         tools: parseTools(tools),
-        frequency,
+        frequency: frequency.value,
         enabled: true,
         permissionMode: mode,
       });
@@ -144,57 +205,7 @@ export function ScheduleForm({
           onKeyDown={onModEnter(() => void submit())}
         />
       </label>
-      <div className="actions">
-        <label>
-          <span>{t("schedule.frequency")}</span>
-          <select
-            value={kind}
-            onChange={(event) =>
-              setKind(event.target.value as Frequency["kind"])
-            }
-          >
-            <option value="interval">{t("schedule.interval")}</option>
-            <option value="daily">{t("schedule.daily")}</option>
-            <option value="weekly">{t("schedule.weekly")}</option>
-          </select>
-        </label>
-        {kind === "interval" && (
-          <label>
-            <span>{t("schedule.minutes")}</span>
-            <input
-              type="number"
-              min={5}
-              value={minutes}
-              onChange={(event) => setMinutes(Number(event.target.value))}
-            />
-          </label>
-        )}
-        {kind === "weekly" && (
-          <label>
-            <span>{t("schedule.day")}</span>
-            <select
-              value={day}
-              onChange={(event) => setDay(Number(event.target.value))}
-            >
-              {DAYS.map((label, index) => (
-                <option key={label} value={index}>
-                  {t(label)}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {kind !== "interval" && (
-          <label>
-            <span>{t("schedule.time")}</span>
-            <input
-              type="time"
-              value={time}
-              onChange={(event) => setTime(event.target.value)}
-            />
-          </label>
-        )}
-      </div>
+      {frequency.fields}
       <label>
         <span>{t("schedule.tools")}</span>
         <input
@@ -216,21 +227,91 @@ export function ScheduleForm({
   );
 }
 
+/** プラグインの予定のうち、利用者が決めるもの。 */
+export type ScheduleSettings = Pick<
+  ScheduleInput,
+  "cwd" | "frequency" | "permissionMode"
+>;
+
+/** プラグインの予定の、動かす場所、頻度、モードを変える欄。 */
+export function ScheduleSettingsForm({
+  schedule,
+  onSave,
+  onClose,
+}: {
+  schedule: Schedule;
+  onSave: (settings: ScheduleSettings) => Promise<void>;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const [cwd, setCwd] = useState(schedule.cwd);
+  const frequency = useFrequency(schedule.frequency);
+  const [mode, setMode] = useState(schedule.permissionMode ?? null);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setSubmitting(true);
+    try {
+      await onSave({
+        cwd: cwd.trim(),
+        frequency: frequency.value,
+        permissionMode: mode,
+      });
+      onClose();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <form className="schedule-form" onSubmit={submit}>
+      <label>
+        <span>{t("schedule.directory")}</span>
+        <input value={cwd} onChange={(event) => setCwd(event.target.value)} />
+      </label>
+      {frequency.fields}
+      <ModeSelect value={mode} onChange={setMode} />
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="plugin-actions">
+        <button type="submit" disabled={submitting || cwd.trim() === ""}>
+          {t("schedule.save")}
+        </button>
+        <button type="button" onClick={onClose}>
+          {t("schedule.cancel")}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 /** 1 つの予定と、その回の記録。 */
 export function ScheduleItem({
   schedule,
+  installed,
   onToggle,
+  onSave,
   onRun,
   onDelete,
   onOpenSession,
 }: {
   schedule: Schedule;
+  /** 予定のプラグインが入っている。外すと消えるので、消すボタンを出さない。 */
+  installed: boolean;
   onToggle: (enabled: boolean) => void;
+  onSave: (settings: ScheduleSettings) => Promise<void>;
   onRun: () => void;
   onDelete: () => void;
   onOpenSession: (sessionId: string) => void;
 }) {
   const { t, language } = useI18n();
+  const [editing, setEditing] = useState(false);
   const active = schedule.runs.some(
     (run) => run.status === "running" || run.status === "waiting",
   );
@@ -275,18 +356,37 @@ export function ScheduleItem({
           >
             {t("schedule.runNow")}
           </button>
-          <button type="button" className="small" onClick={onDelete}>
-            {t("schedule.delete")}
-          </button>
+          {schedule.plugin && (
+            <button
+              type="button"
+              className="small"
+              aria-expanded={editing}
+              onClick={() => setEditing(!editing)}
+            >
+              {t("schedule.edit")}
+            </button>
+          )}
+          {!installed && (
+            <button type="button" className="small" onClick={onDelete}>
+              {t("schedule.delete")}
+            </button>
+          )}
         </div>
       </div>
+      {editing && (
+        <ScheduleSettingsForm
+          schedule={schedule}
+          onSave={onSave}
+          onClose={() => setEditing(false)}
+        />
+      )}
       <details>
         <summary>{t("schedule.details")}</summary>
         <pre>{schedule.prompt}</pre>
         <p className="session-meta">
           {t("schedule.toolsValue", {
             tools: schedule.tools
-              ? schedule.tools.join(", ")
+              ? schedule.tools.join(", ") || t("schedule.toolsNone")
               : t("schedule.toolsDefault"),
           })}
         </p>
@@ -335,17 +435,22 @@ export function ScheduleItem({
 /** 定期実行の予定の一覧と、足す欄。 */
 export function SchedulePanel({
   schedules,
+  plugins,
   disabled,
   onCreate,
   onUpdate,
+  onSave,
   onDelete,
   onRun,
   onOpenSession,
 }: {
   schedules: Schedule[];
+  /** 入っているプラグインの名前。わからない間は null で、プラグインの予定を消すボタンを出さない。 */
+  plugins: readonly string[] | null;
   disabled: boolean;
   onCreate: (input: ScheduleInput) => Promise<void>;
   onUpdate: (scheduleId: string, enabled: boolean) => void;
+  onSave: (scheduleId: string, settings: ScheduleSettings) => Promise<void>;
   onDelete: (scheduleId: string) => void;
   onRun: (scheduleId: string) => void;
   onOpenSession: (sessionId: string) => void;
@@ -363,7 +468,12 @@ export function SchedulePanel({
             <ScheduleItem
               key={schedule.id}
               schedule={schedule}
+              installed={
+                schedule.plugin !== null &&
+                (plugins === null || plugins.includes(schedule.plugin))
+              }
               onToggle={(enabled) => onUpdate(schedule.id, enabled)}
+              onSave={(settings) => onSave(schedule.id, settings)}
               onRun={() => onRun(schedule.id)}
               onDelete={() => onDelete(schedule.id)}
               onOpenSession={onOpenSession}

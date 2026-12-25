@@ -289,6 +289,7 @@ it("確認した種類のイベントだけがプラグインに届き、落ち�
       access: "read",
       events: ["session", "message"],
       renderers: [],
+      schedules: [],
     },
   });
   const { sessionId } = await call("session.start", {
@@ -329,3 +330,50 @@ it("確認した種類のイベントだけがプラグインに届き、落ち�
   });
   expect(JSON.stringify(await log())).not.toContain("secret");
 }, 30_000);
+
+it("プラグインの定期実行を登録し、起動し直しても利用者の設定を残し、外すと消す", async () => {
+  const plugin = path.join(await realpath(directory), "reports");
+  await mkdir(path.join(plugin, ".claude-plugin"), { recursive: true });
+  await mkdir(path.join(plugin, ".tako-plugin"));
+  await writeFile(
+    path.join(plugin, ".claude-plugin", "plugin.json"),
+    '{"name":"reports"}',
+  );
+  await writeFile(
+    path.join(plugin, ".tako-plugin", "plugin.json"),
+    JSON.stringify({
+      contract: 1,
+      access: "read",
+      schedules: [{ name: "Report", prompt: "Summarize", tools: ["Read"] }],
+    }),
+  );
+  let port = 0;
+  const call = <M extends Parameters<typeof callServer>[1]>(
+    method: M,
+    params: Parameters<typeof callServer<M>>[2],
+  ) => callServer(port, method, params, 5_000);
+  const list = async () => (await call("schedule.list", {})).schedules;
+
+  const first = await start({ sdk: createFakeSdk() });
+  port = first.record.port;
+  const { path: _, ...approved } = await call("plugin.inspect", {
+    path: plugin,
+  });
+  await call("plugin.link", { path: plugin, approved });
+  await vi.waitFor(async () => expect(await list()).toHaveLength(1));
+  const [schedule] = await list();
+  expect(schedule).toMatchObject({ plugin: "reports", enabled: false });
+  const chosen = {
+    cwd: plugin,
+    frequency: { kind: "weekly" as const, day: 1, time: "07:00" },
+    enabled: true,
+  };
+  await call("schedule.update", { scheduleId: schedule?.id ?? "", ...chosen });
+  await first.close?.();
+
+  const second = await start({ sdk: createFakeSdk() });
+  port = second.record.port;
+  expect(await list()).toMatchObject([{ id: schedule?.id, ...chosen }]);
+  await call("plugin.remove", { name: "reports" });
+  await vi.waitFor(async () => expect(await list()).toEqual([]));
+});

@@ -562,6 +562,32 @@ describe("更新", () => {
     expect(manager.eventReceivers()[0]?.kinds).toEqual(["message"]);
   });
 
+  it("定期実行の指示が変わる版は確認を求め、減るだけの版は求めない", async () => {
+    const schedules = [
+      { name: "Report", prompt: "Summarize", tools: ["Read"] },
+      { name: "Second", prompt: "Check", tools: [] },
+    ];
+    await write(".tako-plugin/plugin.json", { ...MANIFEST, schedules });
+    release("v1.0.0");
+    const manager = await installed();
+    await write(".tako-plugin/plugin.json", {
+      ...MANIFEST,
+      schedules: schedules.slice(0, 1),
+    });
+    release("v1.1.0");
+    expect(await manager.fetchUpdate("minimal")).toMatchObject({
+      confirm: false,
+    });
+    await write(".tako-plugin/plugin.json", {
+      ...MANIFEST,
+      schedules: [{ ...schedules[0], prompt: "Summarize everything" }],
+    });
+    release("v1.2.0");
+    expect(await manager.fetchUpdate("minimal")).toMatchObject({
+      confirm: true,
+    });
+  });
+
   it("新しくインストールのコマンドが要る版も、確認を求める", async () => {
     release("v1.0.0");
     const manager = await installed();

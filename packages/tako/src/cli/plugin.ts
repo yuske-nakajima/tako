@@ -90,6 +90,11 @@ export function describeDisclosure(
             .join("、")
         : "なし"
     }`,
+    `  定期実行（新しい予定は止めた状態で足す）:${disclosure.schedules.length > 0 ? "" : " なし"}`,
+    ...disclosure.schedules.flatMap(({ name, prompt, tools }) => [
+      `    ${JSON.stringify(name)}（ツール: ${tools.map(quote).join("、") || "なし"}）`,
+      ...prompt.split("\n").map((line) => `      ${line}`),
+    ]),
   ];
 }
 
@@ -253,6 +258,7 @@ export async function runPlugin(
           access: disclosure.access,
           events: disclosure.events,
           renderers: disclosure.renderers,
+          schedules: disclosure.schedules,
         },
       };
       const { name } = await call("plugin.link", link, INSTALL_TIMEOUT_MS);

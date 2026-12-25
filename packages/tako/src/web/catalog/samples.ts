@@ -278,6 +278,7 @@ export function samplePlugin(): PluginSummary {
     views: [{ path: "/", title: "Notes" }],
     origin: null,
     renderers: [],
+    schedules: [],
   };
 }
 
@@ -302,6 +303,14 @@ export function sampleStagedPlugin(update: boolean): StagedPlugin {
       access: "write",
       events: update ? ["session", "tool"] : ["session"],
       renderers: [{ tool: "Bash", command: "git", path: "/log" }],
+      schedules: [
+        {
+          name: "Morning chart",
+          prompt:
+            "Draw a chart of yesterday's commits.\nSave it to the data directory.",
+          tools: ["Bash", "Read"],
+        },
+      ],
     },
     install: [
       ["npm", "ci"],

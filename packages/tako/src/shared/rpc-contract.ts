@@ -241,7 +241,7 @@ export const scheduleRunSchema = z.object({
   startedAt: z.string(),
   /**
    * running は動いている。waiting は許可の確認を待っている。
-   * skipped は前の回が終わっていないので動かさなかった。
+   * skipped は、前の回が終わっていないか、予定のプラグインを読み込めないので動かさなかった。
    */
   status: z.enum(["running", "waiting", "done", "failed", "skipped"]),
   /** 動かしたセッション。飛ばした回は null。 */
@@ -397,6 +397,13 @@ export const pluginRendererSchema = z.object({
 });
 export type PluginRenderer = z.infer<typeof pluginRendererSchema>;
 
+/** 宣言の schedules の 1 つ。 */
+export const pluginScheduleSchema = z.object({
+  name: z.string(),
+  prompt: z.string(),
+  tools: z.array(z.string()),
+});
+
 /** 追加の前に利用者へ示す、プラグインが行うこと。 */
 export const pluginDisclosureSchema = z.object({
   name: z.string(),
@@ -412,6 +419,8 @@ export const pluginDisclosureSchema = z.object({
   events: z.array(pluginEventKindSchema),
   /** 出力を描くツールとコマンド。当てはまった出力は、プラグインの画面に渡る。返さない版のサーバーには空とみなす。 */
   renderers: z.array(pluginRendererSchema).default([]),
+  /** 止めた状態で登録する定期実行。返さない版のサーバーには空とみなす。 */
+  schedules: z.array(pluginScheduleSchema).default([]),
 });
 export type PluginDisclosure = z.infer<typeof pluginDisclosureSchema>;
 
@@ -693,6 +702,7 @@ export const rpcMethods = {
     params: z.strictObject(scheduleFields),
     result: z.object({ scheduleId: z.string() }),
   },
+  /** プラグインの予定では、名前、指示、ツールを変えられず conflict。 */
   "schedule.update": {
     params: z.strictObject({
       scheduleId: z.string().min(1),
@@ -700,11 +710,12 @@ export const rpcMethods = {
     }),
     result: ok,
   },
+  /** 入っているプラグインの予定は、プラグインを外すと消えるので conflict。 */
   "schedule.delete": {
     params: z.strictObject({ scheduleId: z.string().min(1) }),
     result: ok,
   },
-  /** 予定の時刻を待たずに 1 回動かす。前の回が終わっていなければ conflict。 */
+  /** 予定の時刻を待たずに 1 回動かす。前の回が終わっていないか、予定のプラグインを読み込めなければ conflict。 */
   "schedule.run": {
     params: z.strictObject({ scheduleId: z.string().min(1) }),
     result: z.object({ runId: z.string() }),
@@ -733,6 +744,7 @@ export const rpcMethods = {
         access: z.enum(["read", "write"]),
         events: z.array(pluginEventKindSchema),
         renderers: z.array(pluginRendererSchema).default([]),
+        schedules: z.array(pluginScheduleSchema).default([]),
       }),
     }),
     result: z.object({ name: z.string() }),

@@ -430,7 +430,11 @@ function TakoApp() {
               onClosed={closed}
             />
           ) : route.view === "schedules" ? (
-            <SchedulesPane connection={connection} onOpenSession={resume} />
+            <SchedulesPane
+              connection={connection}
+              plugins={plugins}
+              onOpenSession={resume}
+            />
           ) : route.view === "plugins" ? (
             <PluginsPane plugins={plugins} connected={connected} />
           ) : (

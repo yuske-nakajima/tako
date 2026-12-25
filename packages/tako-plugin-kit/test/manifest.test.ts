@@ -55,6 +55,28 @@ describe("validateManifest", () => {
     });
   });
 
+  it("定期実行の、重なる名前、長い名前、見えない文字を断り、指示の改行は受ける", () => {
+    const schedule = { name: "Report", prompt: "First\n\tSecond", tools: [] };
+    const errorsOf = (...schedules: unknown[]) => {
+      const result = validateManifest({ ...minimal, schedules });
+      return result.ok ? [] : result.errors;
+    };
+    expect(errorsOf(schedule)).toEqual([]);
+    expect(errorsOf(schedule, { ...schedule, name: " Report " })).toEqual([
+      "schedules[1].name がほかの予定と同じです",
+    ]);
+    expect(errorsOf({ ...schedule, name: "x".repeat(81) })).toEqual([
+      "schedules[0].name は 80 文字までです",
+    ]);
+    expect(
+      errorsOf({
+        name: "a\u200bb",
+        prompt: "hidden\u202e",
+        tools: ["Read\u001b"],
+      }),
+    ).toHaveLength(3);
+  });
+
   it("表にないイベントの種類と、server のない events を断る", () => {
     const result = validateManifest({ ...minimal, events: ["keystroke"] });
     expect(result.ok).toBe(false);

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { rpcCall } from "../shared/rpc-client.js";
-import type { Schedule } from "../shared/rpc-contract.js";
+import type { PluginSummary, Schedule } from "../shared/rpc-contract.js";
 import { SchedulePanel } from "./SchedulePanel.js";
 import { onServerEvent } from "./server-events.js";
 
@@ -34,9 +34,12 @@ export function useSchedules(connection: number | null): Schedule[] {
 /** 定期実行の画面。操作をサーバーに送る。 */
 export function SchedulesPane({
   connection,
+  plugins,
   onOpenSession,
 }: {
   connection: number | null;
+  /** 読み終えるまでは null。 */
+  plugins: PluginSummary[] | null;
   onOpenSession: (sessionId: string) => void;
 }) {
   const schedules = useSchedules(connection);
@@ -57,6 +60,7 @@ export function SchedulesPane({
       )}
       <SchedulePanel
         schedules={schedules}
+        plugins={plugins?.map((plugin) => plugin.name) ?? null}
         disabled={connection === null}
         onCreate={async (input) => {
           await rpcCall("schedule.create", input);
@@ -64,6 +68,9 @@ export function SchedulesPane({
         onUpdate={(scheduleId, enabled) =>
           quiet(() => rpcCall("schedule.update", { scheduleId, enabled }))
         }
+        onSave={async (scheduleId, settings) => {
+          await rpcCall("schedule.update", { scheduleId, ...settings });
+        }}
         onDelete={(scheduleId) =>
           quiet(() => rpcCall("schedule.delete", { scheduleId }))
         }

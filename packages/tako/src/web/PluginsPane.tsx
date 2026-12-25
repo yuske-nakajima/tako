@@ -42,8 +42,16 @@ export function PluginConfirm({
   const update = pending.kind === "staged" && pending.update;
   const disclosure =
     pending.kind === "staged" ? pending.staged.disclosure : pending.disclosure;
-  const { name, command, mcp, automatic, access, events, renderers } =
-    disclosure;
+  const {
+    name,
+    command,
+    mcp,
+    automatic,
+    access,
+    events,
+    renderers,
+    schedules,
+  } = disclosure;
   const none = t("pluginAdmin.none");
   const replaced = staged?.replaces;
   return (
@@ -106,6 +114,23 @@ export function PluginConfirm({
               ),
             )
             .join(", ") || none}
+        </dd>
+        <dt>{t("pluginAdmin.schedules")}</dt>
+        <dd>
+          {schedules.length === 0
+            ? none
+            : schedules.map((schedule) => (
+                <div key={schedule.name}>
+                  <p>
+                    {schedule.name}
+                    {" · "}
+                    {t("pluginAdmin.scheduleTools", {
+                      tools: schedule.tools.join(", ") || none,
+                    })}
+                  </p>
+                  <pre>{schedule.prompt}</pre>
+                </div>
+              ))}
         </dd>
       </dl>
       <div className="plugin-actions">

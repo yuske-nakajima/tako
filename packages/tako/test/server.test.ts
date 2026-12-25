@@ -73,6 +73,7 @@ beforeEach(async () => {
     sessions,
     publish: (event) => events.publish(event),
     logError,
+    pluginState: () => "missing",
   });
   plugins = await PluginManager.create({
     configFile: path.join(directory, "config.json"),
@@ -694,6 +695,7 @@ describe("プラグインの操作", () => {
       mcp: [["node", ["$", "{CLAUDE_PLUGIN_ROOT}/mcp.mjs"].join("")]],
       automatic: [],
       renderers: [{ tool: "Bash", command: "echo", path: "/render" }],
+      schedules: [],
     });
     await rpcCall(
       "plugin.link",
@@ -707,6 +709,7 @@ describe("プラグインの操作", () => {
           mcp: [["node", ["$", "{CLAUDE_PLUGIN_ROOT}/mcp.mjs"].join("")]],
           automatic: [],
           renderers: [{ tool: "Bash", command: "echo", path: "/render" }],
+          schedules: [],
         },
       },
       { endpoint: endpoint() },
@@ -838,6 +841,7 @@ describe("プラグインの操作", () => {
             mcp: [["node", ["$", "{CLAUDE_PLUGIN_ROOT}/mcp.mjs"].join("")]],
             automatic: [],
             renderers: [{ tool: "Bash", command: "echo", path: "/render" }],
+            schedules: [],
           },
         },
         { endpoint: endpoint() },
