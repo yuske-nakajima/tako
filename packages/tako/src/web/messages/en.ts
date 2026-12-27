@@ -148,6 +148,10 @@ export const en = {
 
   "entry.branch": "Start a new session from this reply",
   "entry.imageAlt": "Image {number}",
+  "entry.compacted": "The conversation was summarized here",
+  "history.load": "Load earlier conversation",
+  "history.loading": "Loading earlier conversation…",
+  "history.failed": "Could not load the earlier conversation.",
 
   "tool.running": "Running",
   "tool.waiting": "Waiting for you",

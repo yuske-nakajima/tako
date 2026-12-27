@@ -50,6 +50,7 @@ Select ☆ on a session to star it. Starred sessions are listed above the groups
 Rename a session from the list or the conversation header. Once the session has a message, the new name also shows in `claude --resume`.
 The conversation header copies a command that continues the session in a terminal. Type `/status` or choose Status to see the model, mode, account, and that command.
 While a session is stopped in tako, the page follows what you do in it from a terminal. Finish in the terminal before you resume it in tako.
+Scroll up to read the whole conversation, including what came before Claude Code summarized it. Each summary appears as a divider that opens to show its text.
 
 Enter adds a new line, and ⌘ + Enter (Ctrl + Enter) sends.
 Paste or drop PNG, JPEG, GIF or WebP images into the message box to attach up to 5 images of 3.75 MB each (5 MB once encoded, the Claude API's limit). Images that Claude reads are shown in the conversation.

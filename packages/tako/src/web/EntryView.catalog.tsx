@@ -12,7 +12,7 @@ export default defineCatalog<{
 }>({
   title: "Conversation entry",
   description:
-    "One item in a conversation: the user's message, Claude's reply, a tool step, a ! command, or a notice.",
+    "One item in a conversation: the user's message, Claude's reply, a tool step, a ! command, a summary of the conversation so far, or a notice.",
   render: ({ entry, forkable, waiting }) => (
     <EntryView
       entry={entry}
@@ -76,6 +76,20 @@ export default defineCatalog<{
           messageId: null,
         },
         forkable: true,
+        waiting: false,
+      },
+    },
+    {
+      name: "Conversation summarized",
+      note: "Claude Code replaced the conversation above with a summary. Open it to read the summary.",
+      args: {
+        entry: {
+          kind: "compaction",
+          id: "c1",
+          text: "The user asked to fix the failing date tests.",
+          at: "2026-01-01T00:00:00Z",
+        },
+        forkable: false,
         waiting: false,
       },
     },

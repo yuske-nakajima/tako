@@ -1,7 +1,9 @@
 import {
   type ReactNode,
   useContext,
+  useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -20,6 +22,7 @@ import { BranchList } from "./BranchList.js";
 import { BranchSwitcher } from "./BranchSwitcher.js";
 import { Composer } from "./Composer.js";
 import { EntryView } from "./EntryView.js";
+import { joinHistory } from "./history.js";
 import { type Translate, useT } from "./i18n.js";
 import { McpAppFrame } from "./McpAppFrame.js";
 import { type PermissionAnswer, PermissionPrompt } from "./PermissionPrompt.js";
@@ -33,9 +36,48 @@ import {
 import { SetupNotice } from "./SetupNotice.js";
 import { TaskList } from "./TaskList.js";
 import { groupTurns, toolCounts } from "./turns.js";
+import type { EarlierHistory } from "./useSessions.js";
 
 /** 末尾からこの距離の内にいるときだけ、増えた文に合わせて下へ送る。 */
 const FOLLOW_THRESHOLD_PX = 48;
+/** 先頭からこの距離まで遡ったら、要約より前の会話を読む。 */
+const EARLIER_THRESHOLD_PX = 400;
+
+/** 読んでいる位置。いちばん上に見えている行と、その画面での高さ。 */
+interface ReadingPosition {
+  row: Element | null;
+  top: number;
+  fromBottom: number;
+}
+
+function readingPosition(scroller: HTMLElement): ReadingPosition {
+  const edge = scroller.getBoundingClientRect().top;
+  const row =
+    [...scroller.querySelectorAll(":scope > :not(.earlier-history)")].find(
+      (element) => element.getBoundingClientRect().bottom > edge,
+    ) ?? null;
+  return {
+    row,
+    top: row?.getBoundingClientRect().top ?? 0,
+    fromBottom: scroller.scrollHeight - scroller.scrollTop,
+  };
+}
+
+/** 読んでいた行が同じ高さに見えるように戻す。行がなくなっていれば、末尾からの距離で戻す。 */
+function restorePosition(scroller: HTMLElement, position: ReadingPosition) {
+  if (position.row?.isConnected)
+    scroller.scrollTop +=
+      position.row.getBoundingClientRect().top - position.top;
+  else scroller.scrollTop = scroller.scrollHeight - position.fromBottom;
+}
+
+const NO_HISTORY: EarlierHistory = {
+  entries: [],
+  more: false,
+  loading: false,
+  failed: false,
+  load: () => {},
+};
 
 export interface ConversationActions {
   onSend: (text: string, images: Image[]) => Promise<void> | void;
@@ -76,6 +118,7 @@ export function workspaceText(workspace: Workspace, t: Translate): string {
  */
 export function Conversation({
   snapshot,
+  history = NO_HISTORY,
   branches,
   sessions = [],
   actions,
@@ -84,6 +127,8 @@ export function Conversation({
   children,
 }: {
   snapshot: SessionSnapshot;
+  /** 要約より前の会話。 */
+  history?: EarlierHistory;
   branches: { messageId: string; sessionIds: string[] }[];
   /** 開いているセッション。同じ会話から分かれたものを、先頭に並べる。 */
   sessions?: SessionSummary[];
@@ -97,7 +142,24 @@ export function Conversation({
   const t = useT();
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
-  const { state, summary, entries, workspace } = snapshot;
+  const { state, summary, workspace } = snapshot;
+  const entries = useMemo(
+    () => joinHistory(history.entries, snapshot.entries),
+    [history.entries, snapshot.entries],
+  );
+  // 要約より前の返答からは枝分かれしない
+  const forkable = useMemo(
+    () => new Set(snapshot.entries.map((entry) => entry.id)),
+    [snapshot.entries],
+  );
+  // 前の会話を足すと読んでいる位置がずれるので、足す前の位置を取っておく
+  const shownHistory = useRef(history.entries);
+  const position = useRef<ReadingPosition | null>(null);
+  if (shownHistory.current !== history.entries) {
+    shownHistory.current = history.entries;
+    if (scroller.current && !following.current)
+      position.current = readingPosition(scroller.current);
+  }
   const pending = state.permissions.filter((request) => !request.stale);
   const waitingTools = new Set(pending.map((request) => request.toolUseId));
   const [renaming, setRenaming] = useState(false);
@@ -123,11 +185,34 @@ export function Conversation({
 
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (!element || !following.current) return;
+    if (!element) return;
+    const before = position.current;
+    position.current = null;
+    if (!following.current) {
+      if (before) restorePosition(element, before);
+      return;
+    }
     const selection = window.getSelection();
     if (selection && !selection.isCollapsed) return;
     element.scrollTop = element.scrollHeight;
   });
+
+  /** 先頭の近くにいれば、前の会話を読む。失敗したあとは、ボタンを押したときだけ読み直す。 */
+  const loadNearTop = () => {
+    const element = scroller.current;
+    if (
+      element &&
+      element.scrollTop < EARLIER_THRESHOLD_PX &&
+      history.more &&
+      !history.loading &&
+      !history.failed
+    )
+      history.load();
+  };
+  // 読んだ区間が短いと、先頭の近くのままスクロールが起きないので、読み終えたときにも確かめる
+  useEffect(() => {
+    if (!following.current) loadNearTop();
+  }, [history.entries, history.loading]);
 
   const branchAt = new Map(
     branches.map((point) => [point.messageId, point.sessionIds]),
@@ -138,7 +223,7 @@ export function Conversation({
       <div key={entry.id} className="entry-row">
         <EntryView
           entry={entry}
-          onFork={actions.onFork}
+          onFork={forkable.has(entry.id) ? actions.onFork : undefined}
           onStopShell={actions.onStopShell}
           waiting={waitingTools.has(entry.id)}
           rendered={renderer !== null}
@@ -251,8 +336,26 @@ export function Conversation({
           following.current =
             element.scrollHeight - element.scrollTop - element.clientHeight <
             FOLLOW_THRESHOLD_PX;
+          loadNearTop();
         }}
       >
+        {history.more && (
+          <div className="earlier-history">
+            {history.failed && (
+              <p className="error" role="alert">
+                {t("history.failed")}
+              </p>
+            )}
+            <button
+              type="button"
+              className="small"
+              disabled={history.loading}
+              onClick={history.load}
+            >
+              {t(history.loading ? "history.loading" : "history.load")}
+            </button>
+          </div>
+        )}
         {rows.map((row) =>
           row.kind === "entry" ? (
             entryRow(row.entry)

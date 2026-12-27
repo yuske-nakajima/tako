@@ -791,13 +791,17 @@ pre {
   margin-inline: auto;
 }
 
+/* 空白のない長いパスや URL で、会話の欄を横に広げない */
 .entry-row {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--tako-space-xs);
+  overflow-wrap: anywhere;
 }
 
 .entry-user {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: end;
   gap: var(--tako-space-xs);
 }
@@ -810,6 +814,7 @@ pre {
 }
 
 .entry-images img {
+  box-sizing: border-box;
   max-width: 100%;
   max-height: 24rem;
   object-fit: contain;
@@ -832,6 +837,7 @@ pre {
 
 .entry-assistant {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--tako-space-sm);
   justify-items: start;
 }
@@ -844,6 +850,32 @@ pre {
 
 .entry-notice[data-level="error"] {
   color: var(--tako-color-danger);
+}
+
+.entry-compaction > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--tako-space-md);
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-text-muted);
+  cursor: pointer;
+}
+
+.entry-compaction > summary::before,
+.entry-compaction > summary::after {
+  flex: 1;
+  content: "";
+  border-top: 1px solid var(--tako-color-border);
+}
+
+.entry-compaction-text {
+  margin-top: var(--tako-space-md);
+}
+
+.earlier-history {
+  display: grid;
+  gap: var(--tako-space-sm);
+  justify-items: center;
 }
 
 /* ---- Markdown ---- */

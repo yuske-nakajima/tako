@@ -150,6 +150,10 @@ export const ja: Dictionary = {
 
   "entry.branch": "この返答から別の会話を始める",
   "entry.imageAlt": "画像 {number}",
+  "entry.compacted": "ここで会話が要約されました",
+  "history.load": "前の会話を読み込む",
+  "history.loading": "前の会話を読み込んでいます…",
+  "history.failed": "前の会話を読み込めませんでした。",
 
   "tool.running": "実行中",
   "tool.waiting": "確認待ち",

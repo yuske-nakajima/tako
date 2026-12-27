@@ -89,6 +89,14 @@ export const entrySchema = z.discriminatedUnion("kind", [
     level: z.enum(["info", "error"]),
     text: z.string(),
   }),
+  /** ここまでの会話が要約された。text は Claude に渡された要約。 */
+  z.object({
+    kind: z.literal("compaction"),
+    id: z.string(),
+    text: z.string(),
+    /** 要約された時刻。記録に時刻がなければ null。 */
+    at: z.string().nullable(),
+  }),
   /** 利用者が `!` で打ったコマンド。結果は、利用者の次のメッセージの先頭に付けて送る。 */
   z.object({
     kind: z.literal("shell"),
@@ -200,12 +208,16 @@ export const workspaceSchema = z.object({
 });
 export type Workspace = z.infer<typeof workspaceSchema>;
 
+/** entries より前にある会話を session.earlier で読むときの before。前の会話がなければ null。 */
+const earlierSchema = z.string().nullable().default(null);
+
 export const sessionSnapshotSchema = z.object({
   summary: sessionSummarySchema,
   state: sessionStateSchema,
   /** session.get でだけ読む。閉じる直前の様子などでは null。 */
   workspace: workspaceSchema.nullable(),
   entries: z.array(entrySchema),
+  earlier: earlierSchema,
   /** この状態までに送ったイベントの番号。画面は、これより大きい番号のイベントだけを重ねる。 */
   seq: z.int(),
 });
@@ -565,6 +577,17 @@ export const rpcMethods = {
     result: sessionSnapshotSchema,
   },
   /**
+   * 要約より前の会話を、1 つ前の要約まで読む。before は、読みたい会話のすぐ後ろにある要約の識別子。
+   * 記録にその要約がなければ notFound。
+   */
+  "session.earlier": {
+    params: z.strictObject({
+      sessionId: z.string().min(1),
+      before: z.string().min(1),
+    }),
+    result: z.object({ entries: z.array(entrySchema), earlier: earlierSchema }),
+  },
+  /**
    * 確認待ちの間に送ると、出ている確認をすべて断り、text をそれぞれの理由として渡す。
    * 添えた画像は、断ったあとに別の発言として送る。
    */
@@ -918,6 +941,8 @@ export const serverEventSchema = z.discriminatedUnion("type", [
     state: sessionStateSchema.nullable(),
     /** 履歴を読み直したので、画面の項目をすべて捨てる。 */
     reset: z.boolean(),
+    /** reset が true のときの、読み直した項目より前の会話。 */
+    earlier: earlierSchema,
   }),
   /**
    * Claude がプラグインの画面の対象を指し示す。sessionId のセッションを開いている画面が、

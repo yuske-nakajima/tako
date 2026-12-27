@@ -7,6 +7,11 @@ export type Row =
   | { kind: "entry"; entry: Entry }
   | { kind: "work"; id: string; entries: Entry[] };
 
+/** ターンの始まりになる項目。要約のあとは、利用者の発言がなくても新しいまとまりにする。 */
+function opensTurn(entry: Entry | undefined): boolean {
+  return entry?.kind === "user" || entry?.kind === "compaction";
+}
+
 /**
  * 終わったターンの、利用者の発言と最後の返答の間にあるツールと途中の返答を 1 行にまとめる。
  * 動いているターンは、手順を積んだまま見せる。
@@ -21,14 +26,20 @@ export function groupTurns(
   const rows: Row[] = [];
   const turns: Entry[][] = [];
   for (const entry of entries) {
-    if (entry.kind === "user" || turns.length === 0) turns.push([]);
+    if (opensTurn(entry) || turns.length === 0) turns.push([]);
     turns.at(-1)?.push(entry);
   }
   turns.forEach((turn, index) => {
     const finished = index < turns.length - 1 || !live;
-    const start = turn[0]?.kind === "user" ? 1 : 0;
+    const start = opensTurn(turn[0]) ? 1 : 0;
+    // 手順の途中で要約が起きたターンは、最後の返答がないので、手順をすべてまとめる
+    const cut =
+      turns[index + 1]?.[0]?.kind === "compaction" &&
+      turn.at(-1)?.kind === "tool";
     // 最後の返答のあとに続くのは、中断などの知らせだけ
-    const report = turn.findLastIndex((entry) => entry.kind === "assistant");
+    const report = cut
+      ? turn.length
+      : turn.findLastIndex((entry) => entry.kind === "assistant");
     const middle = turn.slice(start, Math.max(report, start));
     const collapsible =
       finished &&

@@ -135,6 +135,8 @@ export function createCommands(context: CommandContext): Commands {
         workspace: await readWorkspace(snapshot.summary.cwd),
       };
     },
+    "session.earlier": ({ sessionId, before }) =>
+      sessions.earlier(sessionId, before),
     "session.send": ({ sessionId, text, images }) => {
       sessions.send(sessionId, text, images);
       return { ok: true };
