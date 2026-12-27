@@ -300,9 +300,13 @@ export function PluginFrame({
         };
         target?.postMessage(result, origin);
       };
-      // 画面が勝手に Claude を動かさないよう、利用者が操作した直後だけ受ける
-      if (!sessionId || !navigator.userActivation?.isActive)
-        return answer(false);
+      // 画面が勝手に Claude を動かさないよう、利用者がこの画面を操作した直後だけ受ける。
+      // userActivation は窓の全体の値なので、フォーカスがこの画面にあることも確かめる
+      const isOperated =
+        !hidden &&
+        document.activeElement === frame.current &&
+        navigator.userActivation?.isActive;
+      if (!sessionId || !isOperated) return answer(false);
       try {
         await rpcCall("session.appMessage", {
           sessionId,
@@ -315,7 +319,7 @@ export function PluginFrame({
         answer(false);
       }
     },
-    [origin, plugin, sessionId],
+    [origin, plugin, sessionId, hidden],
   );
   useEffect(() => {
     send();

@@ -333,6 +333,8 @@ describe("プラグインの画面からの文", () => {
   async function sendFrom(options: {
     sessionId: string | null;
     active: boolean;
+    focused?: boolean;
+    hidden?: boolean;
     status?: "ok" | "error";
   }) {
     const requests: unknown[] = [];
@@ -361,10 +363,12 @@ describe("プラグインの画面からの文", () => {
         path="/list"
         title="List"
         sessionId={options.sessionId}
-        hidden={false}
+        hidden={options.hidden ?? false}
       />,
     );
-    const child = document.querySelector("iframe")?.contentWindow;
+    const frame = document.querySelector("iframe");
+    if (options.focused ?? true) frame?.focus();
+    const child = frame?.contentWindow;
     if (!child) throw new Error("iframe がありません");
     const post = vi.spyOn(child, "postMessage");
     window.dispatchEvent(
@@ -406,6 +410,17 @@ describe("プラグインの画面からの文", () => {
       sent: false,
       requests: [],
     });
+  });
+
+  it("ほかの場所を操作しているときと、裏にある画面からの文は送らない", async () => {
+    const unsent = { sent: false, requests: [] };
+    expect(
+      await sendFrom({ sessionId: "s1", active: true, focused: false }),
+    ).toEqual(unsent);
+    cleanup();
+    expect(
+      await sendFrom({ sessionId: "s1", active: true, hidden: true }),
+    ).toEqual(unsent);
   });
 
   it("セッションが断ったら、送れなかったと答える", async () => {

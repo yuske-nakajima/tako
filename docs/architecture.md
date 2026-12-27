@@ -155,7 +155,7 @@ node-pty は optionalDependencies で、読み込めない環境では `agent.st
 - 画面は、Claude のそのツールの呼び出しが許可を待っている間は開きません
 - 画面からのツールの呼び出しは、`_meta.ui.visibility` に `app` を含むツールに限ります。書き込みのプラグインで `readOnlyHint` のないツールは、tako の画面で利用者が許してから呼びます。Claude Code の許可の設定は、画面からの呼び出しには効きません
 - 画面からの `ui/message` は、送り元の画面を示す `<tako-app>` の形で claude に送り、会話には本文と送り元を出します。本文の `&`、`<`、`>` は文字参照にし、囲みを閉じて利用者の発言を装えないようにします。確認待ちの間は、確認を断らず、答えが出そろってから送ります
-- ペインの画面からの文（`tako:message`）も、同じ `session.appMessage` で、`tool` を null にして、開いているセッションへ送ります。画面が勝手に Claude を動かさないよう、送り元の窓とオリジンを照合し、利用者の操作の直後（`navigator.userActivation.isActive`）だけ受けます。送れたかは `tako:message-result` で、プラグインのオリジンにだけ答えます
+- ペインの画面からの文（`tako:message`）も、同じ `session.appMessage` で、`tool` を null にして、開いているセッションへ送ります。画面が勝手に Claude を動かさないよう、送り元の窓とオリジンを照合し、利用者がその画面を操作した直後（画面が見えていてフォーカスがあり、`navigator.userActivation.isActive` が真のとき）だけ受けます。送れたかは `tako:message-result` で、プラグインのオリジンにだけ答えます
 - 確認待ちの間に取っておいた画面の操作は、中断、セッションの停止、起動し直し、tako の停止で送らずに捨て、会話にそのことを出します
 - 終わったターンの手順は 1 行にまとめますが、tako のプラグインのツールはまとめずに残します。まとめて閉じると、画面が読み直されて隠れるためです
 - tako のプラグインのツールの結果の `structuredContent` は claude の記録に残らないため、tako が `~/.tako/app-results.json` に新しいものから 1000 件、合わせて 8 MB まで残し（1 件 256 KB まで）、枝を作るときは枝の識別子でも写して、会話を開き直したときに画面に渡します
