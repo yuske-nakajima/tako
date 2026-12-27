@@ -223,6 +223,17 @@ export const EntryView = memo(function EntryView({
       return (
         <ShellCard entry={entry} onStop={onStopShell} rendered={rendered} />
       );
+    case "compaction":
+      return (
+        <details className="entry entry-compaction">
+          <summary>
+            <span>{t("entry.compacted")}</span>
+          </summary>
+          <div className="entry-compaction-text">
+            <Markdown text={entry.text} />
+          </div>
+        </details>
+      );
     case "notice":
       return (
         <p className="entry entry-notice" data-level={entry.level}>

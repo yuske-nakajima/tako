@@ -1,6 +1,7 @@
 import type { UUID } from "node:crypto";
 import { access, constants } from "node:fs/promises";
 import path from "node:path";
+import type { SessionStoreEntry } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import {
   type Image,
@@ -131,6 +132,10 @@ export interface AgentHistoryMessage {
   type: string;
   uuid: string;
   message: unknown;
+  /** 会話の要約。SDK の型にはないが、返す値には入っている。 */
+  isCompactSummary?: boolean;
+  /** 記録された時刻。SDK の型にはないが、返す値には入っている。 */
+  timestamp?: string;
 }
 
 /** tako が使う Agent SDK の機能。テストは偽物に差し替える。 */
@@ -150,6 +155,16 @@ export interface AgentSdk {
     sessionId: string,
     cwd: string,
   ): Promise<AgentHistoryMessage[]>;
+  /**
+   * getSessionMessages が返さない、要約より前の会話。1 つ前の要約から before の要約の手前までを返す。
+   * @param before 要約の識別子
+   * @returns 記録に before の要約がないときは null
+   */
+  getEarlierMessages(
+    sessionId: string,
+    cwd: string,
+    before: string,
+  ): Promise<AgentHistoryMessage[] | null>;
   /** title を渡さないと、SDK は元の名前に " (fork)" を付けて記録する。 */
   forkSession(
     sessionId: string,
@@ -200,6 +215,149 @@ export async function findClaudeExecutable(
     }
   }
   return null;
+}
+
+/** 記録の中の要約。start から end までが、境目の行から要約の文の行まで。 */
+interface RecordedCompaction {
+  start: number;
+  end: number;
+  /** 要約の直前の発言。 */
+  leaf: string | null;
+  /** 要約のあとも Claude に残した発言。 */
+  kept: Set<string>;
+}
+
+type RecordReader = (
+  append: (entries: SessionStoreEntry[]) => void,
+) => Promise<unknown>;
+
+const uuidOf = (value: unknown) => (typeof value === "string" ? value : null);
+
+/**
+ * 記録から、before の要約の手前の区間を取り出す。巻き戻しで消えた要約では区切らない。
+ * 長い会話の記録は数百 MB になるので、行は直前の 2 区間しか持たず、足りないときだけもう一度読む。
+ * @param read 記録の行を、書かれた順に append へ渡す
+ * @returns before の要約が記録になければ null
+ */
+export async function earlierSegment(
+  read: RecordReader,
+  before: string,
+): Promise<SessionStoreEntry[] | null> {
+  const lines = new Map<string, { parent: string | null; position: number }>();
+  const compactions: RecordedCompaction[] = [];
+  let opened: RecordedCompaction | null = null;
+  let target: RecordedCompaction | null = null;
+  let position = 0;
+  let previous: { start: number; entries: SessionStoreEntry[] } | null = null;
+  let current = { start: 0, entries: [] as SessionStoreEntry[] };
+
+  await read((entries) => {
+    for (const entry of entries) {
+      if (target) return;
+      const uuid = uuidOf(entry.uuid);
+      if (uuid) lines.set(uuid, { parent: uuidOf(entry.parentUuid), position });
+      if (entry.isSidechain !== true) {
+        if (entry.type === "system" && entry.subtype === "compact_boundary") {
+          opened = {
+            start: position,
+            end: position,
+            leaf: uuidOf(entry.logicalParentUuid),
+            kept: keptMessages(entry.compactMetadata),
+          };
+          previous = current;
+          current = { start: position, entries: [] };
+        } else if (entry.isCompactSummary === true && opened) {
+          opened.end = position;
+          if (uuid === before) target = opened;
+          else compactions.push(opened);
+          opened = null;
+        }
+      }
+      current.entries.push(entry);
+      position += 1;
+    }
+  });
+  // 読む関数の中での代入は、型の絞り込みに反映されない
+  const found = target as RecordedCompaction | null;
+  if (!found) return null;
+
+  const { start, erased } = segmentStart(found, compactions, lines);
+  const isErased = (at: number) =>
+    erased.some((item) => at >= item.start && at <= item.end);
+  const held = previous as typeof current | null;
+  if (held && held.start === start)
+    return upToLeaf(
+      held.entries.filter((_, index) => !isErased(start + index)),
+      found.leaf,
+    );
+  const segment: SessionStoreEntry[] = [];
+  position = 0;
+  await read((entries) => {
+    for (const entry of entries) {
+      if (position >= start && position < found.start && !isErased(position))
+        segment.push(entry);
+      position += 1;
+    }
+  });
+  return upToLeaf(segment, found.leaf);
+}
+
+/**
+ * 要約の直前の発言につながる、後ろの行を除く。要約の直前に巻き戻すと、消えた発言がそこに残り、
+ * SDK は記録の最後の行を会話の終わりとして読む。
+ */
+function upToLeaf(
+  entries: SessionStoreEntry[],
+  leaf: string | null,
+): SessionStoreEntry[] {
+  if (leaf === null) return entries;
+  const erased = new Set([leaf]);
+  return entries.filter((entry) => {
+    const parent = uuidOf(entry.parentUuid);
+    if (parent === null || !erased.has(parent)) return true;
+    const uuid = uuidOf(entry.uuid);
+    if (uuid) erased.add(uuid);
+    return false;
+  });
+}
+
+function keptMessages(metadata: unknown): Set<string> {
+  const kept = (metadata as { preservedMessages?: { uuids?: unknown } } | null)
+    ?.preservedMessages?.uuids;
+  return new Set(Array.isArray(kept) ? kept.map(String) : []);
+}
+
+/**
+ * 要約の直前の発言から親をたどり、1 つ前の要約の位置を探す。
+ * 要約より前の、残していない発言に親がつながるときは、その要約は巻き戻しで消えている。
+ */
+function segmentStart(
+  target: RecordedCompaction,
+  compactions: RecordedCompaction[],
+  lines: ReadonlyMap<string, { parent: string | null; position: number }>,
+): { start: number; erased: RecordedCompaction[] } {
+  const erased: RecordedCompaction[] = [];
+  // 壊れた記録で親が輪になっていても、たどり続けない
+  const visited = new Set<string>();
+  let uuid = target.leaf;
+  for (const compaction of compactions.toReversed()) {
+    let line = uuid === null ? undefined : lines.get(uuid);
+    while (uuid !== null && line && line.position > compaction.start) {
+      visited.add(uuid);
+      uuid = line.parent;
+      line = uuid === null || visited.has(uuid) ? undefined : lines.get(uuid);
+    }
+    if (
+      !line ||
+      uuid === null ||
+      line.position === compaction.start ||
+      uuid === compaction.leaf ||
+      compaction.kept.has(uuid)
+    )
+      return { start: compaction.start, erased };
+    erased.push(compaction);
+  }
+  return { start: 0, erased };
 }
 
 /** セッションの claude に、tako のセッションの識別子を渡す環境変数。 */
@@ -390,6 +548,47 @@ export function createAgentSdk(): AgentSdk {
     },
     async getSessionMessages(sessionId, cwd) {
       return (await load()).getSessionMessages(sessionId, { dir: cwd });
+    },
+    async getEarlierMessages(sessionId, cwd, before) {
+      const sdk = await load();
+      const entries = await earlierSegment(
+        (append) =>
+          sdk.importSessionToStore(
+            sessionId,
+            {
+              append: async (_key, lines) => append(lines),
+              load: async () => null,
+            },
+            { dir: cwd, includeSubagents: false },
+          ),
+        before,
+      );
+      if (!entries) return null;
+      // 巻き戻しで消えた発言などを除く読み方は、SDK に任せる
+      const messages: AgentHistoryMessage[] = await sdk.getSessionMessages(
+        sessionId,
+        {
+          dir: cwd,
+          sessionStore: { append: async () => {}, load: async () => entries },
+        },
+      );
+      // 要約のあとの発言が、要約のあとも残した発言につながっていると、SDK は区間の先頭の要約を返さない
+      const summary = entries.find(
+        (entry) =>
+          entry.isCompactSummary === true && entry.isSidechain !== true,
+      );
+      if (
+        summary?.uuid &&
+        !messages.some((message) => message.uuid === summary.uuid)
+      )
+        messages.unshift({
+          type: summary.type,
+          uuid: summary.uuid,
+          message: summary.message,
+          isCompactSummary: true,
+          timestamp: summary.timestamp,
+        });
+      return messages;
     },
     async forkSession(sessionId, cwd, upToMessageId, title) {
       const result = await (await load()).forkSession(sessionId, {

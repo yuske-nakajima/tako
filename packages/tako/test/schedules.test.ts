@@ -103,6 +103,7 @@ function snapshotOf(run: FakeRun): SessionSnapshot {
       pluginErrors: [],
       ...run.state,
     },
+    earlier: null,
     workspace: null,
     entries: [
       {

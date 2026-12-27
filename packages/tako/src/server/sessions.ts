@@ -53,6 +53,7 @@ import {
 } from "./shell.js";
 import {
   type AppSource,
+  firstCompaction,
   formatAppMessage,
   historyIds,
   type InitPlugins,
@@ -144,6 +145,8 @@ class Session {
   historyLoading: Promise<void> | null = null;
   /** null は、動かしていた間に増えた記録を、まだ確かめていない。 */
   historyMark: HistoryMark | null = null;
+  /** 会話の項目より前にある会話を読むときの、すぐ後ろの要約の識別子。 */
+  earlier: string | null = null;
   /** 記録の更新の確認。重ねて読まない。 */
   refreshing: Promise<void> | null = null;
   seq = 0;
@@ -431,6 +434,7 @@ export class SessionManager {
       entries,
       state: state ? session.state() : null,
       reset,
+      earlier: reset ? session.earlier : null,
     });
     if (!state) return;
     this.#options.publish({ type: "sessions" });
@@ -805,10 +809,14 @@ export class SessionManager {
     modified: number | null,
     messages: AgentHistoryMessage[],
   ): void {
-    session.transcript.reloadHistory(
-      messages,
-      session.historyMark?.ids ?? new Set(),
-    );
+    const compaction = firstCompaction(messages);
+    const previous = session.historyMark?.ids ?? new Set<string>();
+    if (compaction === null) session.earlier = null;
+    // 知らない要約から始まる記録には、前に読んだ会話が入っていない。画面は session.earlier で読む
+    if (compaction !== null && !session.transcript.get(compaction)) {
+      session.earlier = compaction;
+      session.transcript.startOver(messages, previous);
+    } else session.transcript.reloadHistory(messages, previous);
     session.historyMark = { modified, ids: historyIds(messages) };
     const results = this.#options.appResults;
     if (results)
@@ -855,10 +863,14 @@ export class SessionManager {
       return;
     }
     const before = session.transcript.entries();
+    const { earlier } = session;
     this.#applyHistory(session, info.lastModified, messages);
     const after = session.transcript.entries();
     // 後ろに増えただけなら、増えた分だけを送る
-    if (before.every((entry, index) => entry.id === after[index]?.id))
+    if (
+      session.earlier === earlier &&
+      before.every((entry, index) => entry.id === after[index]?.id)
+    )
       this.#emit(
         session,
         after.filter(
@@ -989,7 +1001,34 @@ export class SessionManager {
       state: session.state(),
       workspace: null,
       entries: session.transcript.entries(),
+      earlier: session.earlier,
       seq: session.seq,
+    };
+  }
+
+  /** 要約より前の会話を、1 つ前の要約まで読む。 */
+  async earlier(
+    sessionId: string,
+    before: string,
+  ): Promise<{ entries: Entry[]; earlier: string | null }> {
+    const session = this.#get(sessionId);
+    const messages = await this.#options.sdk.getEarlierMessages(
+      session.id,
+      session.cwd,
+      before,
+    );
+    if (!messages)
+      throw new CommandError(
+        RPC_ERROR.notFound,
+        "The earlier conversation was not found",
+      );
+    const transcript = new Transcript();
+    transcript.loadHistory(messages);
+    const results = this.#options.appResults;
+    if (results) transcript.restoreStructured(results.forSession(session.id));
+    return {
+      entries: transcript.entries(),
+      earlier: firstCompaction(messages),
     };
   }
 

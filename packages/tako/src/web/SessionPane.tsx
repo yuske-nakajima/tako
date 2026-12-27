@@ -30,14 +30,16 @@ export function SessionPane({
   onClosed?: (summary: SessionSummary) => void;
 }) {
   const t = useT();
-  const { snapshot, branches, error, missing } = useSession(
+  const { snapshot, history, branches, error, missing } = useSession(
     sessionId,
     connection,
   );
   // 閉じたあとに、閉じる前の題名と cwd を覚えるため。発言のない会話は claude が保存せず開き直せないので覚えない
   const summary = useRef<SessionSummary | null>(null);
   if (snapshot)
-    summary.current = snapshot.entries.some((entry) => entry.kind === "user")
+    summary.current = snapshot.entries.some(
+      (entry) => entry.kind === "user" || entry.kind === "compaction",
+    )
       ? snapshot.summary
       : null;
   const [failure, setFailure] = useState<string | null>(null);
@@ -132,6 +134,7 @@ export function SessionPane({
       )}
       <Conversation
         snapshot={snapshot}
+        history={history}
         branches={branches}
         sessions={sessions}
         actions={actions}

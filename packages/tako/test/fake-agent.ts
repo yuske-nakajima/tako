@@ -179,6 +179,8 @@ export interface FakeSdk extends AgentSdk {
   queries: FakeQuery[];
   sessions: AgentSessionInfo[];
   histories: Map<string, AgentHistoryMessage[]>;
+  /** `セッション/要約の識別子` ごとの、要約より前の会話。 */
+  earlier: Map<string, AgentHistoryMessage[]>;
   /** renameSession で付けた名前。 */
   renamed: Map<string, string>;
   /** claude が記録を作ったセッション。ほかの renameSession は失敗する。 */
@@ -195,6 +197,7 @@ export function createFakeSdk(): FakeSdk {
     queries: [],
     sessions: [],
     histories: new Map(),
+    earlier: new Map(),
     renamed: new Map(),
     recorded: new Set(),
     executable: "/usr/local/bin/claude",
@@ -218,6 +221,9 @@ export function createFakeSdk(): FakeSdk {
     },
     async getSessionMessages(sessionId) {
       return sdk.histories.get(sessionId) ?? [];
+    },
+    async getEarlierMessages(sessionId, _cwd, before) {
+      return sdk.earlier.get(`${sessionId}/${before}`) ?? null;
     },
     async forkSession(sessionId, _cwd, upToMessageId, title) {
       forks += 1;

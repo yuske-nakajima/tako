@@ -13,9 +13,10 @@ import type { AgentHistoryMessage } from "../src/server/agent.js";
 import { AppResultStore } from "../src/server/app-results.js";
 import { SessionManager } from "../src/server/sessions.js";
 import { SHELL_OUTPUT_LIMIT, type ShellHandlers } from "../src/server/shell.js";
-import type {
-  PluginEventBody,
-  ServerEvent,
+import {
+  type PluginEventBody,
+  RPC_ERROR,
+  type ServerEvent,
 } from "../src/shared/rpc-contract.js";
 import {
   assistantText,
@@ -588,6 +589,162 @@ describe("ターミナルで進んだ会話", () => {
     record(sessionId, [...first, answer("a1", "two"), user("u2", "three")]);
     await manager.resume(sessionId);
     expect(await texts(sessionId)).toEqual(["one", "two", "three"]);
+  });
+
+  const summary = (uuid: string, text: string, timestamp?: string) => ({
+    ...user(uuid, text),
+    isCompactSummary: true,
+    timestamp,
+  });
+
+  it("要約で始まる記録は、要約を区切りにし、前の会話を読むための識別子を返す", async () => {
+    const sessionId = await stopped([
+      summary("c1", "summary", "2026-01-01T00:00:02Z"),
+      // 要約のあとも Claude に残した発言は、要約より前の時刻を持つ
+      { ...answer("a1", "kept"), timestamp: "2026-01-01T00:00:01Z" },
+      { ...user("u2", "next"), timestamp: "2026-01-01T00:00:03Z" },
+    ]);
+    const snapshot = await manager.get(sessionId);
+    expect(snapshot.earlier).toBe("c1");
+    expect(snapshot.entries).toMatchObject([
+      { kind: "assistant", text: "kept" },
+      { kind: "compaction", id: "c1", text: "summary" },
+      { kind: "user", text: "next" },
+    ]);
+  });
+
+  it("前の会話を 1 区間読み、さらに前がなければ null を返す", async () => {
+    const sessionId = await stopped([summary("c2", "summary")]);
+    sdk.earlier.set(`${sessionId}/c2`, [
+      summary("c1", "older"),
+      user("u2", "two"),
+    ]);
+    sdk.earlier.set(`${sessionId}/c1`, [user("u1", "one")]);
+    expect(await manager.earlier(sessionId, "c2")).toMatchObject({
+      entries: [{ kind: "compaction" }, { kind: "user", text: "two" }],
+      earlier: "c1",
+    });
+    expect(await manager.earlier(sessionId, "c1")).toMatchObject({
+      entries: [{ text: "one" }],
+      earlier: null,
+    });
+    await expect(manager.earlier(sessionId, "missing")).rejects.toMatchObject({
+      code: RPC_ERROR.notFound,
+    });
+  });
+
+  it("開いている間に要約が起きたら、前の会話の識別子を付けて置き換え、送っていない ! を残す", async () => {
+    const first = [user("u1", "one"), answer("a1", "two")];
+    const sessionId = await stopped(first);
+    await manager.runShell(sessionId, "ls");
+    record(sessionId, [summary("c1", "summary"), user("u2", "three")]);
+    expect(await texts(sessionId)).toEqual(["summary", "three", "shell"]);
+    expect(sessionEvents().at(-1)).toMatchObject({
+      reset: true,
+      earlier: "c1",
+    });
+    // 要約が起きる前まで巻き戻した
+    record(sessionId, [...first, user("u3", "again")]);
+    expect((await manager.get(sessionId)).earlier).toBeNull();
+  });
+
+  it("残した発言がすべて前と同じでも、要約が起きたら全体を置き換える", async () => {
+    const kept = { ...user("u1", "one"), timestamp: "2026-01-01T00:00:01Z" };
+    const sessionId = await stopped([kept]);
+    record(sessionId, [summary("c1", "summary", "2026-01-01T00:00:02Z"), kept]);
+    expect(await texts(sessionId)).toEqual(["one", "summary"]);
+    expect(sessionEvents().at(-1)).toMatchObject({
+      reset: true,
+      earlier: "c1",
+    });
+  });
+
+  it("要約が起きても、記録に残らなかった発言と知らせを残す", async () => {
+    const { sessionId, query } = await start("one");
+    query.emit(assistantText("a1", "m1", "two"));
+    query.emit(success);
+    await settle();
+    manager.send(sessionId, "lost");
+    query.fail(new Error("boom"));
+    await settle();
+    const first = sdk.histories.get(sessionId);
+    const recorded = (await manager.get(sessionId)).entries[0]?.id as string;
+    record(sessionId, first ?? [user(recorded, "one"), answer("a1", "two")]);
+    expect(await texts(sessionId)).toEqual(["one", "two", "lost", "boom"]);
+    record(sessionId, [summary("c1", "summary"), user("u3", "three")]);
+    expect(await texts(sessionId)).toEqual([
+      "lost",
+      "boom",
+      "summary",
+      "three",
+    ]);
+    record(sessionId, [summary("c2", "again"), user("u4", "four")]);
+    expect(await texts(sessionId)).toEqual(["lost", "boom", "again", "four"]);
+  });
+
+  it("tako で動かした分の記録を読む前に要約が起きたら、記録から読める会話を外す", async () => {
+    const { sessionId, query } = await start("one");
+    query.emit(assistantText("a1", "m1", "two"));
+    query.emit(success);
+    await settle();
+    query.fail(new Error("boom"));
+    await settle();
+    record(sessionId, [summary("c1", "summary"), user("u2", "three")]);
+    expect(await texts(sessionId)).toEqual(["boom", "summary", "three"]);
+    expect((await manager.get(sessionId)).earlier).toBe("c1");
+  });
+
+  it("要約の文が届かなかったときは、あとの別の知らせを要約として扱わない", async () => {
+    const { sessionId, query } = await start("one");
+    query.emit({ type: "system", subtype: "compact_boundary", uuid: "b1" });
+    query.emit(assistantText("a1", "m1", "two"));
+    query.emit({
+      type: "user",
+      uuid: "n1",
+      isSynthetic: true,
+      parent_tool_use_id: null,
+      message: { role: "user", content: [{ type: "text", text: "other" }] },
+    });
+    await settle();
+    expect(await texts(sessionId)).toEqual(["one", "two"]);
+  });
+
+  it("tako で動いている間の要約は、前の会話を残したまま区切りを足す", async () => {
+    const { sessionId, query } = await start("one");
+    query.emit(assistantText("a1", "m1", "two"));
+    query.emit({ type: "system", subtype: "compact_boundary", uuid: "b1" });
+    query.emit({
+      type: "user",
+      uuid: "c1",
+      isSynthetic: true,
+      parent_tool_use_id: null,
+      message: { role: "user", content: [{ type: "text", text: "summary" }] },
+    });
+    query.emit(assistantText("a2", "m2", "three"));
+    query.emit(success);
+    await settle();
+    expect(await texts(sessionId)).toEqual(["one", "two", "summary", "three"]);
+    // 止まったあとに要約から後ろの記録を読んでも、前の会話を残す
+    record(sessionId, [
+      summary("c1", "summary"),
+      answer("a2", "three"),
+      user("u2", "four"),
+    ]);
+    query.fail(new Error("boom"));
+    await settle();
+    expect(await texts(sessionId)).toEqual([
+      "one",
+      "two",
+      "summary",
+      "three",
+      "boom",
+      "four",
+    ]);
+    expect((await manager.get(sessionId)).earlier).toBeNull();
+    // 次の要約のあとは、記録から読める会話を外す
+    record(sessionId, [summary("c2", "again"), user("u3", "five")]);
+    expect(await texts(sessionId)).toEqual(["boom", "again", "five"]);
+    expect((await manager.get(sessionId)).earlier).toBe("c2");
   });
 
   it("前の部分が変わった記録では、全体を置き換え、送っていない ! を残す", async () => {

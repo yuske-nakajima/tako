@@ -144,6 +144,7 @@ export function sampleSnapshot(
       entryCount: 12,
     },
     entries: sampleEntries(),
+    earlier: null,
     seq: 1,
   };
 }

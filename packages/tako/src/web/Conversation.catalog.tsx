@@ -9,6 +9,7 @@ import {
   sampleSnapshot,
   sampleSummary,
 } from "./catalog/samples.js";
+import type { EarlierHistory } from "./useSessions.js";
 
 const noop = () => {};
 const actions: ConversationActions = {
@@ -46,13 +47,20 @@ const actions: ConversationActions = {
 
 export default defineCatalog<{
   snapshot: SessionSnapshot;
+  history?: Omit<EarlierHistory, "load">;
   branches: { messageId: string; sessionIds: string[] }[];
   sessions: SessionSummary[];
 }>({
   title: "Conversation",
   description:
     "One session: the directory summary, branches, entries, permission prompts, tasks, and the composer.",
-  render: (args) => <Conversation {...args} actions={actions} />,
+  render: ({ history, ...args }) => (
+    <Conversation
+      {...args}
+      history={history && { ...history, load: noop }}
+      actions={actions}
+    />
+  ),
   stories: [
     {
       name: "Waiting for permission",
@@ -91,6 +99,21 @@ export default defineCatalog<{
             forkOf: { sessionId: "s2", messageId: "a2", localMessageId: null },
           }),
         ],
+      },
+    },
+    {
+      name: "Earlier conversation could not be loaded",
+      note: "The conversation before a summary loads as you scroll up. After a failure, the button tries again.",
+      args: {
+        snapshot: sampleSnapshot(),
+        history: {
+          entries: [],
+          more: true,
+          loading: false,
+          failed: true,
+        },
+        branches: [],
+        sessions: [],
       },
     },
     {

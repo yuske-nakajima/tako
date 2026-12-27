@@ -127,6 +127,10 @@ export class Transcript {
   /** 書き終えた応答ごとの、文の数。 */
   readonly #finishedText = new Map<string, number>();
   readonly #denied = new Set<string>();
+  /** 要約の区切りが届き、次に要約の文が届く。 */
+  #compacting = false;
+  /** 記録に残らなかったと確かめた項目。 */
+  readonly #unrecorded = new Set<string>();
   /** 送った `!` ごとの、付けた発言の識別子。 */
   readonly #sentWith = new Map<string, string>();
   #tasks = new Map<string, BackgroundTask>();
@@ -371,6 +375,7 @@ export class Transcript {
         break;
       case "assistant": {
         if (message.parent_tool_use_id != null) break;
+        this.#compacting = false;
         const body = isRecord(message.message) ? message.message : {};
         const key =
           typeof body.id === "string" ? body.id : String(message.uuid);
@@ -388,13 +393,27 @@ export class Transcript {
         break;
       }
       case "user":
-        // 送った文は送るときに足しているので、ここではツールの結果だけを読む
-        if (message.parent_tool_use_id == null)
-          this.#toolResults(
-            blocksOf(message.message),
+        if (message.parent_tool_use_id != null) break;
+        if (this.#compacting && message.isSynthetic === true) {
+          this.#compacting = false;
+          this.#put(
+            {
+              kind: "compaction",
+              id: String(message.uuid),
+              text: textOf(blocksOf(message.message)),
+              at: new Date().toISOString(),
+            },
             changed,
-            structuredOf(message.tool_use_result),
           );
+          break;
+        }
+        this.#compacting = false;
+        // 送った文は送るときに足しているので、ここではツールの結果だけを読む
+        this.#toolResults(
+          blocksOf(message.message),
+          changed,
+          structuredOf(message.tool_use_result),
+        );
         break;
       case "result": {
         turnEnded = !(
@@ -421,6 +440,7 @@ export class Transcript {
         break;
       case "system": {
         tasks = this.#systemMessage(message);
+        if (message.subtype === "compact_boundary") this.#compacting = true;
         // 許可のモードや設定の規則で、利用者に確認せずに断ったツール
         if (
           message.subtype === "permission_denied" &&
@@ -496,8 +516,17 @@ export class Transcript {
     this.#finishedText.clear();
     const changed: Entry[] = [];
     let shell: Extract<Entry, { kind: "shell" }> | null = null;
-    for (const message of messages) {
+    for (const message of inOrder(messages)) {
       const blocks = blocksOf(message.message);
+      if (message.isCompactSummary) {
+        this.put({
+          kind: "compaction",
+          id: message.uuid,
+          text: textOf(blocks),
+          at: message.timestamp ?? null,
+        });
+        continue;
+      }
       const local = message.type === "user" ? localCommandOf(blocks) : null;
       if (local) {
         if (local.kind === "input") {
@@ -570,7 +599,14 @@ export class Transcript {
     const head: Entry[] = [];
     const tail: Entry[] = [];
     let anchor: string | null = null;
-    for (const entry of before) {
+    // 要約から始まる記録には、それより前の会話が入っていないので、残らなかったとは言えない
+    const compaction = firstCompaction(messages);
+    const divider = before.findIndex((entry) => entry.id === compaction);
+    const covered =
+      compaction !== null && divider < 0 && previous.size === 0
+        ? before.length
+        : divider;
+    for (const [index, entry] of before.entries()) {
       const key = recordKey(entry);
       if (recorded.has(key)) {
         anchor = key;
@@ -580,6 +616,7 @@ export class Transcript {
         // 記録に残った発言に付けた `!` は、その記録から組み立てる
         if (!lost(this.#sentWith.get(entry.id) ?? key)) continue;
       } else if (!lost(key)) continue;
+      if (index > covered) this.#unrecorded.add(key);
       if (anchor !== null)
         kept.set(anchor, [...(kept.get(anchor) ?? []), entry]);
       else if (entry.kind === "shell" && !entry.sent) tail.push(entry);
@@ -597,6 +634,28 @@ export class Transcript {
         for (const item of kept.get(key) ?? []) this.put(item);
     }
     for (const entry of tail) this.put(entry);
+  }
+
+  /**
+   * 知らない要約から始まる記録を読み直す。前の会話は記録から読めるので外し、
+   * 記録に残らなかった発言や知らせだけを残す。
+   */
+  startOver(
+    messages: AgentHistoryMessage[],
+    previous: ReadonlySet<string>,
+  ): void {
+    const before = this.entries();
+    // 記録をまだ読んでいなければ、どの発言も記録にあるものとして外す
+    const unread = previous.size === 0;
+    const last = before.findLastIndex((entry) => entry.kind === "compaction");
+    const end = unread ? before.length : Math.max(last, 0);
+    for (const entry of before.slice(0, end)) {
+      if (entry.kind === "shell" && !entry.sent) continue;
+      if (unread && entry.kind === "notice") continue;
+      if (!this.#unrecorded.has(recordKey(entry)))
+        this.#entries.delete(entry.id);
+    }
+    this.reloadHistory(messages, previous);
   }
 
   /** 記録に残らない、画面の結果と `!` の終わり方を、前の項目から移す。 */
@@ -652,6 +711,39 @@ export class Transcript {
   clearTasks(): void {
     this.#tasks.clear();
   }
+}
+
+/** 記録にある最初の要約の識別子。それより前の会話は、記録を読んだ結果に入っていない。 */
+export function firstCompaction(
+  messages: AgentHistoryMessage[],
+): string | null {
+  return messages.find((message) => message.isCompactSummary)?.uuid ?? null;
+}
+
+/**
+ * SDK は、要約のあとも Claude に残した発言を、要約の後ろに並べて返す。
+ * 要約が起きた位置に区切りを出すため、要約より前の時刻の発言を要約の前に戻す。
+ */
+function inOrder(messages: AgentHistoryMessage[]): AgentHistoryMessage[] {
+  const ordered: AgentHistoryMessage[] = [];
+  let summary: AgentHistoryMessage | null = null;
+  for (const message of messages) {
+    if (
+      summary &&
+      !(
+        message.timestamp !== undefined &&
+        summary.timestamp !== undefined &&
+        message.timestamp < summary.timestamp
+      )
+    ) {
+      ordered.push(summary);
+      summary = null;
+    }
+    if (message.isCompactSummary) summary = message;
+    else ordered.push(message);
+  }
+  if (summary) ordered.push(summary);
+  return ordered;
 }
 
 /** 動いている間に組み立てた項目と、記録から組み立てた項目を照らす識別子。 */
