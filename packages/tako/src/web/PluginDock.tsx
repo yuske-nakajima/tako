@@ -1,7 +1,10 @@
 import {
+  isTakoMessageRequest,
   isTakoPointResultMessage,
+  TAKO_MESSAGE_RESULT,
   TAKO_POINT,
   TAKO_READY,
+  type TakoMessageResult,
   type TakoPointKind,
   type TakoPointMessage,
   type ThemeName,
@@ -248,6 +251,7 @@ export function useMediaQuery(query: string): boolean {
  * 受け取りは送り元の窓とオリジンを照合する。
  */
 export function PluginFrame({
+  plugin,
   origin,
   path,
   title,
@@ -256,6 +260,7 @@ export function PluginFrame({
   point = null,
   onPointed,
 }: {
+  plugin: string;
   origin: string;
   path: string;
   title: string;
@@ -282,6 +287,36 @@ export function PluginFrame({
     if (step.current)
       frame.current?.contentWindow?.postMessage(step.current, origin);
   }, [origin]);
+  /** 画面の文を、開いているセッションへ利用者の発言として送り、送れたかを答える。 */
+  const sendMessage = useCallback(
+    async ({ id, text }: { id: string; text: string }) => {
+      const target = frame.current?.contentWindow;
+      const answer = (sent: boolean) => {
+        const result: TakoMessageResult = {
+          type: TAKO_MESSAGE_RESULT,
+          version: 1,
+          id,
+          sent,
+        };
+        target?.postMessage(result, origin);
+      };
+      // 画面が勝手に Claude を動かさないよう、利用者が操作した直後だけ受ける
+      if (!sessionId || !navigator.userActivation?.isActive)
+        return answer(false);
+      try {
+        await rpcCall("session.appMessage", {
+          sessionId,
+          plugin,
+          tool: null,
+          text,
+        });
+        answer(true);
+      } catch {
+        answer(false);
+      }
+    },
+    [origin, plugin, sessionId],
+  );
   useEffect(() => {
     send();
   }, [send]);
@@ -298,10 +333,11 @@ export function PluginFrame({
         sendStep();
       } else if (isTakoPointResultMessage(data))
         waiting.current.get(data.id)?.(data.found);
+      else if (isTakoMessageRequest(data)) void sendMessage(data);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [origin, send, sendStep]);
+  }, [origin, send, sendStep, sendMessage]);
   useEffect(() => {
     if (!point || !onPointed) return;
     let cancelled = false;
@@ -373,7 +409,7 @@ export function PluginFrame({
       src={new URL(path, origin).href}
       // プラグインのサーバーは tako と別のポートなので、allow-same-origin でもプラグイン自身のオリジンになる。
       // cookie はポートで分かれないので、127.0.0.1 の cookie はどのプラグインの画面にも見える
-      sandbox="allow-scripts allow-same-origin allow-forms"
+      sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
       referrerPolicy="no-referrer"
       hidden={hidden}
       onLoad={() => {
@@ -540,6 +576,7 @@ export function PluginDock({
               </p>
             ) : (
               <PluginFrame
+                plugin={plugin.name}
                 origin={plugin.origin}
                 path={declared.path}
                 title={title}

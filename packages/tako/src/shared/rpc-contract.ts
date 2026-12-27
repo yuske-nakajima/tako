@@ -52,9 +52,9 @@ export const entrySchema = z.discriminatedUnion("kind", [
     id: z.string(),
     text: z.string(),
     images: z.array(imageSchema),
-    /** プラグインの画面の操作から送った文。どの画面かを示す。 */
+    /** プラグインの画面の操作から送った文。どの画面かを示す。ペインの画面では tool が null。 */
     app: z
-      .object({ plugin: z.string(), tool: z.string() })
+      .object({ plugin: z.string(), tool: z.string().nullable() })
       .nullable()
       .default(null),
   }),
@@ -611,7 +611,8 @@ export const rpcMethods = {
     params: z.strictObject({
       sessionId: z.string().min(1),
       plugin: z.string().regex(PLUGIN_NAME),
-      tool: z.string().regex(TOOL_NAME),
+      /** 会話の中の画面を出したツール。ペインの画面では null。 */
+      tool: z.string().regex(TOOL_NAME).nullable(),
       text: z.string().trim().min(1),
     }),
     result: ok,

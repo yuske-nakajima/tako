@@ -248,6 +248,7 @@ describe("プラグインの画面への tako:init", () => {
   it("プラグインのオリジンへ送り、オリジンと送り元の窓が合う tako:ready にだけ答える", () => {
     render(
       <PluginFrame
+        plugin="notes"
         origin={ORIGIN}
         path="/list"
         title="List"
@@ -258,7 +259,7 @@ describe("プラグインの画面への tako:init", () => {
     const { frame, window: child } = frameWindow();
     expect(frame.getAttribute("src")).toBe(`${ORIGIN}/list`);
     expect(frame.getAttribute("sandbox")).toBe(
-      "allow-scripts allow-same-origin allow-forms",
+      "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox",
     );
     const post = vi.spyOn(child, "postMessage");
     fireEvent.load(frame);
@@ -302,6 +303,7 @@ describe("プラグインの画面への tako:init", () => {
   it("開いているセッションが変わると、送り直す", () => {
     const { rerender } = render(
       <PluginFrame
+        plugin="notes"
         origin={ORIGIN}
         path="/list"
         title="List"
@@ -312,6 +314,7 @@ describe("プラグインの画面への tako:init", () => {
     const post = vi.spyOn(frameWindow().window, "postMessage");
     rerender(
       <PluginFrame
+        plugin="notes"
         origin={ORIGIN}
         path="/list"
         title="List"
@@ -321,6 +324,97 @@ describe("プラグインの画面への tako:init", () => {
     );
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0]?.[0]).toMatchObject({ sessionId: null });
+  });
+});
+
+describe("プラグインの画面からの文", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function sendFrom(options: {
+    sessionId: string | null;
+    active: boolean;
+    status?: "ok" | "error";
+  }) {
+    const requests: unknown[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      const request = JSON.parse(String(init.body));
+      requests.push({ method: request.method, params: request.params });
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          ...(options.status === "error"
+            ? { error: { code: -32000, message: "stopped" } }
+            : { result: { ok: true } }),
+        }),
+        { headers: { "content-type": "application/json" } },
+      );
+    });
+    Object.defineProperty(navigator, "userActivation", {
+      value: { isActive: options.active },
+      configurable: true,
+    });
+    render(
+      <PluginFrame
+        plugin="notes"
+        origin={ORIGIN}
+        path="/list"
+        title="List"
+        sessionId={options.sessionId}
+        hidden={false}
+      />,
+    );
+    const child = document.querySelector("iframe")?.contentWindow;
+    if (!child) throw new Error("iframe がありません");
+    const post = vi.spyOn(child, "postMessage");
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "tako:message", version: 1, id: "1", text: "hi" },
+        origin: ORIGIN,
+        source: child,
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "tako:message-result", id: "1" }),
+        ORIGIN,
+      ),
+    );
+    const [answer] = post.mock.calls.at(-1) as unknown as [{ sent: boolean }];
+    return { sent: answer.sent, requests };
+  }
+
+  it("利用者が操作した直後の文を、開いているセッションへ送る", async () => {
+    expect(await sendFrom({ sessionId: "s1", active: true })).toEqual({
+      sent: true,
+      requests: [
+        {
+          method: "session.appMessage",
+          params: { sessionId: "s1", plugin: "notes", tool: null, text: "hi" },
+        },
+      ],
+    });
+  });
+
+  it("操作のない文と、セッションのないときの文は送らない", async () => {
+    expect(await sendFrom({ sessionId: "s1", active: false })).toEqual({
+      sent: false,
+      requests: [],
+    });
+    cleanup();
+    expect(await sendFrom({ sessionId: null, active: true })).toEqual({
+      sent: false,
+      requests: [],
+    });
+  });
+
+  it("セッションが断ったら、送れなかったと答える", async () => {
+    const { sent } = await sendFrom({
+      sessionId: "s1",
+      active: true,
+      status: "error",
+    });
+    expect(sent).toBe(false);
   });
 });
 

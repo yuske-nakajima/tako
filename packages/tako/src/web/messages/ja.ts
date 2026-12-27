@@ -164,7 +164,7 @@ export const ja: Dictionary = {
   "tool.output": "出力",
 
   "app.title": "{plugin} · {tool} の画面",
-  "app.from": "{plugin} · {tool} の画面から",
+  "app.from": "{view} の画面から",
   "app.loadFailed": "{plugin} の画面を開けません: {message}",
   "app.confirm":
     "{plugin} の画面が {tool} を実行しようとしています。実行しますか？",

@@ -196,7 +196,13 @@ export const EntryView = memo(function EntryView({
       return (
         <div className="entry entry-user">
           {entry.app && (
-            <span className="entry-source">{t("app.from", entry.app)}</span>
+            <span className="entry-source">
+              {t("app.from", {
+                view: [entry.app.plugin, entry.app.tool]
+                  .filter(Boolean)
+                  .join(" · "),
+              })}
+            </span>
           )}
           <ImageList images={entry.images} />
           {entry.text && <p className="entry-text">{entry.text}</p>}

@@ -13,6 +13,7 @@ import type { AgentHistoryMessage } from "../src/server/agent.js";
 import { AppResultStore } from "../src/server/app-results.js";
 import { SessionManager } from "../src/server/sessions.js";
 import { SHELL_OUTPUT_LIMIT, type ShellHandlers } from "../src/server/shell.js";
+import { splitAppMessage } from "../src/server/transcript.js";
 import {
   type PluginEventBody,
   RPC_ERROR,
@@ -2078,6 +2079,22 @@ describe("プラグインの画面", () => {
       kind: "user",
       text: "What is the note?",
       app: APP,
+    });
+  });
+
+  it("ペインの画面からの文は、ツールのない送り元で送る", async () => {
+    const { sessionId, query } = await start("first");
+    await query.nextInput();
+    const app = { plugin: "minimal", tool: null };
+    manager.sendFromApp(sessionId, app, "a <b>");
+    await query.nextInput();
+    const sent = query.received.at(-1) as string;
+    expect(sent).toBe('<tako-app plugin="minimal">\na &lt;b&gt;\n</tako-app>');
+    expect(splitAppMessage(sent)).toEqual({ app, text: "a <b>" });
+    expect((await manager.get(sessionId)).entries.at(-1)).toMatchObject({
+      kind: "user",
+      text: "a <b>",
+      app,
     });
   });
 

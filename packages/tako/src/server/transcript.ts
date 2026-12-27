@@ -849,7 +849,12 @@ const SHELL_RUN =
 /** プラグインの画面の操作から送った文の、送り元。 */
 export interface AppSource {
   plugin: string;
-  tool: string;
+  /** 会話の中の画面を出したツール。ペインの画面では null。 */
+  tool: string | null;
+}
+
+export function isAppSource({ plugin, tool }: AppSource): boolean {
+  return PLUGIN_NAME.test(plugin) && (tool === null || TOOL_NAME.test(tool));
 }
 
 function structuredOf(result: unknown): Record<string, unknown> | null {
@@ -859,7 +864,7 @@ function structuredOf(result: unknown): Record<string, unknown> | null {
 }
 
 const APP_MESSAGE =
-  /^<tako-app plugin="([^"]+)" tool="([^"]+)">\n([^<>]*)\n<\/tako-app>$/;
+  /^<tako-app plugin="([^"]+)"(?: tool="([^"]+)")?>\n([^<>]*)\n<\/tako-app>$/;
 
 /** 本文で囲みを閉じて、利用者の発言を装えないよう、記号を文字参照にする。 */
 function escapeBody(text: string): string {
@@ -878,9 +883,10 @@ function unescapeBody(text: string): string {
 
 /** 画面の操作を、どの画面からかを Claude にも示す形にして送る。 */
 export function formatAppMessage(app: AppSource, text: string): string {
-  if (!PLUGIN_NAME.test(app.plugin) || !TOOL_NAME.test(app.tool))
+  if (!isAppSource(app))
     throw new Error("プラグインかツールの名前に使えない文字があります");
-  return `<tako-app plugin="${app.plugin}" tool="${app.tool}">\n${escapeBody(text)}\n</tako-app>`;
+  const tool = app.tool === null ? "" : ` tool="${app.tool}"`;
+  return `<tako-app plugin="${app.plugin}"${tool}>\n${escapeBody(text)}\n</tako-app>`;
 }
 
 /** formatAppMessage の形の文から、送り元と本文を取り出す。 */
@@ -888,13 +894,11 @@ export function splitAppMessage(text: string): {
   app: AppSource | null;
   text: string;
 } {
-  const [, plugin, tool, body] = APP_MESSAGE.exec(text) ?? [];
+  const [, plugin, tool = null, body] = APP_MESSAGE.exec(text) ?? [];
   if (
     plugin === undefined ||
-    tool === undefined ||
     body === undefined ||
-    !PLUGIN_NAME.test(plugin) ||
-    !TOOL_NAME.test(tool)
+    !isAppSource({ plugin, tool })
   )
     return { app: null, text };
   return { app: { plugin, tool }, text: unescapeBody(body) };
