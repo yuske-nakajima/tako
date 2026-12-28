@@ -15,6 +15,7 @@ import { appHandlers } from "../src/web/catalog/samples.js";
 import {
   hrefFor,
   migrateLegacyHash,
+  paneLocation,
   parsePage,
   updateLocation,
 } from "../src/web/router.js";
@@ -43,6 +44,13 @@ async function goBack() {
 }
 
 describe("画面の場所の URL", () => {
+  it("ペインの画面の場所は、画面を移っても残す", () => {
+    updateLocation({ params: { "notes/list": "path=/a b.md", new: "" } });
+    updateLocation({ page: { view: "schedules" } });
+    expect(paneLocation("notes/list")).toBe("path=/a b.md");
+    expect(new URLSearchParams(window.location.search).has("new")).toBe(false);
+  });
+
   it("パスと画面を行き来できる", () => {
     expect(parsePage("/")).toEqual({ view: "none" });
     expect(parsePage("/schedules")).toEqual({ view: "schedules" });

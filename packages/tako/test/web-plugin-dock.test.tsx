@@ -7,6 +7,8 @@ import {
   screen,
 } from "@testing-library/react";
 import { isTakoInitMessage } from "@yuske-nakajima/tako-plugin-kit";
+import { useState } from "react";
+import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PluginSummary } from "../src/shared/rpc-contract.js";
 import { Conversation } from "../src/web/Conversation.js";
@@ -21,6 +23,7 @@ import {
   parseLayout,
   useDockLayout,
 } from "../src/web/PluginDock.js";
+import { updateLocation } from "../src/web/router.js";
 
 const ORIGIN = "http://127.0.0.1:4100";
 
@@ -324,6 +327,94 @@ describe("プラグインの画面への tako:init", () => {
     );
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0]?.[0]).toMatchObject({ sessionId: null });
+  });
+});
+
+describe("プラグインの画面の場所", () => {
+  const KEY = "notes/list";
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  // 本物の popstate では、受け取り口を 1 つ呼ぶたびに React が描き直す
+  let redraw = () => {};
+  const onPopState = () => redraw();
+  beforeEach(() => window.addEventListener("popstate", onPopState));
+  afterEach(() => window.removeEventListener("popstate", onPopState));
+
+  function setUp(hidden = false) {
+    const onLocate = vi.fn((location: string, replace: boolean) => {
+      updateLocation({ params: { [KEY]: location } }, { replace });
+    });
+    const onReturn = vi.fn();
+    function Host() {
+      const [, setCount] = useState(0);
+      redraw = () => flushSync(() => setCount((count) => count + 1));
+      return (
+        <PluginFrame
+          plugin="notes"
+          origin={ORIGIN}
+          path="/list"
+          title="List"
+          sessionId={null}
+          hidden={hidden}
+          onLocate={(location, replace) => onLocate(location, replace)}
+          onReturn={() => onReturn()}
+        />
+      );
+    }
+    render(<Host />);
+    const child = document.querySelector("iframe")?.contentWindow;
+    if (!child) throw new Error("iframe がありません");
+    const post = vi.spyOn(child, "postMessage");
+    const receive = (data: object, origin = ORIGIN) =>
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", { data, origin, source: child }),
+        );
+      });
+    const locate = (location: string, replace = false) =>
+      receive({ type: "tako:locate", version: 1, location, replace });
+    const back = () =>
+      act(async () => {
+        window.history.back();
+        await new Promise((resolve) =>
+          window.addEventListener("popstate", resolve, { once: true }),
+        );
+      });
+    return { onLocate, onReturn, post, receive, locate, back };
+  }
+
+  it("尋ねた画面に、URL に書かれた場所をプラグインのオリジンへ渡す", () => {
+    window.history.replaceState(null, "", "/?notes%2Flist=path%3Da");
+    const { post, receive } = setUp();
+    receive({ type: "tako:location-request" }, "https://evil.example");
+    expect(post).not.toHaveBeenCalled();
+    receive({ type: "tako:location-request" });
+    expect(post.mock.calls).toEqual([
+      [{ type: "tako:location", version: 1, location: "path=a" }, ORIGIN],
+    ]);
+  });
+
+  it("戻ると、前の場所を渡して前に出す。画面が書いた場所は渡し返さない", async () => {
+    const { onReturn, post, locate, back } = setUp();
+    locate("path=a", true);
+    locate("path=b");
+    expect(post).not.toHaveBeenCalled();
+    updateLocation({ page: { view: "schedules" } });
+    await back();
+    expect(post).not.toHaveBeenCalled();
+    await back();
+    expect(post.mock.calls).toEqual([
+      [{ type: "tako:location", version: 1, location: "path=a" }, ORIGIN],
+    ]);
+    expect(onReturn).toHaveBeenCalledTimes(1);
+  });
+
+  it("裏にある画面には履歴を増やさせず、長すぎる場所は捨てる", () => {
+    const { onLocate, locate } = setUp(true);
+    locate("path=b");
+    expect(onLocate.mock.calls).toEqual([["path=b", true]]);
+    locate("あ".repeat(500));
+    expect(onLocate).toHaveBeenCalledTimes(1);
   });
 });
 

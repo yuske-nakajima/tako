@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
  * 画面の場所は URL だけに持つ。
  * - パス: 開いている画面。`/`、`/sessions/<ID>`、`/schedules`、`/plugins`
  * - ?lang=: 言語。?q=: セッションの一覧の検索の文字。画面を移っても残す
+ * - 名前に / を含むもの: 右のペインに開いた画面の場所。名前は viewKey、値は画面が決めた文字。画面を移っても残す
  * - ?new=: 新しいセッションのダイアログ。値はディレクトリーの欄に入れておく文字。画面を移ると閉じる
  * 画面を移る操作は履歴に積み、戻る・進むで行き来できる。文字の入力と言語は履歴を増やさない。
  */
@@ -14,7 +15,9 @@ export type Page =
   | { view: "plugins" };
 
 /** 画面を移っても残す検索の部分。 */
-const KEPT_PARAMS = ["lang", "q"] as const;
+const KEPT_PARAMS = ["lang", "q"];
+const isKept = (name: string) =>
+  KEPT_PARAMS.includes(name) || name.includes("/");
 
 const SESSION_PATH = /^\/sessions\/([^/]+)\/?$/;
 const LEGACY_SESSION_HASH = /^#\/session\/(.+)$/;
@@ -67,13 +70,11 @@ function urlOf(path: string, params: URLSearchParams): string {
   return `${path}${search ? `?${search}` : ""}`;
 }
 
-/** ほかの画面へのリンク。言語と検索の文字は引き継ぐ。 */
+/** ほかの画面へのリンク。言語、検索の文字、ペインの画面の場所は引き継ぐ。 */
 export function hrefFor(page: Page, from: URLSearchParams): string {
   const params = new URLSearchParams();
-  for (const name of KEPT_PARAMS) {
-    const value = from.get(name);
-    if (value !== null) params.set(name, value);
-  }
+  for (const [name, value] of from)
+    if (isKept(name) && !params.has(name)) params.set(name, value);
   return urlOf(pagePath(page), params);
 }
 
@@ -106,6 +107,11 @@ export function updateLocation(
   }
   window.dispatchEvent(new Event(CHANGE_EVENT));
   return push;
+}
+
+/** 今の URL に書かれた、ペインの画面の場所。 */
+export function paneLocation(viewKey: string): string | null {
+  return currentPlace().params.get(viewKey);
 }
 
 /** hash に場所を持っていた URL（#/session/<ID>、#/schedules）を、パスの URL に置き換える。 */

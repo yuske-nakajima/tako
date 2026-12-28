@@ -1,4 +1,5 @@
 export type * from "./events.js";
+export * from "./location.js";
 export * from "./manifest.js";
 export * from "./message.js";
 export * from "./point.js";

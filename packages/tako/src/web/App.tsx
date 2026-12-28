@@ -29,6 +29,7 @@ import {
   isPlainClick,
   migrateLegacyHash,
   type Page,
+  paneLocation,
   updateLocation,
   usePlace,
 } from "./router.js";
@@ -258,6 +259,21 @@ function TakoApp() {
       dialogOpen.current = true;
     }
   };
+  /** ペインの画面の場所を URL に書く。 */
+  const locate = useCallback(
+    (view: string, location: string, replace: boolean) => {
+      if (paneLocation(view) === location) return;
+      flushFilter();
+      const inDialog = new URLSearchParams(window.location.search).has("new");
+      // ダイアログの履歴に場所を書いたら、閉じるときに履歴から戻すと消えるので、戻さずに閉じさせる
+      if (inDialog) dialogPushed.current = false;
+      updateLocation(
+        { params: { [view]: location } },
+        { replace: replace || inDialog },
+      );
+    },
+    [flushFilter],
+  );
   const canStart = connected && Boolean(executable);
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
   const plugins = usePlugins(connection);
@@ -450,6 +466,7 @@ function TakoApp() {
         space={space}
         point={pointing.pending}
         onPointed={pointing.finish}
+        onLocate={locate}
       />
     </div>
   );
