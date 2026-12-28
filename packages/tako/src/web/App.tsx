@@ -20,17 +20,21 @@ import {
   useDockLayout,
   usePlugins,
   useWindowWidth,
+  viewOf,
 } from "./PluginDock.js";
 import { PluginsPane } from "./PluginsPane.js";
 import { PluginsContext } from "./RendererFrame.js";
 import { useRecentlyClosed } from "./recent.js";
 import {
+  changedPanes,
   hrefFor,
   isPlainClick,
+  listenReturn,
   migrateLegacyHash,
   type Page,
   paneLocation,
   updateLocation,
+  updatePaneLocation,
   usePlace,
 } from "./router.js";
 import { SchedulesPane } from "./SchedulesPane.js";
@@ -162,6 +166,7 @@ function TakoApp() {
     },
     [flushFilter],
   );
+  const [dock, dockActions] = useDockLayout();
   // 戻る・進むのたびに増やし、検索の欄を移った先の URL の文字にそろえさせる
   const [filterResync, setFilterResync] = useState(0);
   useEffect(() => {
@@ -169,16 +174,25 @@ function TakoApp() {
       if (pendingFilter.current) clearTimeout(pendingFilter.current.timer);
       pendingFilter.current = null;
     };
-    const onPopState = () => {
+    const off = listenReturn((from, to) => {
+      const written = pendingFilter.current?.value ?? from.params.get("q");
       discard();
-      setFilterResync((count) => count + 1);
-    };
-    window.addEventListener("popstate", onPopState);
+      const panes = changedPanes(from, to);
+      if (panes.length === 0) {
+        setFilterResync((count) => count + 1);
+        return;
+      }
+      // ペインの中を移っただけなので、検索の文字は変えない
+      updateLocation({ params: { q: written || null } }, { replace: true });
+      // 閉じた画面や裏の画面の場所に来たときは、前に出して見せる
+      const shown = panes.find((key) => to.params.has(key));
+      if (shown) dockActions.show(viewOf(shown));
+    });
     return () => {
-      window.removeEventListener("popstate", onPopState);
+      off();
       discard();
     };
-  }, []);
+  }, [dockActions]);
   const navigate = useCallback(
     (page: Page, options: { replace?: boolean } = {}) => {
       flushFilter();
@@ -267,17 +281,13 @@ function TakoApp() {
       const inDialog = new URLSearchParams(window.location.search).has("new");
       // ダイアログの履歴に場所を書いたら、閉じるときに履歴から戻すと消えるので、戻さずに閉じさせる
       if (inDialog) dialogPushed.current = false;
-      updateLocation(
-        { params: { [view]: location } },
-        { replace: replace || inDialog },
-      );
+      updatePaneLocation(view, location, { replace: replace || inDialog });
     },
     [flushFilter],
   );
   const canStart = connected && Boolean(executable);
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
   const plugins = usePlugins(connection);
-  const [dock, dockActions] = useDockLayout();
   const pointing = usePointing({
     sessionId: selected,
     plugins,

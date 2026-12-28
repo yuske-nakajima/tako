@@ -26,7 +26,7 @@ import type { PendingPoint, PointAnswer } from "./usePointing.js";
 /** 画面が navigate か highlight の 1 つに答えるのを待つ時間。2 つ合わせても、サーバーの待つ時間に収める。 */
 export const POINT_STEP_TIMEOUT_MS = 6000;
 
-/** URL に書く、画面の場所の長さの上限。Node.js の HTTP のヘッダーは、既定で 16 KB まで。 */
+/** URL に書く、画面 1 つの場所の長さの上限。 */
 const LOCATION_LIMIT = 4096;
 
 /** プラグインの画面 1 つ。 */
@@ -38,6 +38,12 @@ export interface PluginViewRef {
 /** 配置の保存と、開いているタブの照合に使う鍵。path は / で始まるので、名前との境目は一意になる。 */
 export function viewKey(view: PluginViewRef): string {
   return `${view.plugin}${view.path}`;
+}
+
+/** viewKey で作った鍵の画面。 */
+export function viewOf(key: string): PluginViewRef {
+  const at = key.indexOf("/");
+  return { plugin: key.slice(0, at), path: key.slice(at) };
 }
 
 /** プラグインの一覧を読み、サーバーが変化を知らせるたびに読み直す。まだ読めていなければ null。 */
@@ -269,7 +275,6 @@ export function PluginFrame({
   point = null,
   onPointed,
   onLocate,
-  onReturn,
 }: {
   plugin: string;
   origin: string;
@@ -282,8 +287,6 @@ export function PluginFrame({
   onPointed?: (requestId: string, outcome: PointAnswer) => void;
   /** 画面が自分の場所を変えたとき。URL に書く。 */
   onLocate?: (location: string, replace: boolean) => void;
-  /** 戻る・進むで、この画面の場所が変わったとき。 */
-  onReturn?: () => void;
 }) {
   const key = viewKey({ plugin, path });
   // 画面が知っている自分の場所。戻る・進むで URL がこれと違うときだけ、画面に伝える
@@ -352,16 +355,9 @@ export function PluginFrame({
     send();
   }, [send]);
   // popstate を配る途中で React が描き直すことがある。描くたびに受け取り口を付け替えると、その回の知らせを取りこぼす
-  const returned = useRef(onReturn);
-  useEffect(() => {
-    returned.current = onReturn;
-  }, [onReturn]);
   useEffect(() => {
     const onPopState = () => {
-      const location = paneLocation(key);
-      if (location === located.current) return;
-      sendLocation();
-      if (location !== null) returned.current?.();
+      if (paneLocation(key) !== located.current) sendLocation();
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -642,7 +638,6 @@ export function PluginDock({
                 onLocate={(location, replace) =>
                   onLocate?.(key, location, replace)
                 }
-                onReturn={() => actions.select(key)}
               />
             )}
           </div>

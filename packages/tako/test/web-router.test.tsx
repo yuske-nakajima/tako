@@ -18,6 +18,7 @@ import {
   paneLocation,
   parsePage,
   updateLocation,
+  updatePaneLocation,
 } from "../src/web/router.js";
 
 let server: ReturnType<typeof installFakeServer>;
@@ -89,6 +90,53 @@ describe("画面の場所の URL", () => {
     expect(`${window.location.pathname}${window.location.search}`).toBe(
       "/schedules?q=a",
     );
+  });
+});
+
+describe("ペインの画面の場所", () => {
+  const KEY = "notes/board";
+  beforeEach(() => window.localStorage.clear());
+
+  it("URL が長くなりすぎるときは、ほかの画面の場所を消す", () => {
+    updatePaneLocation("other/list", "x".repeat(4000));
+    updatePaneLocation(KEY, "y".repeat(4000));
+    expect(paneLocation("other/list")).not.toBeNull();
+    updatePaneLocation(KEY, "z".repeat(4090));
+    updatePaneLocation("third/list", "w".repeat(4000));
+    expect(paneLocation("third/list")).not.toBeNull();
+    expect(paneLocation("other/list")).toBeNull();
+    expect(paneLocation(KEY)).toBeNull();
+  });
+
+  it("ペインの中を戻ると、閉じた画面を開き、検索の文字を残す", async () => {
+    render(<App />);
+    const search = (await screen.findByLabelText(
+      "Search sessions",
+    )) as HTMLInputElement;
+    act(() => {
+      updatePaneLocation(KEY, "a", { replace: true });
+      updatePaneLocation(KEY, "b");
+    });
+    fireEvent.change(search, { target: { value: "tako" } });
+    expect(screen.queryByRole("tab")).toBeNull();
+    await goBack();
+    expect(paneLocation(KEY)).toBe("a");
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(search.value).toBe("tako");
+    expect(new URLSearchParams(window.location.search).get("q")).toBe("tako");
+  });
+
+  it("tako の画面も移ったときは、ペインを開かない", async () => {
+    render(<App />);
+    await screen.findByLabelText("Search sessions");
+    act(() => {
+      updatePaneLocation(KEY, "a", { replace: true });
+      updateLocation({ page: { view: "schedules" } });
+      updatePaneLocation(KEY, "b", { replace: true });
+    });
+    await goBack();
+    expect(paneLocation(KEY)).toBe("a");
+    expect(screen.queryByRole("tab")).toBeNull();
   });
 });
 

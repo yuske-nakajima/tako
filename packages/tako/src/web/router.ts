@@ -114,6 +114,62 @@ export function paneLocation(viewKey: string): string | null {
   return currentPlace().params.get(viewKey);
 }
 
+/** URL の検索の部分の長さの上限。Node.js の HTTP のヘッダーは、既定で 16 KB まで。 */
+const SEARCH_LIMIT = 8192;
+
+/** ペインの画面の場所を書く。URL が長くなりすぎるときは、ほかの画面の場所を消す。 */
+export function updatePaneLocation(
+  viewKey: string,
+  location: string,
+  options: { replace?: boolean } = {},
+): void {
+  const { params } = currentPlace();
+  params.set(viewKey, location);
+  const others: Record<string, null> = {};
+  if (params.toString().length > SEARCH_LIMIT)
+    for (const name of params.keys())
+      if (name.includes("/") && name !== viewKey) others[name] = null;
+  updateLocation({ params: { ...others, [viewKey]: location } }, options);
+}
+
+/** 移る前と後で、ペインの画面の場所だけが違うときの、違う画面の鍵。画面やダイアログも違えば空。 */
+export function changedPanes(from: Place, to: Place): string[] {
+  if (
+    pagePath(from.page) !== pagePath(to.page) ||
+    from.params.get("new") !== to.params.get("new")
+  )
+    return [];
+  const names = new Set([...from.params.keys(), ...to.params.keys()]);
+  return [...names].filter(
+    (name) =>
+      name.includes("/") && from.params.get(name) !== to.params.get(name),
+  );
+}
+
+/**
+ * 戻る・進むのたびに、移る前と後の場所を渡す。
+ * 画面が描き直される前に URL を整えられるよう、usePlace より先に呼ぶ。
+ */
+export function listenReturn(
+  callback: (from: Place, to: Place) => void,
+): () => void {
+  let last = currentPlace();
+  const onChange = () => {
+    last = currentPlace();
+  };
+  const onPopState = () => {
+    const from = last;
+    last = currentPlace();
+    callback(from, last);
+  };
+  window.addEventListener("popstate", onPopState, { capture: true });
+  window.addEventListener(CHANGE_EVENT, onChange);
+  return () => {
+    window.removeEventListener("popstate", onPopState, { capture: true });
+    window.removeEventListener(CHANGE_EVENT, onChange);
+  };
+}
+
 /** hash に場所を持っていた URL（#/session/<ID>、#/schedules）を、パスの URL に置き換える。 */
 export function migrateLegacyHash() {
   const { hash } = window.location;

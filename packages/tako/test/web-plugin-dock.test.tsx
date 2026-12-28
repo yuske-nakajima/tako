@@ -344,7 +344,6 @@ describe("プラグインの画面の場所", () => {
     const onLocate = vi.fn((location: string, replace: boolean) => {
       updateLocation({ params: { [KEY]: location } }, { replace });
     });
-    const onReturn = vi.fn();
     function Host() {
       const [, setCount] = useState(0);
       redraw = () => flushSync(() => setCount((count) => count + 1));
@@ -357,7 +356,6 @@ describe("プラグインの画面の場所", () => {
           sessionId={null}
           hidden={hidden}
           onLocate={(location, replace) => onLocate(location, replace)}
-          onReturn={() => onReturn()}
         />
       );
     }
@@ -380,7 +378,7 @@ describe("プラグインの画面の場所", () => {
           window.addEventListener("popstate", resolve, { once: true }),
         );
       });
-    return { onLocate, onReturn, post, receive, locate, back };
+    return { onLocate, post, receive, locate, back };
   }
 
   it("尋ねた画面に、URL に書かれた場所をプラグインのオリジンへ渡す", () => {
@@ -394,8 +392,8 @@ describe("プラグインの画面の場所", () => {
     ]);
   });
 
-  it("戻ると、前の場所を渡して前に出す。画面が書いた場所は渡し返さない", async () => {
-    const { onReturn, post, locate, back } = setUp();
+  it("戻ると、前の場所を渡す。画面が書いた場所は渡し返さない", async () => {
+    const { post, locate, back } = setUp();
     locate("path=a", true);
     locate("path=b");
     expect(post).not.toHaveBeenCalled();
@@ -406,7 +404,6 @@ describe("プラグインの画面の場所", () => {
     expect(post.mock.calls).toEqual([
       [{ type: "tako:location", version: 1, location: "path=a" }, ORIGIN],
     ]);
-    expect(onReturn).toHaveBeenCalledTimes(1);
   });
 
   it("裏にある画面には履歴を増やさせず、長すぎる場所は捨てる", () => {
