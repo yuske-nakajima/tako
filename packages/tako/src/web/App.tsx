@@ -26,13 +26,14 @@ import { PluginsPane } from "./PluginsPane.js";
 import { PluginsContext } from "./RendererFrame.js";
 import { useRecentlyClosed } from "./recent.js";
 import {
-  changedPanes,
   hrefFor,
   isPlainClick,
+  keepOnReturn,
   listenReturn,
   migrateLegacyHash,
   type Page,
   paneLocation,
+  returnedPanes,
   updateLocation,
   updatePaneLocation,
   usePlace,
@@ -175,17 +176,15 @@ function TakoApp() {
       pendingFilter.current = null;
     };
     const off = listenReturn((from, to) => {
-      const written = pendingFilter.current?.value ?? from.params.get("q");
+      const written =
+        pendingFilter.current?.value ?? from.place.params.get("q");
       discard();
-      const panes = changedPanes(from, to);
-      if (panes.length === 0) {
-        setFilterResync((count) => count + 1);
-        return;
-      }
-      // ペインの中を移っただけなので、検索の文字は変えない
-      updateLocation({ params: { q: written || null } }, { replace: true });
+      const { moved, kept, inPanes } = returnedPanes(from, to);
+      // ペインの中を移っただけなら、検索の文字は変えない
+      keepOnReturn(kept, inPanes ? { q: written || null } : {});
+      if (!inPanes) setFilterResync((count) => count + 1);
       // 閉じた画面や裏の画面の場所に来たときは、前に出して見せる
-      const shown = panes.find((key) => to.params.has(key));
+      const shown = moved.find((key) => key in to.panes);
       if (shown) dockActions.show(viewOf(shown));
     });
     return () => {

@@ -97,15 +97,35 @@ describe("ペインの画面の場所", () => {
   const KEY = "notes/board";
   beforeEach(() => window.localStorage.clear());
 
-  it("URL が長くなりすぎるときは、ほかの画面の場所を消す", () => {
+  it("URL に入りきらない場所も、画面を移ったあとまで残す", () => {
     updatePaneLocation("other/list", "x".repeat(4000));
     updatePaneLocation(KEY, "y".repeat(4000));
-    expect(paneLocation("other/list")).not.toBeNull();
+    expect(window.location.search).toContain("other%2Flist=");
     updatePaneLocation(KEY, "z".repeat(4090));
     updatePaneLocation("third/list", "w".repeat(4000));
-    expect(paneLocation("third/list")).not.toBeNull();
-    expect(paneLocation("other/list")).toBeNull();
-    expect(paneLocation(KEY)).toBeNull();
+    updateLocation({ page: { view: "schedules" } });
+    expect(window.location.search.length).toBeLessThan(8300);
+    expect(window.location.search).toContain("third%2Flist=");
+    expect(paneLocation("other/list")).toBe("x".repeat(4000));
+    expect(paneLocation(KEY)).toBe("z".repeat(4090));
+    updatePaneLocation("third/list", "w");
+    expect(window.location.search).toContain("other%2Flist=");
+  });
+
+  it("戻ると、履歴を積んだ画面だけを動かし、前に出す", async () => {
+    render(<App />);
+    await screen.findByLabelText("Search sessions");
+    act(() => {
+      updatePaneLocation("aaa/list", "x", { replace: true });
+      updatePaneLocation(KEY, "a", { replace: true });
+      updatePaneLocation(KEY, "b");
+      updatePaneLocation("aaa/list", "y", { replace: true });
+    });
+    await goBack();
+    expect(paneLocation(KEY)).toBe("a");
+    expect(paneLocation("aaa/list")).toBe("y");
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(screen.getByRole("tab").textContent).not.toContain("aaa");
   });
 
   it("ペインの中を戻ると、閉じた画面を開き、検索の文字を残す", async () => {
@@ -126,7 +146,7 @@ describe("ペインの画面の場所", () => {
     expect(new URLSearchParams(window.location.search).get("q")).toBe("tako");
   });
 
-  it("tako の画面も移ったときは、ペインを開かない", async () => {
+  it("tako の画面を戻ったときは、ペインの場所を変えず、開かない", async () => {
     render(<App />);
     await screen.findByLabelText("Search sessions");
     act(() => {
@@ -135,7 +155,8 @@ describe("ペインの画面の場所", () => {
       updatePaneLocation(KEY, "b", { replace: true });
     });
     await goBack();
-    expect(paneLocation(KEY)).toBe("a");
+    expect(window.location.pathname).toBe("/");
+    expect(paneLocation(KEY)).toBe("b");
     expect(screen.queryByRole("tab")).toBeNull();
   });
 });

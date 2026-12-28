@@ -65,6 +65,27 @@ function currentPlace(): Place {
   };
 }
 
+/** 履歴の項目ごとに history.state に持つもの。 */
+interface EntryState {
+  /** 項目の順番。2 つの項目が隣どうしかを見分ける。 */
+  index: number;
+  /** この項目を積んだペインの画面の鍵。tako の画面が積んだものは null。 */
+  pane: string | null;
+  /** URL に入りきらなかった、ペインの画面の場所。 */
+  overflow: Record<string, string>;
+}
+
+function entryState(): EntryState | null {
+  const state = (window.history.state as { tako?: Partial<EntryState> } | null)
+    ?.tako;
+  if (typeof state?.index !== "number") return null;
+  return {
+    index: state.index,
+    pane: state.pane ?? null,
+    overflow: state.overflow ?? {},
+  };
+}
+
 function urlOf(path: string, params: URLSearchParams): string {
   const search = params.toString();
   return `${path}${search ? `?${search}` : ""}`;
@@ -85,9 +106,16 @@ export function hrefFor(page: Page, from: URLSearchParams): string {
  */
 export function updateLocation(
   change: { page?: Page; params?: Record<string, string | null> },
-  options: { replace?: boolean } = {},
+  options: {
+    replace?: boolean;
+    pane?: string;
+    overflow?: Record<string, string>;
+  } = {},
 ): boolean {
   const now = currentPlace();
+  const known = entryState();
+  const state = known ?? { index: 0, pane: null, overflow: {} };
+  const overflow = options.overflow ?? state.overflow;
   const params = change.page
     ? new URLSearchParams(hrefFor(change.page, now.params).split("?")[1])
     : new URLSearchParams(now.params);
@@ -96,11 +124,25 @@ export function updateLocation(
     else params.set(name, value);
   const next = urlOf(pagePath(change.page ?? now.page), params);
   const before = `${window.location.pathname}${window.location.search}`;
-  if (next === before && !window.location.hash) return false;
+  if (
+    next === before &&
+    !window.location.hash &&
+    JSON.stringify(overflow) === JSON.stringify(state.overflow)
+  )
+    return false;
   const push = !options.replace && next !== before;
   try {
-    if (push) window.history.pushState(null, "", next);
-    else window.history.replaceState(null, "", next);
+    if (push) {
+      if (!known) window.history.replaceState({ tako: state }, "");
+      const { index } = state;
+      const pane = options.pane ?? null;
+      window.history.pushState(
+        { tako: { index: index + 1, pane, overflow } },
+        "",
+        next,
+      );
+    } else
+      window.history.replaceState({ tako: { ...state, overflow } }, "", next);
   } catch {
     // Safari は短い間に履歴を操作しすぎると SecurityError を投げる。URL を変えずに今の画面を続ける
     return false;
@@ -109,57 +151,131 @@ export function updateLocation(
   return push;
 }
 
-/** 今の URL に書かれた、ペインの画面の場所。 */
+/** 今の履歴の項目が持つ、ペインの画面の場所。 */
+function paneLocations(): Record<string, string> {
+  const locations = { ...entryState()?.overflow };
+  for (const [name, value] of currentPlace().params)
+    if (name.includes("/")) locations[name] = value;
+  return locations;
+}
+
 export function paneLocation(viewKey: string): string | null {
-  return currentPlace().params.get(viewKey);
+  return paneLocations()[viewKey] ?? null;
 }
 
 /** URL の検索の部分の長さの上限。Node.js の HTTP のヘッダーは、既定で 16 KB まで。 */
 const SEARCH_LIMIT = 8192;
 
-/** ペインの画面の場所を書く。URL が長くなりすぎるときは、ほかの画面の場所を消す。 */
+/** ペインの画面の場所を書く。URL に入りきらないものは、history.state に残す。 */
+function writePanes(
+  locations: Record<string, string>,
+  params: Record<string, string | null>,
+  options: { replace?: boolean; pane?: string },
+): void {
+  const search = currentPlace().params;
+  for (const [name, value] of Object.entries(params))
+    if (value === null) search.delete(name);
+    else search.set(name, value);
+  const others = paneLocations();
+  for (const name of Object.keys(others)) search.delete(name);
+  const written: Record<string, string | null> = {};
+  const overflow: Record<string, string> = {};
+  // 書いたものから URL に入れる
+  for (const [name, value] of Object.entries({ ...locations, ...others })) {
+    const location = locations[name] ?? value;
+    search.set(name, location);
+    written[name] = location;
+    if (name in locations || search.toString().length <= SEARCH_LIMIT) continue;
+    search.delete(name);
+    written[name] = null;
+    overflow[name] = location;
+  }
+  updateLocation(
+    { params: { ...params, ...written } },
+    { ...options, overflow },
+  );
+}
+
+/** ペインの画面の場所を書く。履歴に積んだときは、その画面が積んだことを残す。 */
 export function updatePaneLocation(
   viewKey: string,
   location: string,
   options: { replace?: boolean } = {},
 ): void {
-  const { params } = currentPlace();
-  params.set(viewKey, location);
-  const others: Record<string, null> = {};
-  if (params.toString().length > SEARCH_LIMIT)
-    for (const name of params.keys())
-      if (name.includes("/") && name !== viewKey) others[name] = null;
-  updateLocation({ params: { ...others, [viewKey]: location } }, options);
+  writePanes({ [viewKey]: location }, {}, { ...options, pane: viewKey });
 }
 
-/** 移る前と後で、ペインの画面の場所だけが違うときの、違う画面の鍵。画面やダイアログも違えば空。 */
-export function changedPanes(from: Place, to: Place): string[] {
-  if (
-    pagePath(from.page) !== pagePath(to.page) ||
-    from.params.get("new") !== to.params.get("new")
-  )
-    return [];
-  const names = new Set([...from.params.keys(), ...to.params.keys()]);
-  return [...names].filter(
-    (name) =>
-      name.includes("/") && from.params.get(name) !== to.params.get(name),
+/** 戻る・進むの前か後の、履歴の項目。 */
+export interface HistoryEntry {
+  place: Place;
+  panes: Record<string, string>;
+  state: EntryState | null;
+}
+
+const currentEntry = (): HistoryEntry => ({
+  place: currentPlace(),
+  panes: paneLocations(),
+  state: entryState(),
+});
+
+/**
+ * 戻る・進むで、場所を移るペインの画面を調べる。
+ * 隣の項目へ移ったときに動かすのは、項目を積んだ画面だけにする。積まずに書き換えた、ほかの画面の場所は kept に入れる。
+ * inPanes は、tako の画面を移らず、ペインの中だけを移ったか。
+ */
+export function returnedPanes(
+  from: HistoryEntry,
+  to: HistoryEntry,
+): { moved: string[]; kept: Record<string, string>; inPanes: boolean } {
+  const changed = Object.keys({ ...from.panes, ...to.panes }).filter(
+    (name) => from.panes[name] !== to.panes[name],
   );
+  const distance =
+    from.state && to.state ? to.state.index - from.state.index : 0;
+  const pane = (distance < 0 ? from : to).state?.pane ?? null;
+  if (Math.abs(distance) === 1) {
+    const kept: Record<string, string> = {};
+    for (const name of changed) {
+      const location = from.panes[name];
+      if (name !== pane && location !== undefined) kept[name] = location;
+    }
+    return {
+      moved: changed.filter((name) => name === pane),
+      kept,
+      inPanes: pane !== null,
+    };
+  }
+  const isSamePage =
+    pagePath(from.place.page) === pagePath(to.place.page) &&
+    from.place.params.get("new") === to.place.params.get("new");
+  const moved = isSamePage
+    ? changed.sort((a, b) => Number(b === pane) - Number(a === pane))
+    : [];
+  return { moved, kept: {}, inPanes: moved.length > 0 };
+}
+
+/** 移った先の項目に、移る前の場所と検索の部分を書き写す。 */
+export function keepOnReturn(
+  panes: Record<string, string>,
+  params: Record<string, string | null>,
+): void {
+  writePanes(panes, params, { replace: true });
 }
 
 /**
- * 戻る・進むのたびに、移る前と後の場所を渡す。
+ * 戻る・進むのたびに、移る前と後の項目を渡す。
  * 画面が描き直される前に URL を整えられるよう、usePlace より先に呼ぶ。
  */
 export function listenReturn(
-  callback: (from: Place, to: Place) => void,
+  callback: (from: HistoryEntry, to: HistoryEntry) => void,
 ): () => void {
-  let last = currentPlace();
+  let last = currentEntry();
   const onChange = () => {
-    last = currentPlace();
+    last = currentEntry();
   };
   const onPopState = () => {
     const from = last;
-    last = currentPlace();
+    last = currentEntry();
     callback(from, last);
   };
   window.addEventListener("popstate", onPopState, { capture: true });
