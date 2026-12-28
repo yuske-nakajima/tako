@@ -14,6 +14,7 @@ import { installFakeServer } from "../src/web/catalog/fakeServer.js";
 import { appHandlers } from "../src/web/catalog/samples.js";
 import {
   hrefFor,
+  keepOnReturn,
   migrateLegacyHash,
   paneLocation,
   parsePage,
@@ -35,9 +36,9 @@ afterEach(() => {
 });
 
 /** 戻る操作。jsdom は popstate を非同期に送る。 */
-async function goBack() {
+async function goBack(count = 1) {
   await act(async () => {
-    window.history.back();
+    window.history.go(-count);
     await new Promise((resolve) =>
       window.addEventListener("popstate", resolve, { once: true }),
     );
@@ -110,6 +111,39 @@ describe("ペインの画面の場所", () => {
     expect(paneLocation(KEY)).toBe("z".repeat(4090));
     updatePaneLocation("third/list", "w");
     expect(window.location.search).toContain("other%2Flist=");
+  });
+
+  it("まとめて書き写すときも、URL の長さの上限を守る", () => {
+    const names = ["a/1", "b/2", "c/3", "d/4", "e/5"];
+    keepOnReturn(
+      Object.fromEntries(names.map((name) => [name, name.repeat(1300)])),
+      {},
+    );
+    expect(window.location.search.length).toBeLessThan(8300);
+    for (const name of names)
+      expect(paneLocation(name)).toBe(name.repeat(1300));
+  });
+
+  it("まとめて戻っても、積んでいない画面の場所は変えず、開かない", async () => {
+    render(<App />);
+    await screen.findByLabelText("Search sessions");
+    act(() => {
+      updatePaneLocation(KEY, "a", { replace: true });
+      updateLocation({ page: { view: "schedules" } });
+      updateLocation({ page: { view: "none" } });
+      updatePaneLocation(KEY, "b", { replace: true });
+    });
+    await goBack(2);
+    expect(window.location.pathname).toBe("/");
+    expect(paneLocation(KEY)).toBe("b");
+    expect(screen.queryByRole("tab")).toBeNull();
+    act(() => {
+      updatePaneLocation(KEY, "c");
+      updatePaneLocation(KEY, "d");
+    });
+    await goBack(2);
+    expect(paneLocation(KEY)).toBe("b");
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
   });
 
   it("戻ると、履歴を積んだ画面だけを動かし、前に出す", async () => {

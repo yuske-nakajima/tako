@@ -411,6 +411,7 @@ describe("プラグインの画面の場所", () => {
     locate("path=b");
     expect(onLocate.mock.calls).toEqual([["path=b", true]]);
     locate("あ".repeat(500));
+    locate("'".repeat(1400));
     expect(onLocate).toHaveBeenCalledTimes(1);
   });
 });

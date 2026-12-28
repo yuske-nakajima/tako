@@ -185,7 +185,7 @@ function TakoApp() {
       if (!inPanes) setFilterResync((count) => count + 1);
       // 閉じた画面や裏の画面の場所に来たときは、前に出して見せる
       const shown = moved.find((key) => key in to.panes);
-      if (shown) dockActions.show(viewOf(shown));
+      if (inPanes && shown) dockActions.show(viewOf(shown));
     });
     return () => {
       off();

@@ -26,7 +26,7 @@ import type { PendingPoint, PointAnswer } from "./usePointing.js";
 /** 画面が navigate か highlight の 1 つに答えるのを待つ時間。2 つ合わせても、サーバーの待つ時間に収める。 */
 export const POINT_STEP_TIMEOUT_MS = 6000;
 
-/** URL に書く、画面 1 つの場所の長さの上限。 */
+/** 画面 1 つの場所の、URL に書いたときの長さの上限。 */
 const LOCATION_LIMIT = 4096;
 
 /** プラグインの画面 1 つ。 */
@@ -375,7 +375,8 @@ export function PluginFrame({
         sendStep();
       } else if (data?.type === TAKO_LOCATION_REQUEST) sendLocation();
       else if (isTakoLocateMessage(data)) {
-        if (encodeURIComponent(data.location).length > LOCATION_LIMIT) return;
+        const written = new URLSearchParams({ l: data.location }).toString();
+        if (written.length - "l=".length > LOCATION_LIMIT) return;
         located.current = data.location;
         // 裏にある画面は利用者が操作できないので、履歴を増やさせない
         onLocate?.(data.location, data.replace || hidden);

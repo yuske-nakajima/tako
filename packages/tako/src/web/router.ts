@@ -65,12 +65,18 @@ function currentPlace(): Place {
   };
 }
 
+/** ペインの画面でなく、tako の画面が積んだことを表す鍵。viewKey は / を含むので重ならない。 */
+const TAKO = "tako";
+
 /** 履歴の項目ごとに history.state に持つもの。 */
 interface EntryState {
-  /** 項目の順番。2 つの項目が隣どうしかを見分ける。 */
+  /** 項目の順番。 */
   index: number;
-  /** この項目を積んだペインの画面の鍵。tako の画面が積んだものは null。 */
-  pane: string | null;
+  /**
+   * ペインの画面の鍵ごとの、この項目までで最後に積んだ項目の順番。tako の画面が積んだものは TAKO に持つ。
+   * 2 つの項目の間で、どの画面が積んだかを、間の項目を見ずに調べられる。
+   */
+  pushed: Record<string, number>;
   /** URL に入りきらなかった、ペインの画面の場所。 */
   overflow: Record<string, string>;
 }
@@ -81,7 +87,7 @@ function entryState(): EntryState | null {
   if (typeof state?.index !== "number") return null;
   return {
     index: state.index,
-    pane: state.pane ?? null,
+    pushed: state.pushed ?? {},
     overflow: state.overflow ?? {},
   };
 }
@@ -114,7 +120,7 @@ export function updateLocation(
 ): boolean {
   const now = currentPlace();
   const known = entryState();
-  const state = known ?? { index: 0, pane: null, overflow: {} };
+  const state = known ?? { index: 0, pushed: {}, overflow: {} };
   const overflow = options.overflow ?? state.overflow;
   const params = change.page
     ? new URLSearchParams(hrefFor(change.page, now.params).split("?")[1])
@@ -134,13 +140,9 @@ export function updateLocation(
   try {
     if (push) {
       if (!known) window.history.replaceState({ tako: state }, "");
-      const { index } = state;
-      const pane = options.pane ?? null;
-      window.history.pushState(
-        { tako: { index: index + 1, pane, overflow } },
-        "",
-        next,
-      );
+      const index = state.index + 1;
+      const pushed = { ...state.pushed, [options.pane ?? TAKO]: index };
+      window.history.pushState({ tako: { index, pushed, overflow } }, "", next);
     } else
       window.history.replaceState({ tako: { ...state, overflow } }, "", next);
   } catch {
@@ -185,7 +187,7 @@ function writePanes(
     const location = locations[name] ?? value;
     search.set(name, location);
     written[name] = location;
-    if (name in locations || search.toString().length <= SEARCH_LIMIT) continue;
+    if (search.toString().length <= SEARCH_LIMIT) continue;
     search.delete(name);
     written[name] = null;
     overflow[name] = location;
@@ -220,38 +222,34 @@ const currentEntry = (): HistoryEntry => ({
 
 /**
  * 戻る・進むで、場所を移るペインの画面を調べる。
- * 隣の項目へ移ったときに動かすのは、項目を積んだ画面だけにする。積まずに書き換えた、ほかの画面の場所は kept に入れる。
- * inPanes は、tako の画面を移らず、ペインの中だけを移ったか。
+ * 動かすのは、2 つの項目の間で履歴を積んだ画面だけにする。積まずに書き換えた、ほかの画面の場所は kept に入れる。
+ * moved は、あとに積んだ画面から並べる。inPanes は、tako の画面を移らず、ペインの中だけを移ったか。
+ * tako が積んだものでない項目との間では、どの画面が積んだかわからないので、移った先の場所をそのまま使う。
  */
 export function returnedPanes(
   from: HistoryEntry,
   to: HistoryEntry,
 ): { moved: string[]; kept: Record<string, string>; inPanes: boolean } {
+  if (!from.state || !to.state) return { moved: [], kept: {}, inPanes: false };
+  const [earlier, later] =
+    from.state.index < to.state.index
+      ? [from.state, to.state]
+      : [to.state, from.state];
+  const pushedAt = (name: string) => later.pushed[name] ?? 0;
+  const isPushed = (name: string) => pushedAt(name) > earlier.index;
   const changed = Object.keys({ ...from.panes, ...to.panes }).filter(
     (name) => from.panes[name] !== to.panes[name],
   );
-  const distance =
-    from.state && to.state ? to.state.index - from.state.index : 0;
-  const pane = (distance < 0 ? from : to).state?.pane ?? null;
-  if (Math.abs(distance) === 1) {
-    const kept: Record<string, string> = {};
-    for (const name of changed) {
-      const location = from.panes[name];
-      if (name !== pane && location !== undefined) kept[name] = location;
-    }
-    return {
-      moved: changed.filter((name) => name === pane),
-      kept,
-      inPanes: pane !== null,
-    };
+  const kept: Record<string, string> = {};
+  for (const name of changed) {
+    const location = from.panes[name];
+    if (!isPushed(name) && location !== undefined) kept[name] = location;
   }
-  const isSamePage =
-    pagePath(from.place.page) === pagePath(to.place.page) &&
-    from.place.params.get("new") === to.place.params.get("new");
-  const moved = isSamePage
-    ? changed.sort((a, b) => Number(b === pane) - Number(a === pane))
-    : [];
-  return { moved, kept: {}, inPanes: moved.length > 0 };
+  return {
+    moved: changed.filter(isPushed).sort((a, b) => pushedAt(b) - pushedAt(a)),
+    kept,
+    inPanes: !isPushed(TAKO) && Object.keys(later.pushed).some(isPushed),
+  };
 }
 
 /** 移った先の項目に、移る前の場所と検索の部分を書き写す。 */
