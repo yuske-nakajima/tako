@@ -162,6 +162,42 @@ listenTakoInit(({ sessionId }) => {
 });
 ```
 
+`sendTakoMessage()` sends text to Claude in the session open in tako, as the user's message. Call `listenTakoInit()` first: the text goes only to the tako that sent `tako:init`.
+
+- It works only for a few seconds after the user acts on the page, so call it from a click or submit handler
+- The text reaches Claude after `<tako-app plugin="<name>">`, and the conversation shows which plugin it came from. While Claude waits for the user to allow a tool, tako holds the text until the user answers
+- It returns `true` when the text was sent. It returns `false` when no session is open, the session has stopped, or the version of tako does not support it
+
+```ts
+import { sendTakoMessage } from "@yuske-nakajima/tako-plugin-kit";
+
+button.addEventListener("click", async () => {
+  if (!(await sendTakoMessage("Summarize this note."))) showNotSent();
+});
+```
+
+A page can open links the user clicks in a new tab.
+
+`setTakoLocation()` writes the page's own location, such as the open note, to the URL of tako. The browser's back and forward buttons then move between the locations, and reloading tako restores the last one. Do not use `history` inside the page: its entries stop working when tako is reloaded.
+
+- `listenTakoLocation()` passes the location in the URL once at the start (`null` if there is none), and again each time the user goes back or forward
+- You choose the format of the text. tako ignores text longer than 4096 characters after URL encoding
+- `{ replace: true }` rewrites the current location without adding to the history. Use it for changes the user did not make
+- Another site can open a tako URL with any location, so check the text before you use it
+
+```ts
+import {
+  listenTakoLocation,
+  setTakoLocation,
+} from "@yuske-nakajima/tako-plugin-kit";
+
+listenTakoLocation((location) => showNote(location));
+link.addEventListener("click", () => {
+  showNote("note-2");
+  setTakoLocation("note-2");
+});
+```
+
 ## Views in the conversation
 
 A tool of the plugin's MCP server can have an [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) view. tako shows it below the tool call in the conversation.

@@ -1,7 +1,14 @@
 import {
+  isTakoLocateMessage,
+  isTakoMessageRequest,
   isTakoPointResultMessage,
+  TAKO_LOCATION,
+  TAKO_LOCATION_REQUEST,
+  TAKO_MESSAGE_RESULT,
   TAKO_POINT,
   TAKO_READY,
+  type TakoLocationMessage,
+  type TakoMessageResult,
   type TakoPointKind,
   type TakoPointMessage,
   type ThemeName,
@@ -11,12 +18,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { rpcCall } from "../shared/rpc-client.js";
 import type { PluginSummary } from "../shared/rpc-contract.js";
 import { useT } from "./i18n.js";
+import { paneLocation } from "./router.js";
 import { EdgeResizer, MAIN_MIN, sidebarShownWidth } from "./SidebarResizer.js";
 import { onServerEvent } from "./server-events.js";
 import type { PendingPoint, PointAnswer } from "./usePointing.js";
 
 /** 画面が navigate か highlight の 1 つに答えるのを待つ時間。2 つ合わせても、サーバーの待つ時間に収める。 */
 export const POINT_STEP_TIMEOUT_MS = 6000;
+
+/** 画面 1 つの場所の、URL に書いたときの長さの上限。 */
+const LOCATION_LIMIT = 4096;
 
 /** プラグインの画面 1 つ。 */
 export interface PluginViewRef {
@@ -27,6 +38,12 @@ export interface PluginViewRef {
 /** 配置の保存と、開いているタブの照合に使う鍵。path は / で始まるので、名前との境目は一意になる。 */
 export function viewKey(view: PluginViewRef): string {
   return `${view.plugin}${view.path}`;
+}
+
+/** viewKey で作った鍵の画面。 */
+export function viewOf(key: string): PluginViewRef {
+  const at = key.indexOf("/");
+  return { plugin: key.slice(0, at), path: key.slice(at) };
 }
 
 /** プラグインの一覧を読み、サーバーが変化を知らせるたびに読み直す。まだ読めていなければ null。 */
@@ -246,8 +263,10 @@ export function useMediaQuery(query: string): boolean {
  * 読み込んだとき、画面が tako:ready を送ったとき、セッションと明暗が変わったときに tako:init を送る。
  * 送り先はプラグインのオリジンに限る。画面がほかのサイトへ移ると、ブラウザーが届けない。
  * 受け取りは送り元の窓とオリジンを照合する。
+ * 画面の場所は tako の URL に持つ。枠の中の履歴は、枠が作り直されると戻る・進むが届かなくなる。
  */
 export function PluginFrame({
+  plugin,
   origin,
   path,
   title,
@@ -255,7 +274,9 @@ export function PluginFrame({
   hidden,
   point = null,
   onPointed,
+  onLocate,
 }: {
+  plugin: string;
   origin: string;
   path: string;
   title: string;
@@ -264,7 +285,12 @@ export function PluginFrame({
   /** この画面に渡す指し示しの依頼。 */
   point?: PendingPoint | null;
   onPointed?: (requestId: string, outcome: PointAnswer) => void;
+  /** 画面が自分の場所を変えたとき。URL に書く。 */
+  onLocate?: (location: string, replace: boolean) => void;
 }) {
+  const key = viewKey({ plugin, path });
+  // 画面が知っている自分の場所。戻る・進むで URL がこれと違うときだけ、画面に伝える
+  const located = useRef<string | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   // 答えを待っている依頼。画面が読み込み直したり tako:ready を送ったりしたら、送り直す
   const step = useRef<TakoPointMessage | null>(null);
@@ -282,9 +308,60 @@ export function PluginFrame({
     if (step.current)
       frame.current?.contentWindow?.postMessage(step.current, origin);
   }, [origin]);
+  const sendLocation = useCallback(() => {
+    located.current = paneLocation(key);
+    const message: TakoLocationMessage = {
+      type: TAKO_LOCATION,
+      version: 1,
+      location: located.current,
+    };
+    frame.current?.contentWindow?.postMessage(message, origin);
+  }, [key, origin]);
+  /** 画面の文を、開いているセッションへ利用者の発言として送り、送れたかを答える。 */
+  const sendMessage = useCallback(
+    async ({ id, text }: { id: string; text: string }) => {
+      const target = frame.current?.contentWindow;
+      const answer = (sent: boolean) => {
+        const result: TakoMessageResult = {
+          type: TAKO_MESSAGE_RESULT,
+          version: 1,
+          id,
+          sent,
+        };
+        target?.postMessage(result, origin);
+      };
+      // 画面が勝手に Claude を動かさないよう、利用者がこの画面を操作した直後だけ受ける。
+      // userActivation は窓の全体の値なので、フォーカスがこの画面にあることも確かめる
+      const isOperated =
+        !hidden &&
+        document.activeElement === frame.current &&
+        navigator.userActivation?.isActive;
+      if (!sessionId || !isOperated) return answer(false);
+      try {
+        await rpcCall("session.appMessage", {
+          sessionId,
+          plugin,
+          tool: null,
+          text,
+        });
+        answer(true);
+      } catch {
+        answer(false);
+      }
+    },
+    [origin, plugin, sessionId, hidden],
+  );
   useEffect(() => {
     send();
   }, [send]);
+  // popstate を配る途中で React が描き直すことがある。描くたびに受け取り口を付け替えると、その回の知らせを取りこぼす
+  useEffect(() => {
+    const onPopState = () => {
+      if (paneLocation(key) !== located.current) sendLocation();
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [key, sendLocation]);
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (
@@ -296,12 +373,20 @@ export function PluginFrame({
       if (data?.type === TAKO_READY) {
         send();
         sendStep();
+      } else if (data?.type === TAKO_LOCATION_REQUEST) sendLocation();
+      else if (isTakoLocateMessage(data)) {
+        const written = new URLSearchParams({ l: data.location }).toString();
+        if (written.length - "l=".length > LOCATION_LIMIT) return;
+        located.current = data.location;
+        // 裏にある画面は利用者が操作できないので、履歴を増やさせない
+        onLocate?.(data.location, data.replace || hidden);
       } else if (isTakoPointResultMessage(data))
         waiting.current.get(data.id)?.(data.found);
+      else if (isTakoMessageRequest(data)) void sendMessage(data);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [origin, send, sendStep]);
+  }, [origin, send, sendStep, sendMessage, sendLocation, onLocate, hidden]);
   useEffect(() => {
     if (!point || !onPointed) return;
     let cancelled = false;
@@ -373,7 +458,7 @@ export function PluginFrame({
       src={new URL(path, origin).href}
       // プラグインのサーバーは tako と別のポートなので、allow-same-origin でもプラグイン自身のオリジンになる。
       // cookie はポートで分かれないので、127.0.0.1 の cookie はどのプラグインの画面にも見える
-      sandbox="allow-scripts allow-same-origin allow-forms"
+      sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
       referrerPolicy="no-referrer"
       hidden={hidden}
       onLoad={() => {
@@ -435,6 +520,7 @@ export function PluginDock({
   space,
   point = null,
   onPointed,
+  onLocate,
 }: {
   plugins: PluginSummary[] | null;
   layout: DockLayout;
@@ -444,6 +530,8 @@ export function PluginDock({
   /** ペインの画面に渡す指し示しの依頼。view の鍵の画面に渡す。 */
   point?: PendingPoint | null;
   onPointed?: (requestId: string, outcome: PointAnswer) => void;
+  /** 画面が自分の場所を変えたとき。view は画面の鍵。 */
+  onLocate?: (view: string, location: string, replace: boolean) => void;
 }) {
   const t = useT();
   if (layout.open.length === 0) return null;
@@ -540,6 +628,7 @@ export function PluginDock({
               </p>
             ) : (
               <PluginFrame
+                plugin={plugin.name}
                 origin={plugin.origin}
                 path={declared.path}
                 title={title}
@@ -547,6 +636,9 @@ export function PluginDock({
                 hidden={hidden}
                 point={point?.view === key ? point : null}
                 onPointed={onPointed}
+                onLocate={(location, replace) =>
+                  onLocate?.(key, location, replace)
+                }
               />
             )}
           </div>

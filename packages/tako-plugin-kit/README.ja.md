@@ -162,6 +162,42 @@ listenTakoInit(({ sessionId }) => {
 });
 ```
 
+`sendTakoMessage()` は、tako で開いているセッションの Claude に、利用者の発言として文を送ります。先に `listenTakoInit()` を呼んでください。文は `tako:init` が届いた tako にだけ送ります。
+
+- 利用者がページを操作した直後の数秒だけ送れます。クリックや送信の処理の中で呼びます
+- 文は `<tako-app plugin="<name>">` に続けて Claude に届き、会話には送り元のプラグインを示します。Claude がツールの許可を待っている間は、利用者が答えてから届きます
+- 送れたら `true` を返します。セッションを開いていないか、止まっているとき、この仕組みのない版の tako では `false` を返します
+
+```ts
+import { sendTakoMessage } from "@yuske-nakajima/tako-plugin-kit";
+
+button.addEventListener("click", async () => {
+  if (!(await sendTakoMessage("Summarize this note."))) showNotSent();
+});
+```
+
+ページは、利用者が押したリンクを新しいタブで開けます。
+
+`setTakoLocation()` は、開いているノートなど、ページの中の場所を tako の URL に書きます。ブラウザーの戻る・進むで場所を行き来でき、tako を読み直しても最後の場所に戻れます。ページの中で `history` を使わないでください。tako を読み直すと、積んだ履歴が効かなくなります。
+
+- `listenTakoLocation()` は、URL に書かれた場所を最初に 1 回（なければ `null`）、そのあとは利用者が戻る・進むを押すたびに渡します
+- 文字の形は自由です。URL に書いて 4096 文字を超えるものは、tako が捨てます
+- `{ replace: true }` を付けると、履歴を増やさずに今の場所を書き換えます。利用者の操作でない変化に使います
+- ほかのサイトも、好きな場所を書いた tako の URL を開かせられます。届いた文字は、確かめてから使ってください
+
+```ts
+import {
+  listenTakoLocation,
+  setTakoLocation,
+} from "@yuske-nakajima/tako-plugin-kit";
+
+listenTakoLocation((location) => showNote(location));
+link.addEventListener("click", () => {
+  showNote("note-2");
+  setTakoLocation("note-2");
+});
+```
+
 ## 会話の中の画面
 
 プラグインの MCP のサーバーのツールは、[MCP Apps](https://github.com/modelcontextprotocol/ext-apps) の画面を持てます。tako は、会話のツールの呼び出しの下に画面を出します。

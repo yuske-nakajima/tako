@@ -20,6 +20,7 @@ import {
   useDockLayout,
   usePlugins,
   useWindowWidth,
+  viewOf,
 } from "./PluginDock.js";
 import { PluginsPane } from "./PluginsPane.js";
 import { PluginsContext } from "./RendererFrame.js";
@@ -27,9 +28,14 @@ import { useRecentlyClosed } from "./recent.js";
 import {
   hrefFor,
   isPlainClick,
+  keepOnReturn,
+  listenReturn,
   migrateLegacyHash,
   type Page,
+  paneLocation,
+  returnedPanes,
   updateLocation,
+  updatePaneLocation,
   usePlace,
 } from "./router.js";
 import { SchedulesPane } from "./SchedulesPane.js";
@@ -161,6 +167,7 @@ function TakoApp() {
     },
     [flushFilter],
   );
+  const [dock, dockActions] = useDockLayout();
   // 戻る・進むのたびに増やし、検索の欄を移った先の URL の文字にそろえさせる
   const [filterResync, setFilterResync] = useState(0);
   useEffect(() => {
@@ -168,16 +175,23 @@ function TakoApp() {
       if (pendingFilter.current) clearTimeout(pendingFilter.current.timer);
       pendingFilter.current = null;
     };
-    const onPopState = () => {
+    const off = listenReturn((from, to) => {
+      const written =
+        pendingFilter.current?.value ?? from.place.params.get("q");
       discard();
-      setFilterResync((count) => count + 1);
-    };
-    window.addEventListener("popstate", onPopState);
+      const { moved, kept, inPanes } = returnedPanes(from, to);
+      // ペインの中を移っただけなら、検索の文字は変えない
+      keepOnReturn(kept, inPanes ? { q: written || null } : {});
+      if (!inPanes) setFilterResync((count) => count + 1);
+      // 閉じた画面や裏の画面の場所に来たときは、前に出して見せる
+      const shown = moved.find((key) => key in to.panes);
+      if (inPanes && shown) dockActions.show(viewOf(shown));
+    });
     return () => {
-      window.removeEventListener("popstate", onPopState);
+      off();
       discard();
     };
-  }, []);
+  }, [dockActions]);
   const navigate = useCallback(
     (page: Page, options: { replace?: boolean } = {}) => {
       flushFilter();
@@ -258,10 +272,21 @@ function TakoApp() {
       dialogOpen.current = true;
     }
   };
+  /** ペインの画面の場所を URL に書く。 */
+  const locate = useCallback(
+    (view: string, location: string, replace: boolean) => {
+      if (paneLocation(view) === location) return;
+      flushFilter();
+      const inDialog = new URLSearchParams(window.location.search).has("new");
+      // ダイアログの履歴に場所を書いたら、閉じるときに履歴から戻すと消えるので、戻さずに閉じさせる
+      if (inDialog) dialogPushed.current = false;
+      updatePaneLocation(view, location, { replace: replace || inDialog });
+    },
+    [flushFilter],
+  );
   const canStart = connected && Boolean(executable);
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
   const plugins = usePlugins(connection);
-  const [dock, dockActions] = useDockLayout();
   const pointing = usePointing({
     sessionId: selected,
     plugins,
@@ -450,6 +475,7 @@ function TakoApp() {
         space={space}
         point={pointing.pending}
         onPointed={pointing.finish}
+        onLocate={locate}
       />
     </div>
   );

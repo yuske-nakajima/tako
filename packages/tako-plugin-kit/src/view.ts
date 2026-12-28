@@ -1,3 +1,4 @@
+import { rememberTakoOrigin } from "./tako-origin.js";
 import {
   motion,
   staticVariables,
@@ -95,6 +96,7 @@ export function listenTakoInit(
       !isTakoInitMessage(event.data)
     )
       return;
+    rememberTakoOrigin(event.origin);
     if (options.applyVariables ?? true) {
       const root = document.documentElement;
       for (const [name, value] of Object.entries(event.data.variables))

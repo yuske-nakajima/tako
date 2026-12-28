@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { PLUGIN_NAME, pluginToolOf, TOOL_NAME } from "../shared/plugin-tool.js";
+import { pluginToolOf } from "../shared/plugin-tool.js";
 import {
   type Entry,
   type ForkOrigin,
@@ -57,6 +57,7 @@ import {
   formatAppMessage,
   historyIds,
   type InitPlugins,
+  isAppSource,
   Transcript,
 } from "./transcript.js";
 import { readBranch } from "./workspace.js";
@@ -1111,7 +1112,7 @@ export class SessionManager {
    * 確認待ちの間は、確認を断らないよう、答えが出そろうまで取っておく。
    */
   sendFromApp(sessionId: string, app: AppSource, text: string): void {
-    if (!PLUGIN_NAME.test(app.plugin) || !TOOL_NAME.test(app.tool))
+    if (!isAppSource(app))
       throw new CommandError(
         RPC_ERROR.invalidParams,
         "Invalid plugin or tool name",
@@ -1138,7 +1139,7 @@ export class SessionManager {
     return dropped.map(({ app, text }) =>
       session.transcript.notice(
         "info",
-        `Not sent because ${reason}: "${text}" from the view of ${app.plugin} · ${app.tool}.`,
+        `Not sent because ${reason}: "${text}" from the view of ${[app.plugin, app.tool].filter(Boolean).join(" · ")}.`,
       ),
     );
   }

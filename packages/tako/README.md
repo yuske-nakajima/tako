@@ -94,6 +94,7 @@ If the commands, writing, events, drawn output, or scheduled runs in a plugin's 
 If a plugin's server stops within 30 seconds of starting, tako starts it again up to 3 times and then stops it; `tako plugin list` shows why.
 
 The pages a plugin declares in `views` are listed under "Plugin views" in the sidebar. Choose one to open it in the pane on the right. You can open several as tabs, reorder them, and change the pane's width; the browser keeps the layout. In a narrow window, the pane goes below the conversation.
+When you act on a view in the pane, it can send text to Claude in the open session. The conversation shows it as your message, labeled with the view it came from.
 If a session could not load a plugin, the conversation shows which one and why.
 
 When Claude calls a plugin tool that has an [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) view, tako shows the view below the call in the conversation, after you allow the call.
