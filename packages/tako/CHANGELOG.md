@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.0](https://github.com/yuske-nakajima/tako/compare/tako-v0.7.0...tako-v0.8.0) (2026-12-28)
+
+
+### Features
+
+* **tako:** 要約より前の会話を遡って読めるようにする ([#45](https://github.com/yuske-nakajima/tako/issues/45)) ([072a57c](https://github.com/yuske-nakajima/tako/commit/072a57c5c158038c6f23032506095a610b9280c9))
+* ペインの画面から会話へ文を送り、場所を URL に持たせる ([#48](https://github.com/yuske-nakajima/tako/issues/48)) ([f712b4c](https://github.com/yuske-nakajima/tako/commit/f712b4c769a32081f8b890a8666aeece2d63396b))
+
 ## [0.7.0](https://github.com/yuske-nakajima/tako/compare/tako-v0.6.0...tako-v0.7.0) (2026-12-25)
 
 
