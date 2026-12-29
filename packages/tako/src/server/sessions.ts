@@ -766,6 +766,8 @@ export class SessionManager {
         // tako の停止で SDK が確認を取り消しても、次の起動のために記録に残す
         if (this.#shuttingDown) return;
         if (!session.permissions.delete(request.id)) return;
+        if (ask.toolUseId && decision.behavior === "allow")
+          session.events.permission(ask.toolUseId, "allowed");
         resolve(decision);
         this.#emit(session, [], { state: true });
         void this.#save();
@@ -781,7 +783,7 @@ export class SessionManager {
       }
       session.permissions.set(request.id, { request, resolve: settle });
       session.permissionsAsked += 1;
-      if (ask.toolUseId) session.events.waiting(ask.toolUseId);
+      if (ask.toolUseId) session.events.permission(ask.toolUseId, "waiting");
       ask.signal.addEventListener(
         "abort",
         () => settle({ behavior: "deny", message: "Cancelled." }),

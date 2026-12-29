@@ -2710,6 +2710,24 @@ describe("プラグインに渡すイベント", () => {
     expect(pluginEvents.at(-1)).toMatchObject({ result: "denied" });
   });
 
+  it("許可したことを、ツールの終わりより先に渡す", async () => {
+    const { sessionId, query } = await start();
+    query.options.onToolStart("t1", "Bash", { command: "ls" });
+    const answer = query.ask("Bash", { command: "ls" }, "t1");
+    const [request] = (await manager.get(sessionId)).state.permissions;
+    manager.respond(sessionId, request?.id as string, { behavior: "allow" });
+    await answer;
+    query.emit(toolResult("t1", "a", false));
+    await settle();
+    expect(names(sessionId).slice(3)).toEqual([
+      "tool:started",
+      "tool-input",
+      "tool:waiting",
+      "tool:allowed",
+      "tool:ended",
+    ]);
+  });
+
   it("確認せずに断られたツールは拒否として、途切れた返答は渡さない", async () => {
     const { sessionId, query } = await start();
     query.options.onToolStart("t1", "Bash", {});

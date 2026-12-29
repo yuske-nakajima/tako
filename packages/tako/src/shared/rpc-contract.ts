@@ -369,7 +369,10 @@ export const pluginEventBodySchema = z.union([
     startedAt: z.number(),
     endedAt: z.number(),
   }),
-  z.object({ ...toolEventFields, event: z.enum(["started", "waiting"]) }),
+  z.object({
+    ...toolEventFields,
+    event: z.enum(["started", "waiting", "allowed"]),
+  }),
   z.object({
     ...toolEventFields,
     event: z.literal("ended"),
