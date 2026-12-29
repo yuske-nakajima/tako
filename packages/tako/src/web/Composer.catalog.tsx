@@ -16,7 +16,7 @@ export default defineCatalog<{
 }>({
   title: "Composer",
   description:
-    "The message box, interrupt, and permission mode. Text that starts with ! runs in the shell. Paste or drop PNG, JPEG, GIF or WebP images to attach them.",
+    "The message box, interrupt, permission mode, and model. Text that starts with ! runs in the shell. Paste or drop PNG, JPEG, GIF or WebP images to attach them.",
   render: (args) => (
     <Composer
       {...args}
@@ -25,6 +25,7 @@ export default defineCatalog<{
       onOpenTerminal={noop}
       onInterrupt={noop}
       onModeChange={noop}
+      onModelChange={noop}
       onResume={noop}
     />
   ),

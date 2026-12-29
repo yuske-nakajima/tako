@@ -9,10 +9,11 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { rpcCall } from "../shared/rpc-client.js";
-import type { SessionSummary } from "../shared/rpc-contract.js";
+import type { Model, SessionSummary } from "../shared/rpc-contract.js";
 import { useUnread } from "./activity.js";
 import { I18nProvider, LanguageSelect, type Translate, useT } from "./i18n.js";
 import { isModKey } from "./keys.js";
+import { ModelsContext } from "./ModelSelect.js";
 import { NewSessionDialog } from "./NewSessionForm.js";
 import {
   DOCK_WIDTH,
@@ -71,6 +72,8 @@ function statusText(status: ServerStatus, t: Translate): string {
 }
 
 const FILTER_DELAY_MS = 300;
+/** モデルの一覧を読めなかったときに、聞き直すまでの長さ。 */
+const MODELS_RETRY_MS = 60_000;
 
 /** ページの題名。会話の画面では、その会話の題名にする。 */
 function pageTitle(
@@ -255,6 +258,7 @@ function TakoApp() {
   };
   const [executable, setExecutable] = useState<string | null | undefined>();
   const [terminal, setTerminal] = useState(false);
+  const [models, setModels] = useState<Model[]>([]);
   // 再開のたびに増やし、同じセッションを選んだままでも読み直させる
   const [resumed, setResumed] = useState(0);
   /** 新しいセッションのダイアログ。URL の ?new= に、ディレクトリーの欄に入れておく値を持つ。 */
@@ -415,174 +419,200 @@ function TakoApp() {
       .catch(() => {});
   }, [connection, paneActions]);
 
+  // 一覧はサーバーが覚えているので、始めるダイアログを開くたびに聞き直してよい
+  const choosing = newCwd !== null;
+  useEffect(() => {
+    if (connection === null || !executable) return;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
+    const ask = async () => {
+      const models = await rpcCall("agent.models", {}).then(
+        (result) => result.models,
+        () => null,
+      );
+      if (!active) return;
+      // 読めないあいだは、前に読めた一覧を残す
+      if (models) setModels(models);
+      else retry = setTimeout(ask, MODELS_RETRY_MS);
+    };
+    void ask();
+    return () => {
+      active = false;
+      clearTimeout(retry);
+    };
+  }, [connection, executable, choosing]);
+
   return (
-    <div
-      className={appClass}
-      style={
-        {
-          "--sidebar-width": `${sidebarWidth}px`,
-          "--dock-width": `${dockShownWidth(dock.width, space)}px`,
-        } as CSSProperties
-      }
-    >
-      {railed && (
-        <div className="sidebar-rail">{!expanded && sidebarToggle}</div>
-      )}
-      <aside
-        className="sidebar"
-        hidden={railed}
-        inert={sidebarHidden && !railed}
-      >
-        <SidebarResizer width={sidebarWidth} onResize={setSidebarWidth} />
-        <div className="sidebar-top">
-          <header className="brand">
-            <TakoMark waiting={!connected} highlight={connected} />
-            <div>
-              <h1>tako</h1>
-              <p role="status">{statusText(status, t)}</p>
-            </div>
-            {!sidebarHidden && sidebarToggle}
-          </header>
-          <LanguageSelect />
-          <PageLink
-            className="nav-item"
-            page={{ view: "schedules" }}
-            params={place.params}
-            current={route.view === "schedules"}
-            onNavigate={navigate}
-          >
-            {t("nav.schedules")}
-          </PageLink>
-          <PageLink
-            className="nav-item"
-            page={{ view: "plugins" }}
-            params={place.params}
-            current={route.view === "plugins"}
-            onNavigate={navigate}
-          >
-            {t("nav.plugins")}
-          </PageLink>
-          {executable === null && <SetupNotice reason="missing-claude" />}
-          <button
-            type="button"
-            className="new-session-button"
-            disabled={!canStart}
-            aria-keyshortcuts="Alt+N"
-            onClick={() => openNewSession("")}
-          >
-            {t("newSession.open")}
-          </button>
-        </div>
-        {newCwd !== null && (
-          <NewSessionDialog
-            key={dialogOpening.current}
-            initialCwd={newCwd}
-            disabled={!canStart}
-            onClose={closeNewSession}
-            onStart={async (cwd, prompt, mode) => {
-              const opened = dialogOpening.current;
-              const { sessionId } = await rpcCall("session.start", {
-                cwd,
-                ...(prompt ? { prompt } : {}),
-                ...(mode ? { permissionMode: mode } : {}),
-              });
-              if (!dialogOpen.current || dialogOpening.current !== opened)
-                return;
-              // ダイアログの履歴を、始めたセッションの画面に置き換える
-              dialogPushed.current = false;
-              navigate({ view: "session", sessionId }, { replace: true });
-            }}
-          />
-        )}
-        <div className="sidebar-lists">
-          <PluginViewsNav
-            plugins={plugins}
-            layout={dock}
-            onToggle={dockActions.toggle}
-          />
-          <SessionList
-            open={lists.open}
-            past={lists.past}
-            recent={recent}
-            branches={lists.branches}
-            starred={lists.starred}
-            onStar={async (sessionId, starred) => {
-              await rpcCall("session.star", { sessionId, starred });
-            }}
-            unread={unread}
-            selected={selected}
-            onSelect={select}
-            onResume={resume}
-            onRename={async (sessionId, title) => {
-              await rpcCall("session.rename", { sessionId, title });
-            }}
-            onNew={canStart ? openNewSession : undefined}
-            filter={filter}
-            filterResync={filterResync}
-            onFilterChange={writeFilter}
-            onSearch={() => flushSync(paneActions.showSidebar)}
-            hrefFor={(sessionId) =>
-              hrefFor({ view: "session", sessionId }, place.params)
-            }
-          />
-          {resumeError && (
-            <p className="error" role="alert">
-              {resumeError}
-            </p>
-          )}
-        </div>
-      </aside>
-      <main className="main" inert={expanded}>
-        <ConfirmationsContext.Provider value={countConfirmations}>
-          <PluginsContext.Provider value={plugins}>
-            {selected ? (
-              <SessionPane
-                key={`${selected}:${resumed}`}
-                sessionId={selected}
-                connection={connection}
-                sessions={lists.open}
-                terminal={terminal}
-                onNavigate={select}
-                onResume={() => resume(selected)}
-                onClosed={closed}
-              />
-            ) : route.view === "schedules" ? (
-              <SchedulesPane
-                connection={connection}
-                plugins={plugins}
-                onOpenSession={resume}
-              />
-            ) : route.view === "plugins" ? (
-              <PluginsPane plugins={plugins} connected={connected} />
-            ) : (
-              <p className="muted">{t("main.empty")}</p>
-            )}
-          </PluginsContext.Provider>
-        </ConfirmationsContext.Provider>
-      </main>
-      <PluginDock
-        plugins={plugins}
-        layout={dock}
-        actions={dockActions}
-        sessionId={selected}
-        space={space}
-        expanded={expanded}
-        before={sidebarHidden && expanded && sidebarToggle}
-        after={
-          <ExpandToggle
-            expanded={expanded}
-            waiting={
-              confirmations > 0 ||
-              lists.open.some(({ id, waiting }) => id === selected && waiting)
-            }
-            onToggle={expanded ? paneActions.restore : paneActions.expand}
-          />
+    <ModelsContext.Provider value={models}>
+      <div
+        className={appClass}
+        style={
+          {
+            "--sidebar-width": `${sidebarWidth}px`,
+            "--dock-width": `${dockShownWidth(dock.width, space)}px`,
+          } as CSSProperties
         }
-        point={pointing.pending}
-        onPointed={pointing.finish}
-        onLocate={locate}
-        onOpenSession={openSession}
-      />
-    </div>
+      >
+        {railed && (
+          <div className="sidebar-rail">{!expanded && sidebarToggle}</div>
+        )}
+        <aside
+          className="sidebar"
+          hidden={railed}
+          inert={sidebarHidden && !railed}
+        >
+          <SidebarResizer width={sidebarWidth} onResize={setSidebarWidth} />
+          <div className="sidebar-top">
+            <header className="brand">
+              <TakoMark waiting={!connected} highlight={connected} />
+              <div>
+                <h1>tako</h1>
+                <p role="status">{statusText(status, t)}</p>
+              </div>
+              {!sidebarHidden && sidebarToggle}
+            </header>
+            <LanguageSelect />
+            <PageLink
+              className="nav-item"
+              page={{ view: "schedules" }}
+              params={place.params}
+              current={route.view === "schedules"}
+              onNavigate={navigate}
+            >
+              {t("nav.schedules")}
+            </PageLink>
+            <PageLink
+              className="nav-item"
+              page={{ view: "plugins" }}
+              params={place.params}
+              current={route.view === "plugins"}
+              onNavigate={navigate}
+            >
+              {t("nav.plugins")}
+            </PageLink>
+            {executable === null && <SetupNotice reason="missing-claude" />}
+            <button
+              type="button"
+              className="new-session-button"
+              disabled={!canStart}
+              aria-keyshortcuts="Alt+N"
+              onClick={() => openNewSession("")}
+            >
+              {t("newSession.open")}
+            </button>
+          </div>
+          {newCwd !== null && (
+            <NewSessionDialog
+              key={dialogOpening.current}
+              initialCwd={newCwd}
+              disabled={!canStart}
+              onClose={closeNewSession}
+              onStart={async (cwd, prompt, mode, model) => {
+                const opened = dialogOpening.current;
+                const { sessionId } = await rpcCall("session.start", {
+                  cwd,
+                  ...(prompt ? { prompt } : {}),
+                  ...(mode ? { permissionMode: mode } : {}),
+                  ...(model ? { model } : {}),
+                });
+                if (!dialogOpen.current || dialogOpening.current !== opened)
+                  return;
+                // ダイアログの履歴を、始めたセッションの画面に置き換える
+                dialogPushed.current = false;
+                navigate({ view: "session", sessionId }, { replace: true });
+              }}
+            />
+          )}
+          <div className="sidebar-lists">
+            <PluginViewsNav
+              plugins={plugins}
+              layout={dock}
+              onToggle={dockActions.toggle}
+            />
+            <SessionList
+              open={lists.open}
+              past={lists.past}
+              recent={recent}
+              branches={lists.branches}
+              starred={lists.starred}
+              onStar={async (sessionId, starred) => {
+                await rpcCall("session.star", { sessionId, starred });
+              }}
+              unread={unread}
+              selected={selected}
+              onSelect={select}
+              onResume={resume}
+              onRename={async (sessionId, title) => {
+                await rpcCall("session.rename", { sessionId, title });
+              }}
+              onNew={canStart ? openNewSession : undefined}
+              filter={filter}
+              filterResync={filterResync}
+              onFilterChange={writeFilter}
+              onSearch={() => flushSync(paneActions.showSidebar)}
+              hrefFor={(sessionId) =>
+                hrefFor({ view: "session", sessionId }, place.params)
+              }
+            />
+            {resumeError && (
+              <p className="error" role="alert">
+                {resumeError}
+              </p>
+            )}
+          </div>
+        </aside>
+        <main className="main" inert={expanded}>
+          <ConfirmationsContext.Provider value={countConfirmations}>
+            <PluginsContext.Provider value={plugins}>
+              {selected ? (
+                <SessionPane
+                  key={`${selected}:${resumed}`}
+                  sessionId={selected}
+                  connection={connection}
+                  sessions={lists.open}
+                  terminal={terminal}
+                  onNavigate={select}
+                  onResume={() => resume(selected)}
+                  onClosed={closed}
+                />
+              ) : route.view === "schedules" ? (
+                <SchedulesPane
+                  connection={connection}
+                  plugins={plugins}
+                  onOpenSession={resume}
+                />
+              ) : route.view === "plugins" ? (
+                <PluginsPane plugins={plugins} connected={connected} />
+              ) : (
+                <p className="muted">{t("main.empty")}</p>
+              )}
+            </PluginsContext.Provider>
+          </ConfirmationsContext.Provider>
+        </main>
+        <PluginDock
+          plugins={plugins}
+          layout={dock}
+          actions={dockActions}
+          sessionId={selected}
+          space={space}
+          expanded={expanded}
+          before={sidebarHidden && expanded && sidebarToggle}
+          after={
+            <ExpandToggle
+              expanded={expanded}
+              waiting={
+                confirmations > 0 ||
+                lists.open.some(({ id, waiting }) => id === selected && waiting)
+              }
+              onToggle={expanded ? paneActions.restore : paneActions.expand}
+            />
+          }
+          point={pointing.pending}
+          onPointed={pointing.finish}
+          onLocate={locate}
+          onOpenSession={openSession}
+        />
+      </div>
+    </ModelsContext.Provider>
   );
 }

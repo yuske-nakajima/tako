@@ -467,6 +467,30 @@ describe("セッションの操作とイベント", () => {
     expect(sdk.queries).toEqual([]);
   });
 
+  it("モデルの一覧を返し、選んだモデルで始め、途中で変える", async () => {
+    const endpoint = `http://127.0.0.1:${port}/rpc`;
+    await expect(rpcCall("agent.models", {}, { endpoint })).resolves.toEqual({
+      models: sdk.models,
+    });
+    await expect(
+      rpcCall(
+        "session.start",
+        { cwd: directory, model: "--dangerous" },
+        { endpoint },
+      ),
+    ).rejects.toMatchObject({ code: -32602 });
+    const created = sdk.nextQuery();
+    const { sessionId } = await rpcCall(
+      "session.start",
+      { cwd: directory, model: "sonnet" },
+      { endpoint },
+    );
+    const query = await created;
+    expect(query.options.model).toBe("sonnet");
+    await rpcCall("session.setModel", { sessionId, model: null }, { endpoint });
+    expect(query.models).toEqual([null]);
+  });
+
   it("最初の発言なしで始め、cwd の概要を付けて会話を返す", async () => {
     const endpoint = `http://127.0.0.1:${port}/rpc`;
     const created = sdk.nextQuery();

@@ -49,7 +49,11 @@ interface FakeShell {
 let shells: FakeShell[];
 
 async function createManager(
-  options: { queryTimeoutMs?: number; appResults?: AppResultStore } = {},
+  options: {
+    queryTimeoutMs?: number;
+    modelsTimeoutMs?: number;
+    appResults?: AppResultStore;
+  } = {},
 ): Promise<SessionManager> {
   return SessionManager.create({
     ...options,
@@ -1410,6 +1414,192 @@ describe("! コマンド", () => {
   });
 });
 
+describe("モデル", () => {
+  const startWith = async (model: string | null) => {
+    const created = sdk.nextQuery();
+    const sessionId = await manager.start({
+      cwd: directory,
+      prompt: "hi",
+      permissionMode: null,
+      model,
+      settingSources: ["user", "project", "local"],
+    });
+    return { sessionId, query: await created };
+  };
+
+  it("選んだモデルで始め、再起動して再開しても枝分かれしても、同じモデルで動かす", async () => {
+    const { sessionId, query } = await startWith("sonnet");
+    expect(query.options.model).toBe("sonnet");
+    expect((await manager.get(sessionId)).state.model).toBe("sonnet");
+
+    await manager.shutdown();
+    manager = await createManager();
+    const resumed = sdk.nextQuery();
+    await manager.resume(sessionId);
+    expect((await resumed).options.model).toBe("sonnet");
+
+    const forked = sdk.nextQuery();
+    await manager.fork(sessionId, "u1");
+    expect((await forked).options.model).toBe("sonnet");
+  });
+
+  it("途中で変えたモデルを claude に伝え、再開のあとも使う。null で設定に戻す", async () => {
+    const { sessionId, query } = await startWith(null);
+    expect(query.options.model).toBeNull();
+    await manager.setModel(sessionId, "sonnet");
+    expect(query.models).toEqual(["sonnet"]);
+    expect((await manager.get(sessionId)).state.model).toBe("sonnet");
+
+    await manager.shutdown();
+    manager = await createManager();
+    await expect(manager.setModel(sessionId, null)).rejects.toMatchObject({
+      code: RPC_ERROR.conflict,
+    });
+    const resumed = sdk.nextQuery();
+    await manager.resume(sessionId);
+    const next = await resumed;
+    expect(next.options.model).toBe("sonnet");
+    await manager.setModel(sessionId, null);
+    expect(next.models).toEqual([null]);
+    expect((await manager.get(sessionId)).state.model).toBeNull();
+  });
+
+  it("続けて変えたら、最後に選んだモデルで終わる", async () => {
+    const { sessionId, query } = await startWith("opus");
+    let release = () => {};
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const applied: (string | null)[] = [];
+    query.setModel = async (model) => {
+      if (model === null) await slow;
+      applied.push(model);
+    };
+    const changes = [
+      manager.setModel(sessionId, null),
+      manager.setModel(sessionId, "sonnet"),
+    ];
+    await settle();
+    release();
+    await Promise.all(changes);
+    expect(applied).toEqual([null, "sonnet"]);
+    expect((await manager.get(sessionId)).state.model).toBe("sonnet");
+  });
+
+  it("変えた直後の発言、枝分かれ、閉じる操作は、モデルの変更が済んでから行う", async () => {
+    const { sessionId, query } = await startWith(null);
+    const before = query.received.length;
+    const applied: string[] = [];
+    const slowly = (target: typeof query) => {
+      target.setModel = async (model) => {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        applied.push(`model ${model} after ${target.received.length - before}`);
+      };
+    };
+    slowly(query);
+    const first = manager.setModel(sessionId, "opus");
+    const second = manager.setModel(sessionId, "sonnet");
+    manager.send(sessionId, "変えたあとの発言");
+    await Promise.all([first, second]);
+    await settle();
+    expect(applied).toEqual(["model opus after 0", "model sonnet after 0"]);
+    expect(query.received.at(-1)).toBe("変えたあとの発言");
+
+    const third = manager.setModel(sessionId, "haiku");
+    const forked = sdk.nextQuery();
+    await manager.fork(sessionId, "a1");
+    expect((await forked).options.model).toBe("haiku");
+    await third;
+
+    sdk.sessions = [
+      { sessionId, summary: "Closed", lastModified: 1, cwd: directory },
+    ];
+    const last = manager.setModel(sessionId, "opus");
+    await manager.close(sessionId);
+    await last;
+    const resumed = sdk.nextQuery();
+    await manager.resume(sessionId);
+    expect((await resumed).options.model).toBe("opus");
+  });
+
+  it("閉じた会話を開き直しても、選んだモデルで動かす", async () => {
+    const { sessionId } = await startWith("sonnet");
+    sdk.sessions = [
+      { sessionId, summary: "Closed", lastModified: 1, cwd: directory },
+    ];
+    await manager.close(sessionId);
+    await manager.shutdown();
+    manager = await createManager();
+    const resumed = sdk.nextQuery();
+    await manager.resume(sessionId);
+    expect((await resumed).options.model).toBe("sonnet");
+    await manager.setModel(sessionId, null);
+    await manager.close(sessionId);
+    const again = sdk.nextQuery();
+    await manager.resume(sessionId);
+    expect((await again).options.model).toBeNull();
+  });
+
+  it("claude が断ったモデルには変えない", async () => {
+    const { sessionId, query } = await startWith(null);
+    query.setModel = async () => {
+      throw new Error("Unknown model");
+    };
+    await expect(manager.setModel(sessionId, "nope")).rejects.toThrow(
+      "Unknown model",
+    );
+    expect((await manager.get(sessionId)).state.model).toBeNull();
+  });
+
+  it("一覧は続けて聞かれても 1 度だけ読み、読めなければ null にして、次に読み直す", async () => {
+    sdk.models = new Error("offline");
+    await expect(manager.models()).resolves.toBeNull();
+    sdk.models = [{ value: "opus", displayName: "Opus", description: "" }];
+    const [first, second] = await Promise.all([
+      manager.models(),
+      manager.models(),
+    ]);
+    expect(first).toEqual(sdk.models);
+    expect(second).toEqual(sdk.models);
+    await manager.models();
+    expect(sdk.modelsAsked).toBe(2);
+  });
+
+  it("一覧を読み直せなければ、前に読めた一覧を返す", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const known = await manager.models();
+      expect(known).toHaveLength(1);
+      vi.setSystemTime(Date.now() + 60 * 60_000);
+      sdk.models = new Error("offline");
+      await expect(manager.models()).resolves.toEqual(known);
+      expect(sdk.modelsAsked).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("一覧を聞く claude が返らなければ止め、次に聞き直す", async () => {
+    manager = await createManager({ modelsTimeoutMs: 20 });
+    sdk.modelsHang = true;
+    await expect(manager.models()).resolves.toBeNull();
+    sdk.modelsHang = false;
+    await expect(manager.models()).resolves.toHaveLength(1);
+    sdk.modelsHang = true;
+    const next = await createManager();
+    const asked = next.models();
+    await settle();
+    await next.shutdown();
+    await expect(asked).resolves.toBeNull();
+  });
+
+  it("claude がなければ、一覧は空にする", async () => {
+    sdk.executable = null;
+    await expect(manager.models()).resolves.toEqual([]);
+    expect(sdk.modelsAsked).toBe(0);
+  });
+});
+
 describe("始め方と許可のモード", () => {
   const PNG = { mediaType: "image/png" as const, data: "aW1hZ2U=" };
 
@@ -2626,6 +2816,24 @@ describe("プラグインに渡すイベント", () => {
       "tool:ended",
     ]);
     expect(pluginEvents.at(-1)).toMatchObject({ result: "denied" });
+  });
+
+  it("許可したことを、ツールの終わりより先に渡す", async () => {
+    const { sessionId, query } = await start();
+    query.options.onToolStart("t1", "Bash", { command: "ls" });
+    const answer = query.ask("Bash", { command: "ls" }, "t1");
+    const [request] = (await manager.get(sessionId)).state.permissions;
+    manager.respond(sessionId, request?.id as string, { behavior: "allow" });
+    await answer;
+    query.emit(toolResult("t1", "a", false));
+    await settle();
+    expect(names(sessionId).slice(3)).toEqual([
+      "tool:started",
+      "tool-input",
+      "tool:waiting",
+      "tool:allowed",
+      "tool:ended",
+    ]);
   });
 
   it("確認せずに断られたツールは拒否として、途切れた返答は渡さない", async () => {

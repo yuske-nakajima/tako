@@ -130,10 +130,11 @@ export class SessionEventTracker {
       this.#sections.set(event.index, { section, startedAt: this.#now() });
   }
 
-  waiting(toolUseId: string): void {
+  /** 利用者の許可を待ち始めたか、許可された。断られたツールは、終わりだけを出す。 */
+  permission(toolUseId: string, event: "waiting" | "allowed"): void {
     const name = this.#tools.get(toolUseId);
     if (name !== undefined)
-      this.#emit({ kind: "tool", event: "waiting", toolUseId, name });
+      this.#emit({ kind: "tool", event, toolUseId, name });
   }
 
   /** 会話に足した項目と、書き換えた項目を読む。`!` のコマンドは渡さない。 */

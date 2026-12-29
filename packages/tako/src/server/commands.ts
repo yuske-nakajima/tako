@@ -125,6 +125,7 @@ export function createCommands(context: CommandContext): Commands {
       executable: await context.sdk.findExecutable(),
       terminal: await terminals.available(),
     }),
+    "agent.models": async () => ({ models: await sessions.models() }),
     "session.list": () => sessions.list(),
     "session.start": async (params) => ({
       sessionId: await sessions.start({
@@ -132,6 +133,7 @@ export function createCommands(context: CommandContext): Commands {
         prompt: params.prompt,
         // 選ばなければ渡さず、claude が設定の permissions.defaultMode で始める
         permissionMode: params.permissionMode ?? null,
+        model: params.model ?? null,
         settingSources: params.settingSources ?? DEFAULT_SETTING_SOURCES,
       }),
     }),
@@ -158,6 +160,10 @@ export function createCommands(context: CommandContext): Commands {
     "session.setPermissionMode": async ({ sessionId, mode }) => ({
       mode: await sessions.setPermissionMode(sessionId, mode),
     }),
+    "session.setModel": async ({ sessionId, model }) => {
+      await sessions.setModel(sessionId, model);
+      return { ok: true };
+    },
     "session.fork": async ({ sessionId, messageId }) => ({
       sessionId: await sessions.fork(sessionId, messageId),
     }),

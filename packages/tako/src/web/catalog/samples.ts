@@ -1,6 +1,7 @@
 import type {
   Entry,
   Image,
+  Model,
   PermissionRequest,
   PluginSummary,
   Schedule,
@@ -98,6 +99,55 @@ export function samplePermission(
   };
 }
 
+export function sampleQuestion(
+  overrides: Partial<PermissionRequest> = {},
+): PermissionRequest {
+  return samplePermission({
+    id: "p2",
+    toolName: "AskUserQuestion",
+    toolUseId: "t4",
+    title: null,
+    input: {
+      questions: [
+        {
+          question: "Which date library should I use?",
+          header: "Library",
+          multiSelect: false,
+          options: [
+            { label: "Temporal", description: "Built into the runtime" },
+            { label: "date-fns", description: "Small functions, no classes" },
+          ],
+        },
+        {
+          question: "Which formats should the parser accept?",
+          header: "Formats",
+          multiSelect: true,
+          options: [
+            { label: "ISO 8601", description: "2026-12-20T09:00:00Z" },
+            { label: "RFC 2822", description: "Sun, 20 Dec 2026 09:00:00 GMT" },
+          ],
+        },
+      ],
+    },
+    ...overrides,
+  });
+}
+
+export function sampleModels(): Model[] {
+  return [
+    {
+      value: "large",
+      displayName: "Large",
+      description: "For complex work",
+    },
+    {
+      value: "small",
+      displayName: "Small",
+      description: "Fast and efficient",
+    },
+  ];
+}
+
 export function sampleState(
   overrides: Partial<SessionState> = {},
 ): SessionState {
@@ -106,6 +156,7 @@ export function sampleState(
     problem: null,
     permissionMode: "default",
     unsupportedMode: null,
+    model: null,
     permissions: [],
     tasks: [],
     pluginErrors: [],
@@ -252,6 +303,8 @@ export function appHandlers({
     "session.send": () => ({ ok: true as const }),
     "session.interrupt": () => ({ ok: true as const }),
     "session.setPermissionMode": ({ mode }) => ({ mode }),
+    "agent.models": () => ({ models: sampleModels() }),
+    "session.setModel": () => ({ ok: true as const }),
     "session.resume": ({ sessionId }) => ({ sessionId }),
     "session.start": () => ({ sessionId: "s1" }),
     "permission.respond": () => ({ ok: true as const }),

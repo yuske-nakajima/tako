@@ -78,6 +78,8 @@ export function SessionPane({
         quiet(() => rpcCall("session.interrupt", { sessionId })),
       onModeChange: (mode) =>
         quiet(() => rpcCall("session.setPermissionMode", { sessionId, mode })),
+      onModelChange: (model) =>
+        quiet(() => rpcCall("session.setModel", { sessionId, model })),
       onResume: () => quiet(() => rpcCall("session.resume", { sessionId })),
       onAnswer: (requestId, decision) =>
         quiet(() =>

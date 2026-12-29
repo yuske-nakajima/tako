@@ -224,7 +224,12 @@ describe("新しいセッションの欄の始め方", () => {
     expect(onStart).not.toHaveBeenCalled();
     fireEvent.keyDown(prompt, { key: "Enter", metaKey: true });
     await waitFor(() =>
-      expect(onStart).toHaveBeenCalledWith("/srv/projects/example", "", null),
+      expect(onStart).toHaveBeenCalledWith(
+        "/srv/projects/example",
+        "",
+        null,
+        null,
+      ),
     );
   });
 
@@ -239,7 +244,7 @@ describe("新しいセッションの欄の始め方", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
     await waitFor(() =>
-      expect(onStart).toHaveBeenCalledWith("/srv/x", "", "acceptEdits"),
+      expect(onStart).toHaveBeenCalledWith("/srv/x", "", "acceptEdits", null),
     );
   });
 });

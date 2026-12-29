@@ -49,6 +49,7 @@ function composer(props: Partial<Parameters<typeof Composer>[0]> = {}) {
       onShell={onShell}
       onInterrupt={() => {}}
       onModeChange={() => {}}
+      onModelChange={() => {}}
       onResume={() => {}}
       onOpenTerminal={() => {}}
       {...props}

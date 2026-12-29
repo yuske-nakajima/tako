@@ -21,8 +21,8 @@ export type PluginEventBody =
     }
   | {
       kind: "tool";
-      /** waiting は、利用者の許可を待っている。 */
-      event: "started" | "waiting";
+      /** waiting は、利用者の許可か答えを待っている。allowed は、利用者が許可したか答えて、続きが動き出した。 */
+      event: "started" | "waiting" | "allowed";
       toolUseId: string;
       name: string;
     }

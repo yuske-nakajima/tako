@@ -12,6 +12,7 @@ import type {
 } from "../src/server/agent.js";
 import { Inbox } from "../src/server/inbox.js";
 import type {
+  Model,
   PermissionMode,
   SlashCommand,
 } from "../src/shared/rpc-contract.js";
@@ -143,6 +144,13 @@ export class FakeQuery implements AgentQuery {
     return mode;
   }
 
+  /** setModel で選んだモデル。 */
+  readonly models: (string | null)[] = [];
+
+  async setModel(model: string | null): Promise<void> {
+    this.models.push(model);
+  }
+
   async stopTask(taskId: string): Promise<void> {
     this.stoppedTasks.push(taskId);
   }
@@ -186,6 +194,12 @@ export interface FakeSdk extends AgentSdk {
   /** claude が記録を作ったセッション。ほかの renameSession は失敗する。 */
   recorded: Set<string>;
   executable: string | null;
+  /** listModels が返す一覧。Error なら失敗する。 */
+  models: Model[] | Error;
+  /** listModels を呼んだ回数。 */
+  modelsAsked: number;
+  /** listModels が、取り消すまで返らない。 */
+  modelsHang: boolean;
   /** 次に query が作られるまで待つ。 */
   nextQuery(): Promise<FakeQuery>;
 }
@@ -201,6 +215,20 @@ export function createFakeSdk(): FakeSdk {
     renamed: new Map(),
     recorded: new Set(),
     executable: "/usr/local/bin/claude",
+    models: [
+      { value: "sonnet", displayName: "Sonnet", description: "Efficient" },
+    ],
+    modelsAsked: 0,
+    modelsHang: false,
+    async listModels(_executable, signal) {
+      sdk.modelsAsked += 1;
+      if (sdk.modelsHang)
+        return new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason));
+        });
+      if (sdk.models instanceof Error) throw sdk.models;
+      return sdk.models;
+    },
     query(prompt, options) {
       const query = new FakeQuery(prompt, options);
       sdk.queries.push(query);

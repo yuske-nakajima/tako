@@ -18,6 +18,7 @@ const actions: ConversationActions = {
   onStopShell: noop,
   onInterrupt: noop,
   onModeChange: noop,
+  onModelChange: noop,
   onResume: noop,
   onAnswer: noop,
   onFork: noop,

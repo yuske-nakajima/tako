@@ -94,7 +94,7 @@ List kinds in `events` of the declaration to receive what happens in the session
 | --- | --- |
 | `session` | Start (`started`), resume (`resumed`), and end (`ended`), the working directory, the ID of the session it was forked from (`null` when unknown), and whether it is a scheduled run |
 | `turn` | Start and end of a turn, and the times of each stretch of thinking and answering (`section`) |
-| `tool` | The tool name, the call ID, start, waiting for permission (`waiting`), and end with the result (`success`, `error`, or `denied`) |
+| `tool` | The tool name, the call ID, start, waiting for permission or an answer (`waiting`), continuing after the user allows it or answers (`allowed`), and end with the result (`success`, `error`, or `denied`) |
 | `tool-input` | The tool's arguments, with the same call ID as `tool` |
 | `message` | The user's messages and Claude's finished answers. Images arrive only as a count |
 

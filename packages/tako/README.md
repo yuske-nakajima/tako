@@ -43,6 +43,7 @@ Each screen has its own URL, such as `/sessions/<ID>` or `/schedules`, so reload
 Drag the edge of the sidebar to change its width, and double-click the edge to reset it. The browser keeps the width.
 The button at the top of the sidebar, or ⌘B (Ctrl+B outside macOS), hides the sidebar and shows it again. The browser remembers your choice.
 The first message is optional. If you do not choose a permission mode, Claude Code starts in `permissions.defaultMode` from your settings, and the page shows the mode Claude Code reports, including modes tako does not offer, such as `bypassPermissions`.
+Choose the model when you start a session, or next to the message box at any time; the new model answers from the next reply. If you do not choose one, Claude Code uses the model from your settings.
 Sessions keep running when you close the page.
 The list groups sessions by directory and shows each directory's git branch. Only the group of the open conversation is expanded; select a group's header to expand or collapse it.
 The dot before each session shows whether Claude is working, waiting for your answer, done since you last opened it, idle, or stopped. A collapsed group's header shows the most urgent of these.
@@ -56,6 +57,7 @@ Scroll up to read the whole conversation, including what came before Claude Code
 Enter adds a new line, and ⌘ + Enter (Ctrl + Enter) sends.
 Paste or drop PNG, JPEG, GIF or WebP images into the message box to attach up to 5 images of 3.75 MB each (5 MB once encoded, the Claude API's limit). Images that Claude reads are shown in the conversation.
 While a permission request is waiting, a message you send denies the request and tells Claude why.
+When Claude asks you a question, choose from its options or write your own answer.
 Type `/` to list the slash commands Claude Code offers, with descriptions. Arrow keys choose one and Tab or Enter fills it in.
 When a reply ends, the tool calls of that turn fold into one line; select it to open them.
 Select a diagram or image to enlarge it, and use the corner button of code and tool output to view it full screen.

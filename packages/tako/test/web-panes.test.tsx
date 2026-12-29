@@ -266,3 +266,32 @@ it("読めない記録は、すべて出した様子にする", () => {
   expect(parseHidden("{")).toEqual(shown);
   expect(parseHidden('{"main":1}')).toEqual(shown);
 });
+
+it("モデルの一覧を読めなければ、間を空けて聞き直す", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let asked = 0;
+    server.use({
+      ...appHandlers({ executable: "/usr/local/bin/claude", state: {} }),
+      "agent.models": () => {
+        asked += 1;
+        return {
+          models:
+            asked === 1
+              ? null
+              : [{ value: "small", displayName: "Small", description: "" }],
+        };
+      },
+    });
+    window.history.replaceState(null, "", "/sessions/s1");
+    render(<App />);
+    await waitFor(() => expect(asked).toBe(1));
+    expect(screen.queryByRole("option", { name: "Small" })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(await screen.findByRole("option", { name: "Small" })).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(asked).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});

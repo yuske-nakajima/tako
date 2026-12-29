@@ -90,6 +90,9 @@ export const en = {
   "newSession.promptPlaceholder": "⌘ + Enter to start",
   "newSession.start": "Start",
 
+  "model.label": "Model",
+  "model.settings": "Follow settings",
+
   "mode.label": "Mode",
   "mode.settings": "Follow settings",
   "mode.unknown": "Checking…",
@@ -182,6 +185,15 @@ export const en = {
   "shell.stopped": "Stopped",
   "shell.pending": "Sent with your next message",
   "shell.stop": "Stop",
+
+  "question.title": "Claude has a question",
+  "question.multiple": "Choose any that apply.",
+  "question.other": "Other",
+  "question.otherText": "Your own answer",
+  "question.otherPlaceholder": "Write your own answer",
+  "question.preview": "Preview",
+  "question.answer": "Answer",
+  "question.decline": "Do not answer",
 
   "permission.label": "Permission for {tool}",
   "permission.title": "Claude wants to use {tool}",

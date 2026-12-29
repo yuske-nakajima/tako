@@ -6,6 +6,7 @@ import {
 } from "../shared/rpc-contract.js";
 import { useT } from "./i18n.js";
 import { onModEnter } from "./keys.js";
+import { ModelSelect } from "./ModelSelect.js";
 
 /** 許可のモードを選ぶ欄。空は、設定の permissions.defaultMode に任せる。 */
 export function ModeSelect({
@@ -49,17 +50,19 @@ export function NewSessionForm({
   initialCwd?: string;
   /** 見出しの id。ダイアログの名前に使う。 */
   titleId?: string;
-  /** prompt が空なら、何も送らずに始める。mode が null なら、設定に任せる。 */
+  /** prompt が空なら、何も送らずに始める。mode と model が null なら、設定に任せる。 */
   onStart: (
     cwd: string,
     prompt: string,
     mode: PermissionMode | null,
+    model: string | null,
   ) => Promise<void> | void;
 }) {
   const t = useT();
   const [cwd, setCwd] = useState(initialCwd);
   const [prompt, setPrompt] = useState("");
   const [mode, setMode] = useState<PermissionMode | null>(null);
+  const [model, setModel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   // 描き直す前に 2 回目の送信が届いても、セッションを 2 つ始めない
@@ -78,7 +81,7 @@ export function NewSessionForm({
     startingRef.current = true;
     setStarting(true);
     try {
-      await onStart(cwd.trim(), prompt.trim(), mode);
+      await onStart(cwd.trim(), prompt.trim(), mode, model);
       setPrompt("");
       setError(null);
     } catch (reason) {
@@ -113,6 +116,7 @@ export function NewSessionForm({
         />
       </label>
       <ModeSelect value={mode} onChange={setMode} />
+      <ModelSelect value={model} onChange={setModel} />
       {error && (
         <p className="error" role="alert">
           {error}
@@ -141,6 +145,7 @@ export function NewSessionDialog({
     cwd: string,
     prompt: string,
     mode: PermissionMode | null,
+    model: string | null,
   ) => Promise<void> | void;
   onClose: () => void;
 }) {

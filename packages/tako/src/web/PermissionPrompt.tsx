@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { PermissionRequest } from "../shared/rpc-contract.js";
 import { type Translate, useT } from "./i18n.js";
 import { onModEnter } from "./keys.js";
+import { QuestionPrompt, questionsOf } from "./QuestionPrompt.js";
 import { ZoomablePre } from "./Zoom.js";
 
 export type PermissionAnswer =
@@ -125,8 +126,28 @@ export function PermissionInput({
   );
 }
 
-/** ツールの許可の確認。許可、拒否、入力を直して許可、から選ぶ。 */
+/** 出ている確認。Claude の質問は答える欄で、ほかのツールは許可の確認の欄で出す。 */
 export function PermissionPrompt({
+  request,
+  onAnswer,
+}: {
+  request: PermissionRequest;
+  onAnswer: (answer: PermissionAnswer) => void;
+}) {
+  const questions = questionsOf(request);
+  return questions ? (
+    <QuestionPrompt
+      request={request}
+      questions={questions}
+      onAnswer={onAnswer}
+    />
+  ) : (
+    <ToolPermission request={request} onAnswer={onAnswer} />
+  );
+}
+
+/** ツールの許可の確認。許可、拒否、入力を直して許可、から選ぶ。 */
+function ToolPermission({
   request,
   onAnswer,
 }: {

@@ -94,7 +94,7 @@ SIGTERM と SIGINT を受けると、ファイルを消してサーバーを閉�
 | --- | --- |
 | `session` | 開始（`started`）、再開（`resumed`）、終了（`ended`）、作業ディレクトリー、枝分かれの元の識別子（わからなければ `null`）、定期実行の回か |
 | `turn` | ターンの開始と終了、考えと返答の区間の時刻（`section`） |
-| `tool` | ツールの名前、呼び出しの識別子、開始、許可の確認待ち（`waiting`）、終了と結果（`success`、`error`、`denied`） |
+| `tool` | ツールの名前、呼び出しの識別子、開始、許可か答えの待ち（`waiting`）、許可か答えのあとの再開（`allowed`）、終了と結果（`success`、`error`、`denied`） |
 | `tool-input` | ツールの引数と、`tool` と同じ呼び出しの識別子 |
 | `message` | 利用者の文と、書き終えた Claude の返答。画像は枚数だけ |
 

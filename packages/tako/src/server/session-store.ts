@@ -3,6 +3,7 @@ import path from "node:path";
 import { z } from "zod";
 import {
   forkOriginSchema,
+  modelNameSchema,
   permissionModeSchema,
   permissionRequestSchema,
   settingSourceSchema,
@@ -16,6 +17,8 @@ export const storedSessionSchema = z.object({
   forkOf: forkOriginSchema.nullable(),
   /** 起動のときに渡すモード。null は、設定の permissions.defaultMode に任せる。 */
   permissionMode: permissionModeSchema.nullable(),
+  /** 起動のときに渡すモデル。null は、Claude Code の設定に任せる。 */
+  model: modelNameSchema.nullable().default(null),
   settingSources: z.array(settingSourceSchema),
   /** 使える組み込みのツール。null は Claude Code の既定のまま。 */
   tools: z.array(z.string()).nullable().default(null),
@@ -40,18 +43,25 @@ const storedConversationSchema = z.object({
 });
 export type StoredConversation = z.infer<typeof storedConversationSchema>;
 
+/** 閉じたセッションで選んでいたモデル。開き直したときに使う。 */
+const closedModelSchema = z.object({ id: z.string(), model: modelNameSchema });
+export type ClosedModel = z.infer<typeof closedModelSchema>;
+
 const fileSchema = z.object({
   version: z.literal(1),
   sessions: z.array(storedSessionSchema),
   /** ★ を付けたセッションの id。開いていないセッションも含む。 */
   starred: z.array(z.string()).default([]),
   conversations: z.array(storedConversationSchema).default([]),
+  /** 閉じた順。 */
+  closedModels: z.array(closedModelSchema).default([]),
 });
 
 export interface StoredFile {
   sessions: StoredSession[];
   starred: string[];
   conversations: StoredConversation[];
+  closedModels: ClosedModel[];
 }
 
 /** 記録のファイルはあるが、形が読めない。 */
@@ -63,7 +73,7 @@ export async function readSessions(file: string): Promise<StoredFile> {
     text = await readFile(file, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      return { sessions: [], starred: [], conversations: [] };
+      return { sessions: [], starred: [], conversations: [], closedModels: [] };
     throw error;
   }
   let value: unknown;
@@ -75,8 +85,8 @@ export async function readSessions(file: string): Promise<StoredFile> {
   const parsed = fileSchema.safeParse(value);
   if (!parsed.success)
     throw new BrokenSessionsError(`セッションの記録を読めません: ${file}`);
-  const { sessions, starred, conversations } = parsed.data;
-  return { sessions, starred, conversations };
+  const { sessions, starred, conversations, closedModels } = parsed.data;
+  return { sessions, starred, conversations, closedModels };
 }
 
 export function writeSessions(file: string, stored: StoredFile): Promise<void> {

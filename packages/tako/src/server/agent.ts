@@ -6,6 +6,8 @@ import type { SessionStoreEntry } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import {
   type Image,
+  type Model,
+  modelNameSchema,
   type PermissionMode,
   permissionModeSchema,
   pointingStyleSchema,
@@ -47,7 +49,7 @@ export interface AgentUserMessage {
 export const TAKO_SYSTEM_PROMPT_APPEND = [
   "You are running inside tako, a local web app. The user talks to you from a browser page, not a terminal.",
   "Terminal key bindings and slash commands (such as Shift+Tab, Esc, Ctrl+C, /model) are not available. Do not suggest them.",
-  "The user changes the permission mode with the Mode selector next to the message box.",
+  "The user changes the permission mode with the Mode selector and the model with the Model selector, both next to the message box.",
   "Images you read with the Read tool are shown to the user in the conversation. The user can attach images to a message.",
   "Messages that start with ! run as shell commands in the session's directory, and their output is attached to the user's next message.",
 ].join("\n");
@@ -73,6 +75,8 @@ export interface AgentQueryOptions {
   resume?: string;
   /** null は渡さず、claude が設定の permissions.defaultMode で始める。 */
   permissionMode: PermissionMode | null;
+  /** null は渡さず、claude が設定のモデルで始める。 */
+  model: string | null;
   settingSources: SettingSource[];
   /** 使える組み込みのツール。null は Claude Code の既定のまま。 */
   tools: string[] | null;
@@ -141,6 +145,8 @@ export interface AgentQuery extends AsyncIterable<AgentMessage> {
   accountInfo(): Promise<AgentAccount>;
   /** @returns 実際に効いたモード。わからないときは null */
   setPermissionMode(mode: PermissionMode): Promise<PermissionMode | null>;
+  /** 次の返答から使うモデルを変える。null は、設定のモデルに戻す。 */
+  setModel(model: string | null): Promise<void>;
   stopTask(taskId: string): Promise<void>;
   /**
    * 動いているセッションにプラグインを足す。読み込んだものは残る。
@@ -173,6 +179,8 @@ export interface AgentSdk {
     prompt: AsyncIterable<AgentUserMessage>,
     options: AgentQueryOptions,
   ): AgentQuery;
+  /** 選べるモデル。会話を始めず、記録も残さずに claude に聞く。 */
+  listModels(executable: string, signal: AbortSignal): Promise<Model[]>;
   /** 新しい順に、limit 件まで。 */
   listSessions(limit: number): Promise<AgentSessionInfo[]>;
   /** 一覧の件数の上限によらず、id で探す。cwd を渡すと、getSessionMessages と同じ場所だけを探す。 */
@@ -397,6 +405,61 @@ function segmentStart(
 /** セッションの claude に、tako のセッションの識別子を渡す環境変数。 */
 export const TAKO_SESSION_ENV = "TAKO_SESSION_ID";
 
+/** 一覧の中で、設定に任せることを表す値。tako は、モデルを渡さないことで表す。 */
+const DEFAULT_MODEL = "default";
+/** エージェントの定義で、会話のモデルに任せることを表す値。 */
+const INHERITED_MODEL = "inherit";
+
+type ResolveSettings = Pick<
+  typeof import("@anthropic-ai/claude-agent-sdk"),
+  "resolveSettings"
+>;
+
+/**
+ * 利用者の設定が決めるモデル。決めていなければ undefined。
+ * claude は起動のときだけこの順で選び、動いている間に既定へ戻すと、設定を見ずにアカウントの既定にする。
+ * @param agentModel 設定のエージェントが持つモデルを、エージェントの名前から読む
+ */
+async function settingsModel(
+  sdk: ResolveSettings,
+  { cwd, settingSources }: Pick<AgentQueryOptions, "cwd" | "settingSources">,
+  agentModel: (name: string) => Promise<string | undefined>,
+): Promise<string | undefined> {
+  const { effective } = await sdk.resolveSettings({ cwd, settingSources });
+  const model =
+    (effective.agent && (await agentModel(effective.agent))) ||
+    effective.env?.ANTHROPIC_MODEL ||
+    process.env.ANTHROPIC_MODEL ||
+    effective.model;
+  return model && model !== DEFAULT_MODEL ? model : undefined;
+}
+
+/**
+ * 設定に従う会話を再開するときに渡すモデル。claude は設定のモデルを会話の記録より優先するが、
+ * 設定になければ記録に残ったモデルで動くので、そのときだけ既定を渡す。
+ */
+async function resumeModel(
+  sdk: ResolveSettings,
+  options: Pick<AgentQueryOptions, "cwd" | "settingSources">,
+): Promise<string | undefined> {
+  try {
+    // 起動の前にはエージェントのモデルを読めないので、エージェントがあれば claude に任せる
+    const model = await settingsModel(sdk, options, async (name) => name);
+    return model ? undefined : DEFAULT_MODEL;
+  } catch {
+    // 設定を読めなくても、再開はできる
+    return undefined;
+  }
+}
+
+/** 何も送らずに、止めるまで開いたままにする入力。 */
+async function* silence(signal: AbortSignal): AsyncGenerator<never> {
+  if (!signal.aborted)
+    await new Promise<void>((resolve) => {
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    });
+}
+
 /** 実際の Agent SDK を使う。SDK は使うときに読み込み、CLI の起動を遅くしない。 */
 export function createAgentSdk(): AgentSdk {
   const load = () => import("@anthropic-ai/claude-agent-sdk");
@@ -404,7 +467,10 @@ export function createAgentSdk(): AgentSdk {
     query(prompt, options) {
       const sdk = load();
       let started: ReturnType<Awaited<typeof sdk>["query"]> | undefined;
-      const pending = sdk.then((module) => {
+      const pending = sdk.then(async (module) => {
+        const model =
+          options.model ??
+          (options.resume ? await resumeModel(module, options) : undefined);
         started = module.query({
           prompt,
           options: {
@@ -413,6 +479,7 @@ export function createAgentSdk(): AgentSdk {
             ...(options.permissionMode
               ? { permissionMode: options.permissionMode }
               : {}),
+            ...(model ? { model } : {}),
             settingSources: options.settingSources,
             systemPrompt: {
               type: "preset",
@@ -465,6 +532,8 @@ export function createAgentSdk(): AgentSdk {
             // 画面を動かすだけで、手元のファイルにもコマンドにも触れないので、確認を求めない
             allowedTools: [POINT_TOOL],
             includePartialMessages: true,
+            // 渡さないと、claude は質問の選択肢に見本を付けない
+            toolConfig: { askUserQuestion: { previewFormat: "markdown" } },
             ...(options.sessionId ? { sessionId: options.sessionId } : {}),
             ...(options.resume ? { resume: options.resume } : {}),
             canUseTool: (toolName, input, context) =>
@@ -534,6 +603,17 @@ export function createAgentSdk(): AgentSdk {
           );
           return parsed.success ? parsed.data : null;
         },
+        async setModel(model) {
+          const query = await pending;
+          const agentModel = async (name: string) => {
+            const agents = await query.supportedAgents();
+            const found = agents.find((agent) => agent.name === name)?.model;
+            return found === INHERITED_MODEL ? undefined : found;
+          };
+          await query.setModel(
+            model ?? (await settingsModel(await sdk, options, agentModel)),
+          );
+        },
         async stopTask(taskId) {
           await (await pending).stopTask(taskId);
         },
@@ -556,6 +636,43 @@ export function createAgentSdk(): AgentSdk {
             );
         },
       };
+    },
+    async listModels(executable, signal) {
+      const { query } = await load();
+      signal.throwIfAborted();
+      const asking = new AbortController();
+      const asked = query({
+        prompt: silence(asking.signal),
+        options: {
+          cwd: os.homedir(),
+          pathToClaudeCodeExecutable: executable,
+          // 使える接続先は利用者の設定で変わる。聞くだけなので、フックと MCP のサーバーは動かさない
+          settingSources: ["user"],
+          settings: { disableAllHooks: true },
+          strictMcpConfig: true,
+          tools: [],
+          persistSession: false,
+        },
+      });
+      try {
+        const models = await Promise.race([
+          asked.supportedModels(),
+          new Promise<never>((_, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), {
+              once: true,
+              signal: asking.signal,
+            });
+          }),
+        ]);
+        return models.flatMap(({ value, displayName, description }) =>
+          value !== DEFAULT_MODEL && modelNameSchema.safeParse(value).success
+            ? [{ value, displayName, description }]
+            : [],
+        );
+      } finally {
+        asking.abort();
+        asked.close();
+      }
     },
     async listSessions(limit) {
       const sessions = await (await load()).listSessions({ limit });

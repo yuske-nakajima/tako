@@ -297,6 +297,10 @@ a.nav-item {
   gap: var(--tako-space-sm);
 }
 
+.actions label[hidden] {
+  display: none;
+}
+
 .actions select {
   width: auto;
   padding-block: var(--tako-space-xs);
@@ -1133,6 +1137,49 @@ pre {
   box-shadow: none;
 }
 
+.question-item {
+  display: grid;
+  gap: var(--tako-space-sm);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.question-item legend {
+  margin-bottom: var(--tako-space-sm);
+  padding: 0;
+  font-weight: var(--tako-font-weight-bold);
+}
+
+.question-header {
+  margin-right: var(--tako-space-sm);
+  padding: 0 var(--tako-space-sm);
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-text-muted);
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-md);
+}
+
+.question-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--tako-space-sm);
+  align-items: start;
+  font-size: var(--tako-font-size-md);
+  color: var(--tako-color-text);
+}
+
+.question .question-option input {
+  width: auto;
+  margin-top: 0.3em;
+}
+
+.question-option .permission-description {
+  display: block;
+  font-size: var(--tako-font-size-sm);
+}
+
 .branch-switcher {
   display: flex;
   align-items: center;
@@ -1207,7 +1254,7 @@ pre {
   justify-content: flex-end;
 }
 
-.composer-actions > label {
+.composer-actions > label:nth-of-type(2) {
   margin-right: auto;
 }
 

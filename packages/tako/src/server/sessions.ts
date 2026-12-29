@@ -8,6 +8,7 @@ import {
   type Entry,
   type ForkOrigin,
   type Image,
+  type Model,
   type PastSession,
   type PermissionMode,
   type PermissionRequest,
@@ -79,6 +80,11 @@ const FOLLOW_REST = 10;
 /** 確認の途中で機械が眠ると、かかった時間が長く出るので、間隔に上限を置く。 */
 const FOLLOW_REST_LIMIT_MS = 30_000;
 
+/** モデルの一覧を読み直すまでの時間。claude の更新で変わる。 */
+const MODELS_FRESH_MS = 10 * 60_000;
+/** モデルの一覧を聞く claude を待つ長さ。初めての起動や、負荷の高い機械では遅い。 */
+const MODELS_TIMEOUT_MS = 60_000;
+
 /** claude の記録を最後に読んだときの様子。 */
 interface HistoryMark {
   /** 記録の更新の時刻。記録がないときは null。 */
@@ -99,8 +105,12 @@ class Session {
   forkOf: ForkOrigin | null;
   /** 起動のときに渡すモードで、claude が知らせたいまのモード。null は設定に任せる。 */
   permissionMode: PermissionMode | null;
+  /** 利用者が選んだモデル。null は設定に任せる。 */
+  model: string | null;
   /** claude が知らせた、tako が選べないモード。 */
   unsupportedMode: string | null = null;
+  /** モデルの変更を 1 つずつ流す。続けて変えたとき、最後の選択で終わらせる。 */
+  changingModel: Promise<void> | null = null;
   /** init が知らせた、使うモデルと Claude Code の版。 */
   runtime: { model: string | null; version: string | null } = {
     model: null,
@@ -173,6 +183,7 @@ class Session {
     this.title = stored.title;
     this.forkOf = stored.forkOf;
     this.permissionMode = stored.permissionMode;
+    this.model = stored.model;
     this.settingSources = stored.settingSources;
     this.tools = stored.tools;
     this.sent = stored.sent;
@@ -191,6 +202,7 @@ class Session {
       title: this.title,
       forkOf: this.forkOf,
       permissionMode: this.permissionMode,
+      model: this.model,
       settingSources: this.settingSources,
       tools: this.tools,
       permissions: [...this.permissions.values()].map(({ request }) => request),
@@ -205,6 +217,7 @@ class Session {
       problem: this.problem,
       permissionMode: this.permissionMode,
       unsupportedMode: this.unsupportedMode,
+      model: this.model,
       permissions: [...this.permissions.values()].map(({ request }) => request),
       tasks: this.transcript.tasks(),
       pluginErrors: [...this.launchErrors, ...this.addErrors],
@@ -235,6 +248,7 @@ export interface SessionManagerOptions {
   runShell?: ShellRunner;
   /** 状態とコマンドの一覧を claude に問い合わせる時間の上限。答えなければ空で返す。 */
   queryTimeoutMs?: number;
+  modelsTimeoutMs?: number;
   /** セッションを起動するときに渡すプラグインのディレクトリー。 */
   plugins?: () => SessionPlugin[];
   /** MCP Apps の画面に渡した structuredContent を覚える。省くと覚えない。 */
@@ -304,7 +318,7 @@ async function readStored(options: SessionManagerOptions): Promise<StoredFile> {
       `${options.storeFile}.broken-${Date.now()}`,
     );
     options.logError(error);
-    return { sessions: [], starred: [], conversations: [] };
+    return { sessions: [], starred: [], conversations: [], closedModels: [] };
   }
 }
 
@@ -333,6 +347,8 @@ function notFound(): CommandError {
  */
 /** 過去のセッションの一覧に並べる数。 */
 const PAST_LIMIT = 50;
+/** 閉じたセッションのモデルを覚えておく数。 */
+const CLOSED_MODELS_LIMIT = 1000;
 
 export interface SessionActivity {
   /** プロセスを起動した回数。閉じて再開しても数え続ける。 */
@@ -361,6 +377,8 @@ export class SessionManager {
    * 開いたままの画面が新しいイベントを古いものとして捨てないようにする。
    */
   readonly #closedSeq = new Map<string, number>();
+  /** 閉じたセッションで選んでいたモデル。閉じた順。 */
+  readonly #closedModels = new Map<string, string>();
   /** 枝の、元のセッションの識別子。閉じて開き直した枝にも、イベントで元を示す。 */
   readonly #forkSources = new Map<string, string>();
   /** 定期実行の回。予定を消したあとに開き直した回にも、イベントで印を付ける。 */
@@ -388,6 +406,11 @@ export class SessionManager {
   >();
   readonly #stateListeners = new Set<(sessionId: string) => void>();
   #saving: Promise<void> = Promise.resolve();
+  #models: { models: Model[]; readAt: number } | null = null;
+  /** 同時に聞かれても、claude を 1 つだけ起動する。 */
+  #askingModels: Promise<Model[] | null> | null = null;
+  /** tako を止めるときに、モデルの一覧を聞く claude も止める。 */
+  readonly #stopping = new AbortController();
   #following: NodeJS.Timeout | null = null;
   /** tako の停止で止めている。確認待ちを、次の起動のために記録に残す。 */
   #shuttingDown = false;
@@ -405,6 +428,8 @@ export class SessionManager {
     manager.#starred = new Set(stored.starred);
     for (const conversation of stored.conversations)
       manager.#conversations.set(conversationKey(conversation), conversation);
+    for (const { id, model } of stored.closedModels)
+      manager.#closedModels.set(id, model);
     return manager;
   }
 
@@ -437,6 +462,9 @@ export class SessionManager {
     );
     const starred = [...this.#starred];
     const conversations = [...this.#conversations.values()];
+    const closedModels = [...this.#closedModels]
+      .slice(-CLOSED_MODELS_LIMIT)
+      .map(([id, model]) => ({ id, model }));
     this.#saving = this.#saving
       .catch(() => {})
       .then(() =>
@@ -444,6 +472,7 @@ export class SessionManager {
           sessions,
           starred,
           conversations,
+          closedModels,
         }),
       )
       .catch(this.#options.logError);
@@ -531,9 +560,10 @@ export class SessionManager {
     session.addedPlugins = [];
     session.launchErrors = [];
     session.addErrors = [];
-    const query = this.#options.sdk.query(inbox, {
+    const query = this.#options.sdk.query(this.#input(session, inbox), {
       cwd: session.cwd,
       permissionMode: session.permissionMode,
+      model: session.model,
       settingSources: session.settingSources,
       tools: session.tools,
       plugins: plugins.map((plugin) => plugin.path),
@@ -753,6 +783,8 @@ export class SessionManager {
         // tako の停止で SDK が確認を取り消しても、次の起動のために記録に残す
         if (this.#shuttingDown) return;
         if (!session.permissions.delete(request.id)) return;
+        if (ask.toolUseId && decision.behavior === "allow")
+          session.events.permission(ask.toolUseId, "allowed");
         resolve(decision);
         this.#emit(session, [], { state: true });
         void this.#save();
@@ -768,7 +800,7 @@ export class SessionManager {
       }
       session.permissions.set(request.id, { request, resolve: settle });
       session.permissionsAsked += 1;
-      if (ask.toolUseId) session.events.waiting(ask.toolUseId);
+      if (ask.toolUseId) session.events.permission(ask.toolUseId, "waiting");
       ask.signal.addEventListener(
         "abort",
         () => settle({ behavior: "deny", message: "Cancelled." }),
@@ -785,6 +817,8 @@ export class SessionManager {
     prompt?: string;
     /** null は、設定の permissions.defaultMode に任せる。 */
     permissionMode: PermissionMode | null;
+    /** 省くか null なら、Claude Code の設定に任せる。 */
+    model?: string | null;
     settingSources: SettingSource[];
     tools?: string[] | null;
     /** 一覧に出す名前。省くと最初の文から作る。 */
@@ -802,6 +836,7 @@ export class SessionManager {
         (params.prompt ? titleOf(params.prompt) : path.basename(params.cwd)),
       forkOf: null,
       permissionMode: params.permissionMode,
+      model: params.model ?? null,
       settingSources: params.settingSources,
       tools: params.tools ?? null,
       permissions: [],
@@ -968,6 +1003,7 @@ export class SessionManager {
         title: info.summary,
         forkOf: null,
         permissionMode: null,
+        model: this.#closedModels.get(sessionId) ?? null,
         settingSources: DEFAULT_SETTING_SOURCES,
         // 定期実行の回とその枝は、開き直しても回のツールに絞ったまま続ける
         tools: this.#scheduled().tools.get(sessionId) ?? null,
@@ -992,6 +1028,7 @@ export class SessionManager {
     if (session.closed || this.#shuttingDown) throw notFound();
     session.seq = Math.max(session.seq, this.#closedSeq.get(session.id) ?? 0);
     this.#closedSeq.delete(session.id);
+    this.#closedModels.delete(session.id);
     this.#sessions.set(session.id, session);
     this.#launch(
       session,
@@ -1386,6 +1423,75 @@ export class SessionManager {
     return session.permissionMode;
   }
 
+  async setModel(sessionId: string, model: string | null): Promise<void> {
+    const target = this.#get(sessionId);
+    const change = (target.changingModel ?? Promise.resolve()).then(
+      async () => {
+        const { session, query } = this.#live(sessionId);
+        await query.setModel(model);
+        session.model = model;
+        this.#emit(session, [], { state: true });
+        await this.#save();
+      },
+    );
+    const settled = change
+      .catch(() => {})
+      .then(() => {
+        if (target.changingModel === settled) target.changingModel = null;
+      });
+    target.changingModel = settled;
+    await change;
+  }
+
+  /** 途中のモデルの変更を待つ。claude が答えないときは、待ち続けない。 */
+  async #modelSettled(session: Session): Promise<void> {
+    if (session.changingModel)
+      await settleWithin(
+        session.changingModel,
+        undefined,
+        this.#options.queryTimeoutMs,
+      );
+  }
+
+  /** 発言を claude に渡す。モデルを変えた直後の発言は、変え終えてから渡す。 */
+  async *#input(
+    session: Session,
+    inbox: Inbox<AgentUserMessage>,
+  ): AsyncGenerator<AgentUserMessage> {
+    for await (const message of inbox) {
+      await this.#modelSettled(session);
+      yield message;
+    }
+  }
+
+  /** 選べるモデル。読めなければ前に読めた一覧か null を返し、次に呼ばれたときに読み直す。 */
+  async models(): Promise<Model[] | null> {
+    const known = this.#models;
+    if (known && Date.now() - known.readAt < MODELS_FRESH_MS)
+      return known.models;
+    const executable = await this.#options.sdk.findExecutable();
+    if (!executable) return [];
+    this.#askingModels ??= this.#options.sdk
+      .listModels(
+        executable,
+        AbortSignal.any([
+          this.#stopping.signal,
+          AbortSignal.timeout(
+            this.#options.modelsTimeoutMs ?? MODELS_TIMEOUT_MS,
+          ),
+        ]),
+      )
+      .then((models) => {
+        this.#models = { models, readAt: Date.now() };
+        return models;
+      })
+      .catch(() => this.#models?.models ?? null)
+      .finally(() => {
+        this.#askingModels = null;
+      });
+    return this.#askingModels;
+  }
+
   respond(
     sessionId: string,
     requestId: string,
@@ -1409,6 +1515,7 @@ export class SessionManager {
 
   async fork(sessionId: string, messageId: string): Promise<string> {
     const source = this.#get(sessionId);
+    await this.#modelSettled(source);
     const forkId = await this.#options.sdk.forkSession(
       source.id,
       source.cwd,
@@ -1437,6 +1544,7 @@ export class SessionManager {
         localMessageId: history.at(-1)?.uuid ?? null,
       },
       permissionMode: source.permissionMode,
+      model: source.model,
       settingSources: source.settingSources,
       tools: source.tools,
       permissions: [],
@@ -1485,6 +1593,7 @@ export class SessionManager {
 
   async close(sessionId: string): Promise<void> {
     const session = this.#get(sessionId);
+    if (session.changingModel) await this.#modelSettled(session);
     // 閉じると書き直す機会がないので、書けていない名前をここで書く
     if (session.titlePending && session.sent) await this.#syncTitle(session);
     const snapshot = this.#snapshot(session);
@@ -1499,6 +1608,7 @@ export class SessionManager {
     session.closed = true;
     session.events.end();
     this.#closedSeq.set(session.id, session.seq);
+    if (session.model) this.#closedModels.set(session.id, session.model);
     for (const run of session.shellGroups) if (!run.gone) run.stop();
     session.shells.clear();
     session.inbox?.end();
@@ -1681,6 +1791,7 @@ export class SessionManager {
   /** すべてのプロセスを止める。記録は残すので、次の起動で止まったセッションとして並ぶ。 */
   async shutdown(): Promise<void> {
     this.#shuttingDown = true;
+    this.#stopping.abort();
     if (this.#following) clearTimeout(this.#following);
     for (const session of this.#sessions.values()) {
       // tako が終わると SIGKILL を待つ時計も止まるので、2 回呼んですぐに止める

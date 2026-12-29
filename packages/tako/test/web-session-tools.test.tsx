@@ -70,6 +70,7 @@ function actions(
     onStopShell: noop,
     onInterrupt: noop,
     onModeChange: noop,
+    onModelChange: noop,
     onResume: noop,
     onAnswer: noop,
     onFork: noop,
@@ -201,6 +202,7 @@ describe("スラッシュコマンドの候補", () => {
         onShell={() => {}}
         onInterrupt={() => {}}
         onModeChange={() => {}}
+        onModelChange={() => {}}
         onResume={() => {}}
         onOpenTerminal={() => {}}
         loadCommands={loadCommands}
@@ -436,6 +438,7 @@ describe("レビューで直した画面の動き", () => {
       onShell: () => {},
       onInterrupt: () => {},
       onModeChange: () => {},
+      onModelChange: () => {},
       onResume: () => {},
       onOpenTerminal: () => {},
       loadCommands,
