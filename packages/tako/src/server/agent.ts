@@ -180,7 +180,7 @@ export interface AgentSdk {
     options: AgentQueryOptions,
   ): AgentQuery;
   /** 選べるモデル。会話を始めず、記録も残さずに claude に聞く。 */
-  listModels(executable: string): Promise<Model[]>;
+  listModels(executable: string, signal: AbortSignal): Promise<Model[]>;
   /** 新しい順に、limit 件まで。 */
   listSessions(limit: number): Promise<AgentSessionInfo[]>;
   /** 一覧の件数の上限によらず、id で探す。cwd を渡すと、getSessionMessages と同じ場所だけを探す。 */
@@ -408,6 +408,22 @@ export const TAKO_SESSION_ENV = "TAKO_SESSION_ID";
 /** 一覧の中で、設定に任せることを表す値。tako は、モデルを渡さないことで表す。 */
 const DEFAULT_MODEL = "default";
 
+/**
+ * 利用者の設定が決めるモデル。決めていなければ undefined。
+ * claude は起動のときだけこの順で選び、動いている間に既定へ戻すと、設定を見ずにアカウントの既定にする。
+ */
+async function settingsModel(
+  sdk: Pick<typeof import("@anthropic-ai/claude-agent-sdk"), "resolveSettings">,
+  { cwd, settingSources }: Pick<AgentQueryOptions, "cwd" | "settingSources">,
+): Promise<string | undefined> {
+  const { effective } = await sdk.resolveSettings({ cwd, settingSources });
+  const model =
+    effective.env?.ANTHROPIC_MODEL ||
+    process.env.ANTHROPIC_MODEL ||
+    effective.model;
+  return model && model !== DEFAULT_MODEL ? model : undefined;
+}
+
 /** 何も送らずに、止めるまで開いたままにする入力。 */
 async function* silence(signal: AbortSignal): AsyncGenerator<never> {
   if (!signal.aborted)
@@ -485,6 +501,8 @@ export function createAgentSdk(): AgentSdk {
             // 画面を動かすだけで、手元のファイルにもコマンドにも触れないので、確認を求めない
             allowedTools: [POINT_TOOL],
             includePartialMessages: true,
+            // 渡さないと、claude は質問の選択肢に見本を付けない
+            toolConfig: { askUserQuestion: { previewFormat: "markdown" } },
             ...(options.sessionId ? { sessionId: options.sessionId } : {}),
             ...(options.resume ? { resume: options.resume } : {}),
             canUseTool: (toolName, input, context) =>
@@ -555,7 +573,10 @@ export function createAgentSdk(): AgentSdk {
           return parsed.success ? parsed.data : null;
         },
         async setModel(model) {
-          await (await pending).setModel(model ?? undefined);
+          const query = await pending;
+          await query.setModel(
+            model ?? (await settingsModel(await sdk, options)),
+          );
         },
         async stopTask(taskId) {
           await (await pending).stopTask(taskId);
@@ -580,8 +601,9 @@ export function createAgentSdk(): AgentSdk {
         },
       };
     },
-    async listModels(executable) {
+    async listModels(executable, signal) {
       const { query } = await load();
+      signal.throwIfAborted();
       const asking = new AbortController();
       const asked = query({
         prompt: silence(asking.signal),
@@ -597,7 +619,15 @@ export function createAgentSdk(): AgentSdk {
         },
       });
       try {
-        const models = await asked.supportedModels();
+        const models = await Promise.race([
+          asked.supportedModels(),
+          new Promise<never>((_, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), {
+              once: true,
+              signal: asking.signal,
+            });
+          }),
+        ]);
         return models.flatMap(({ value, displayName, description }) =>
           value !== DEFAULT_MODEL && modelNameSchema.safeParse(value).success
             ? [{ value, displayName, description }]

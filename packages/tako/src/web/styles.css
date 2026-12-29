@@ -297,6 +297,10 @@ a.nav-item {
   gap: var(--tako-space-sm);
 }
 
+.actions label[hidden] {
+  display: none;
+}
+
 .actions select {
   width: auto;
   padding-block: var(--tako-space-xs);

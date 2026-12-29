@@ -198,6 +198,8 @@ export interface FakeSdk extends AgentSdk {
   models: Model[] | Error;
   /** listModels を呼んだ回数。 */
   modelsAsked: number;
+  /** listModels が、取り消すまで返らない。 */
+  modelsHang: boolean;
   /** 次に query が作られるまで待つ。 */
   nextQuery(): Promise<FakeQuery>;
 }
@@ -217,8 +219,13 @@ export function createFakeSdk(): FakeSdk {
       { value: "sonnet", displayName: "Sonnet", description: "Efficient" },
     ],
     modelsAsked: 0,
-    async listModels() {
+    modelsHang: false,
+    async listModels(_executable, signal) {
       sdk.modelsAsked += 1;
+      if (sdk.modelsHang)
+        return new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason));
+        });
       if (sdk.models instanceof Error) throw sdk.models;
       return sdk.models;
     },

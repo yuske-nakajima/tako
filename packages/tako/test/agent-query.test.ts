@@ -1,10 +1,23 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const { sdkClose, sdkSetModel, resolveSettings } = vi.hoisted(() => ({
+  sdkClose: vi.fn(),
+  sdkSetModel: vi.fn(async (_model?: string) => {}),
+  resolveSettings: vi.fn(
+    async (_options: {
+      cwd: string;
+      settingSources: string[];
+    }): Promise<{
+      effective: { model?: string; env?: Record<string, string> };
+    }> => ({ effective: {} }),
+  ),
+}));
 const sdkQuery = vi.hoisted(() =>
   vi.fn((_params: { options: Record<string, unknown> }) => ({
     async *[Symbol.asyncIterator]() {},
     interrupt: async () => {},
-    close: () => {},
+    close: sdkClose,
+    setModel: sdkSetModel,
     supportedModels: async () => [
       { value: "default", displayName: "Default", description: "" },
       { value: "sonnet", displayName: "Sonnet", description: "Efficient" },
@@ -19,6 +32,7 @@ interface FakeTool {
 }
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   query: sdkQuery,
+  resolveSettings,
   createSdkMcpServer: (options: { name: string; tools: FakeTool[] }) => ({
     type: "sdk",
     ...options,
@@ -39,15 +53,15 @@ const { createAgentSdk, POINT_TOOL, TAKO_SYSTEM_PROMPT_APPEND } = await import(
 const point = vi.fn(async () => "pointed");
 
 afterEach(() => {
+  vi.unstubAllEnvs();
+  sdkClose.mockClear();
+  sdkSetModel.mockClear();
   sdkQuery.mockClear();
   point.mockClear();
 });
 
-async function optionsFor(
-  permissionMode: "auto" | null,
-  model: string | null = null,
-): Promise<Record<string, unknown>> {
-  const query = createAgentSdk().query((async function* () {})(), {
+function open(permissionMode: "auto" | null, model: string | null = null) {
+  return createAgentSdk().query((async function* () {})(), {
     cwd: "/srv/projects/example",
     permissionMode,
     model,
@@ -60,6 +74,13 @@ async function optionsFor(
     onToolStart: () => {},
     point,
   });
+}
+
+async function optionsFor(
+  permissionMode: "auto" | null,
+  model: string | null = null,
+): Promise<Record<string, unknown>> {
+  const query = open(permissionMode, model);
   for await (const _ of query) {
   }
   const params = sdkQuery.mock.calls[0]?.[0];
@@ -85,7 +106,10 @@ describe("createAgentSdk", () => {
 
   it("モデルの一覧を、会話を記録せず、フックも MCP のサーバーも動かさずに読む", async () => {
     await expect(
-      createAgentSdk().listModels("/usr/local/bin/claude"),
+      createAgentSdk().listModels(
+        "/usr/local/bin/claude",
+        new AbortController().signal,
+      ),
     ).resolves.toEqual([
       { value: "sonnet", displayName: "Sonnet", description: "Efficient" },
     ]);
@@ -95,6 +119,55 @@ describe("createAgentSdk", () => {
       settings: { disableAllHooks: true },
       strictMcpConfig: true,
       tools: [],
+    });
+  });
+
+  it("モデルの一覧が返らなければ、取り消したときに claude を止める", async () => {
+    const stop = new AbortController();
+    sdkQuery.mockImplementationOnce((params) => ({
+      ...(sdkQuery.getMockImplementation()?.(params) as ReturnType<
+        typeof sdkQuery
+      >),
+      supportedModels: () => new Promise<never>(() => {}),
+    }));
+    const asked = createAgentSdk().listModels(
+      "/usr/local/bin/claude",
+      stop.signal,
+    );
+    const refused = expect(asked).rejects.toThrow("stopped");
+    await vi.waitFor(() => expect(sdkQuery).toHaveBeenCalled());
+    stop.abort(new Error("stopped"));
+    await refused;
+    expect(sdkClose).toHaveBeenCalled();
+  });
+
+  it("途中で設定に従うへ戻すと、設定が決めるモデルを渡す", async () => {
+    vi.stubEnv("ANTHROPIC_MODEL", "");
+    const query = open(null, "sonnet");
+    await query.setModel("opus");
+    expect(sdkSetModel).toHaveBeenLastCalledWith("opus");
+    await query.setModel(null);
+    expect(sdkSetModel).toHaveBeenLastCalledWith(undefined);
+    resolveSettings.mockResolvedValue({ effective: { model: "haiku" } });
+    await query.setModel(null);
+    expect(resolveSettings).toHaveBeenLastCalledWith({
+      cwd: "/srv/projects/example",
+      settingSources: ["user"],
+    });
+    expect(sdkSetModel).toHaveBeenLastCalledWith("haiku");
+    vi.stubEnv("ANTHROPIC_MODEL", "sonnet");
+    await query.setModel(null);
+    expect(sdkSetModel).toHaveBeenLastCalledWith("sonnet");
+    resolveSettings.mockResolvedValue({
+      effective: { model: "haiku", env: { ANTHROPIC_MODEL: "opus" } },
+    });
+    await query.setModel(null);
+    expect(sdkSetModel).toHaveBeenLastCalledWith("opus");
+  });
+
+  it("質問の選択肢に見本を付けてもらう", async () => {
+    expect((await optionsFor(null)).toolConfig).toEqual({
+      askUserQuestion: { previewFormat: "markdown" },
     });
   });
 

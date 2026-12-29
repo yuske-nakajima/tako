@@ -49,7 +49,11 @@ interface FakeShell {
 let shells: FakeShell[];
 
 async function createManager(
-  options: { queryTimeoutMs?: number; appResults?: AppResultStore } = {},
+  options: {
+    queryTimeoutMs?: number;
+    modelsTimeoutMs?: number;
+    appResults?: AppResultStore;
+  } = {},
 ): Promise<SessionManager> {
   return SessionManager.create({
     ...options,
@@ -1483,6 +1487,34 @@ describe("モデル", () => {
     expect(second).toEqual(sdk.models);
     await manager.models();
     expect(sdk.modelsAsked).toBe(2);
+  });
+
+  it("一覧を読み直せなければ、前に読めた一覧を返す", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const known = await manager.models();
+      expect(known).toHaveLength(1);
+      vi.setSystemTime(Date.now() + 60 * 60_000);
+      sdk.models = new Error("offline");
+      await expect(manager.models()).resolves.toEqual(known);
+      expect(sdk.modelsAsked).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("一覧を聞く claude が返らなければ止め、次に聞き直す", async () => {
+    manager = await createManager({ modelsTimeoutMs: 20 });
+    sdk.modelsHang = true;
+    await expect(manager.models()).resolves.toEqual([]);
+    sdk.modelsHang = false;
+    await expect(manager.models()).resolves.toHaveLength(1);
+    sdk.modelsHang = true;
+    const next = await createManager();
+    const asked = next.models();
+    await settle();
+    await next.shutdown();
+    await expect(asked).resolves.toEqual([]);
   });
 
   it("claude がなければ、一覧は空にする", async () => {

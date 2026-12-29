@@ -82,6 +82,8 @@ const FOLLOW_REST_LIMIT_MS = 30_000;
 
 /** モデルの一覧を読み直すまでの時間。claude の更新で変わる。 */
 const MODELS_FRESH_MS = 10 * 60_000;
+/** モデルの一覧を聞く claude を待つ長さ。初めての起動や、負荷の高い機械では遅い。 */
+const MODELS_TIMEOUT_MS = 60_000;
 
 /** claude の記録を最後に読んだときの様子。 */
 interface HistoryMark {
@@ -244,6 +246,7 @@ export interface SessionManagerOptions {
   runShell?: ShellRunner;
   /** 状態とコマンドの一覧を claude に問い合わせる時間の上限。答えなければ空で返す。 */
   queryTimeoutMs?: number;
+  modelsTimeoutMs?: number;
   /** セッションを起動するときに渡すプラグインのディレクトリー。 */
   plugins?: () => SessionPlugin[];
   /** MCP Apps の画面に渡した structuredContent を覚える。省くと覚えない。 */
@@ -400,6 +403,8 @@ export class SessionManager {
   #models: { models: Model[]; readAt: number } | null = null;
   /** 同時に聞かれても、claude を 1 つだけ起動する。 */
   #askingModels: Promise<Model[]> | null = null;
+  /** tako を止めるときに、モデルの一覧を聞く claude も止める。 */
+  readonly #stopping = new AbortController();
   #following: NodeJS.Timeout | null = null;
   /** tako の停止で止めている。確認待ちを、次の起動のために記録に残す。 */
   #shuttingDown = false;
@@ -1413,7 +1418,7 @@ export class SessionManager {
     await this.#save();
   }
 
-  /** 選べるモデル。読めなければ空にして、次に呼ばれたときに読み直す。 */
+  /** 選べるモデル。読めなければ前に読めた一覧か空を返し、次に呼ばれたときに読み直す。 */
   async models(): Promise<Model[]> {
     const known = this.#models;
     if (known && Date.now() - known.readAt < MODELS_FRESH_MS)
@@ -1421,15 +1426,24 @@ export class SessionManager {
     const executable = await this.#options.sdk.findExecutable();
     if (!executable) return [];
     this.#askingModels ??= this.#options.sdk
-      .listModels(executable)
+      .listModels(
+        executable,
+        AbortSignal.any([
+          this.#stopping.signal,
+          AbortSignal.timeout(
+            this.#options.modelsTimeoutMs ?? MODELS_TIMEOUT_MS,
+          ),
+        ]),
+      )
       .then((models) => {
         this.#models = { models, readAt: Date.now() };
         return models;
       })
+      .catch(() => this.#models?.models ?? [])
       .finally(() => {
         this.#askingModels = null;
       });
-    return settleWithin(this.#askingModels, [], this.#options.queryTimeoutMs);
+    return this.#askingModels;
   }
 
   respond(
@@ -1728,6 +1742,7 @@ export class SessionManager {
   /** すべてのプロセスを止める。記録は残すので、次の起動で止まったセッションとして並ぶ。 */
   async shutdown(): Promise<void> {
     this.#shuttingDown = true;
+    this.#stopping.abort();
     if (this.#following) clearTimeout(this.#following);
     for (const session of this.#sessions.values()) {
       // tako が終わると SIGKILL を待つ時計も止まるので、2 回呼んですぐに止める
