@@ -2233,6 +2233,10 @@ describe("プラグインの画面", () => {
   });
 
   describe("プラグインが鍵ごとに持つ会話", () => {
+    let installed = true;
+    beforeEach(() => {
+      installed = true;
+    });
     const converse = (
       text: string,
       { key = "a.md", plugin = "minimal", source = "A", cwd = directory } = {},
@@ -2241,6 +2245,7 @@ describe("プラグインの画面", () => {
         plugin,
         source,
         key,
+        installed: () => installed,
         place: async () => ({ cwd, title: `Note ${key}` }),
         text,
       });
@@ -2343,6 +2348,45 @@ describe("プラグインの画面", () => {
       expect(await converse("two")).toBe(sessionId);
     });
 
+    it("記録があるか確かめられないときは失敗し、対応を残す", async () => {
+      const sessionId = await converse("one");
+      sdk.recorded.add(sessionId);
+      await restart();
+      const { hasRecord } = sdk;
+      sdk.hasRecord = async () => {
+        throw new Error("EACCES");
+      };
+      await expect(converse("two")).rejects.toThrow("EACCES");
+      sdk.hasRecord = hasRecord;
+      record(sessionId);
+      expect(await converse("three")).toBe(sessionId);
+    });
+
+    it("始めている間に外したプラグインの対応を残さない", async () => {
+      const sending = converse("one");
+      installed = false;
+      const sessionId = await sending;
+      installed = true;
+      expect(await converse("two")).not.toBe(sessionId);
+    });
+
+    it("始めている間に tako を止めたら、claude を起動せずに失敗する", async () => {
+      const { findExecutable } = sdk;
+      let found = () => {};
+      sdk.findExecutable = async () => {
+        await new Promise<void>((resolve) => {
+          found = resolve;
+        });
+        return findExecutable();
+      };
+      const refused = expect(converse("one")).rejects.toThrow();
+      await settle();
+      await manager.shutdown();
+      found();
+      await refused;
+      expect(sdk.queries).toHaveLength(0);
+    });
+
     it("続きから開くときは、始める場所を確かめない", async () => {
       const sessionId = await converse("one");
       expect(
@@ -2351,6 +2395,7 @@ describe("プラグインの画面", () => {
           source: "A",
           key: "a.md",
           text: "two",
+          installed: () => true,
           place: () => Promise.reject(new Error("gone")),
         }),
       ).toBe(sessionId);

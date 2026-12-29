@@ -271,6 +271,42 @@ describe("画面が頼んだセッションを開く", () => {
   });
 });
 
+it("tako で開いていないと出したセッションが開き直されたら、会話を出す", async () => {
+  const handlers = appHandlers({
+    executable: "/usr/local/bin/claude",
+    state: {},
+  });
+  let opened = false;
+  server.use({
+    ...handlers,
+    "session.get": (params) => {
+      const snapshot = handlers["session.get"]?.(params);
+      if (!opened || !snapshot)
+        throw Object.assign(new Error("Session not found"), {
+          code: RPC_ERROR.notFound,
+        });
+      return snapshot;
+    },
+  });
+  window.history.replaceState(null, "", "/sessions/s1");
+  render(<App />);
+  await screen.findByRole("button", { name: /Reopen|Resume|Continue/ });
+  expect(screen.queryByLabelText(/Message/)).toBeNull();
+  opened = true;
+  act(() =>
+    server.emit({
+      type: "session",
+      sessionId: "s1",
+      seq: 1,
+      entries: [],
+      state: null,
+      reset: true,
+      earlier: null,
+    }),
+  );
+  expect(await screen.findByLabelText(/Message/)).toBeDefined();
+});
+
 describe("URL で動く画面", () => {
   it("一覧の行はセッションの URL へのリンクで、戻ると前の画面に戻る", async () => {
     render(<App />);

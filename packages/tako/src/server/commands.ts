@@ -316,6 +316,7 @@ export function createCommands(context: CommandContext): Commands {
         source,
         key,
         text,
+        installed: () => plugins.origin(plugin) === source,
         place: async () => ({
           cwd: await requireDirectory(cwd),
           title: requireTitle(title),

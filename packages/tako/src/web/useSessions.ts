@@ -240,8 +240,11 @@ export function useSession(
     >[] = [];
 
     let latestLoad = 0;
+    // 開いていないセッションを読んで失敗した。開き直した知らせが届いたら読み直す
+    let absent = false;
     const load = async () => {
       const request = ++latestLoad;
+      absent = false;
       const branchRequest = ++latestBranches;
       try {
         const [next, branchResult] = await Promise.all([
@@ -256,13 +259,19 @@ export function useSession(
         if (current) show(current);
         if (branchRequest === latestBranches) setBranches(branchResult.points);
         setError(null);
+        setMissing(false);
       } catch (reason) {
         if (!disposed && request === latestLoad) {
           setError(reason instanceof Error ? reason.message : String(reason));
-          setMissing(
+          absent =
             reason instanceof RpcClientError &&
-              reason.code === RPC_ERROR.notFound,
-          );
+            reason.code === RPC_ERROR.notFound;
+          setMissing(absent);
+          // 失敗が届く前に、開き直した知らせが先に届いていた
+          if (absent && queued.length > 0) {
+            queued = [];
+            void load();
+          }
         }
       }
     };
@@ -305,6 +314,7 @@ export function useSession(
       }
       if (event.type !== "session" || event.sessionId !== sessionId) return;
       if (!current) {
+        if (absent) void load();
         queued.push(event);
         return;
       }

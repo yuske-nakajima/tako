@@ -252,6 +252,8 @@ interface ConversationTarget {
   /** プラグインの取得元。 */
   source: string;
   key: string;
+  /** プラグインが、いまもこの取得元で入っているか。 */
+  installed: () => boolean;
   /** 会話を始めるときの場所と名前を、確かめて返す。続きから開くときは呼ばない。 */
   place: () => Promise<{ cwd: string; title: string }>;
 }
@@ -791,6 +793,7 @@ export class SessionManager {
     scheduled?: boolean;
   }): Promise<string> {
     const executable = await this.#executable();
+    if (this.#shuttingDown) throw notFound();
     const session = this.#create({
       id: randomUUID(),
       cwd: params.cwd,
@@ -1209,16 +1212,12 @@ export class SessionManager {
     // claude の起動の失敗は、文を受け取ったあとに届く。続けられないことは、起動の前に確かめる
     if (!session || session.sent) {
       const info = await this.#options.sdk.findSession(sessionId, cwd);
-      // 最初のターンの途中で落ちた会話は、名前にできる文がなく、記録が残っていても findSession で見つからない
-      if (!info && !(session && (await this.#recorded(session)))) return null;
+      // 最初のターンの途中で落ちた会話と、一時的に読めない会話は、記録が残っていても findSession で見つからない
+      if (!info && !(await this.#options.sdk.hasRecord(sessionId))) return null;
       cwd ??= info?.cwd ?? undefined;
     }
-    if (!cwd || !(await isDirectory(cwd))) return null;
+    if (cwd && !(await isDirectory(cwd))) return null;
     return this.resume(sessionId);
-  }
-
-  async #recorded({ id, cwd }: Session): Promise<boolean> {
-    return (await this.#options.sdk.getSessionMessages(id, cwd)).length > 0;
   }
 
   /** プラグインの会話の対応を、入っているプラグインにそろえる。セッションは残す。 */
@@ -1250,17 +1249,18 @@ export class SessionManager {
 
   async #startConversation(
     id: string,
-    { plugin, source, key, place }: ConversationTarget,
+    { plugin, source, key, installed, place }: ConversationTarget,
   ): Promise<string> {
     const { cwd, title } = await place();
-    if (this.#shuttingDown) throw notFound();
     const sessionId = await this.start({
       cwd,
       title,
       permissionMode: null,
       settingSources: DEFAULT_SETTING_SOURCES,
     });
-    this.#conversations.set(id, { plugin, source, key, sessionId });
+    // 始めている間に外したプラグインの対応を、syncConversations が消したあとに残さない
+    if (installed())
+      this.#conversations.set(id, { plugin, source, key, sessionId });
     // claude の記録の名前にもする。最初の文から作られる名前は、プラグインが組み立てた文になる
     await this.rename(sessionId, title);
     return sessionId;

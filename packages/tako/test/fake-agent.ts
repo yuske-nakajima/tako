@@ -216,6 +216,9 @@ export function createFakeSdk(): FakeSdk {
     async listSessions(limit) {
       return sdk.sessions.slice(0, limit);
     },
+    async hasRecord(sessionId) {
+      return sdk.histories.has(sessionId);
+    },
     async findSession(sessionId) {
       return sdk.sessions.find((item) => item.sessionId === sessionId) ?? null;
     },
