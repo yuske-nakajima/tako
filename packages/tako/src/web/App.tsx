@@ -3,13 +3,16 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { rpcCall } from "../shared/rpc-client.js";
 import type { SessionSummary } from "../shared/rpc-contract.js";
 import { useUnread } from "./activity.js";
 import { I18nProvider, LanguageSelect, type Translate, useT } from "./i18n.js";
+import { isModKey } from "./keys.js";
 import { NewSessionDialog } from "./NewSessionForm.js";
 import {
   DOCK_WIDTH,
@@ -23,6 +26,7 @@ import {
   viewOf,
 } from "./PluginDock.js";
 import { PluginsPane } from "./PluginsPane.js";
+import { ExpandToggle, SidebarToggle, useHiddenPanes } from "./panes.js";
 import { PluginsContext } from "./RendererFrame.js";
 import { useRecentlyClosed } from "./recent.js";
 import {
@@ -32,6 +36,7 @@ import {
   listenReturn,
   migrateLegacyHash,
   type Page,
+  pagePath,
   paneLocation,
   returnedPanes,
   updateLocation,
@@ -168,6 +173,7 @@ function TakoApp() {
     [flushFilter],
   );
   const [dock, dockActions] = useDockLayout();
+  const [hiddenPanes, paneActions] = useHiddenPanes();
   // 戻る・進むのたびに増やし、検索の欄を移った先の URL の文字にそろえさせる
   const [filterResync, setFilterResync] = useState(0);
   useEffect(() => {
@@ -180,6 +186,8 @@ function TakoApp() {
         pendingFilter.current?.value ?? from.place.params.get("q");
       discard();
       const { moved, kept, inPanes } = returnedPanes(from, to);
+      if (pagePath(from.place.page) !== pagePath(to.place.page))
+        paneActions.restore();
       // ペインの中を移っただけなら、検索の文字は変えない
       keepOnReturn(kept, inPanes ? { q: written || null } : {});
       if (!inPanes) setFilterResync((count) => count + 1);
@@ -191,13 +199,15 @@ function TakoApp() {
       off();
       discard();
     };
-  }, [dockActions]);
+  }, [dockActions, paneActions]);
   const navigate = useCallback(
     (page: Page, options: { replace?: boolean } = {}) => {
       flushFilter();
       updateLocation({ page }, options);
+      // 移った先は会話の画面の場所に出るので、隠していれば出す
+      paneActions.restore();
     },
-    [flushFilter],
+    [flushFilter, paneActions],
   );
   const [recent, rememberClosed] = useRecentlyClosed();
   const closed = useCallback(
@@ -228,6 +238,8 @@ function TakoApp() {
       if (!keepPane) setResumed((count) => count + 1);
     } catch (error) {
       setResumeError(error instanceof Error ? error.message : String(error));
+      // 失敗の知らせは左の欄に出る
+      paneActions.showSidebar();
     }
   };
   /** 一覧にあるセッションは、会話の画面を作り直さずに開き、書きかけの文とターミナルを残す。 */
@@ -304,17 +316,57 @@ function TakoApp() {
   });
   const docked = dock.open.length > 0;
   const windowWidth = useWindowWidth();
-  const space = dockSpace(windowWidth, sidebarWidth);
+  const sidebarHidden = hiddenPanes.sidebar;
+  const expanded = hiddenPanes.main && docked;
+  // 広げたペインをすべて閉じたら、会話の画面を戻す
+  useEffect(() => {
+    if (!docked) paneActions.restore();
+  }, [docked, paneActions]);
+  const sidebarButton = useRef<HTMLButtonElement>(null);
+  const refocusSidebarButton = useRef(false);
+  // ボタンは欄とともに別の場所へ移るので、押した人の焦点を移った先に付け直す
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 欄を出し入れしたときだけ動かす
+  useLayoutEffect(() => {
+    if (!refocusSidebarButton.current) return;
+    refocusSidebarButton.current = false;
+    sidebarButton.current?.focus();
+  }, [sidebarHidden]);
+  const sidebarToggle = (
+    <SidebarToggle
+      hidden={sidebarHidden}
+      disconnected={status.state === "disconnected"}
+      buttonRef={sidebarButton}
+      onToggle={() => {
+        refocusSidebarButton.current = true;
+        paneActions.toggleSidebar();
+      }}
+    />
+  );
+  const space = dockSpace(windowWidth, sidebarHidden ? null : sidebarWidth);
   // 左の欄と会話の画面を残すと右に収まらないときは、ペインを会話の下に並べる
-  const dockClass = !docked
-    ? "app"
-    : space >= DOCK_WIDTH.min
-      ? "app with-dock"
-      : "app with-dock dock-below";
+  const appClass = [
+    "app",
+    docked && !expanded && "with-dock",
+    docked && !expanded && space < DOCK_WIDTH.min && "dock-below",
+    expanded && "dock-expanded",
+    sidebarHidden && "sidebar-hidden",
+  ]
+    .filter(Boolean)
+    .join(" ");
   const title = pageTitle(route, lists, t);
   useEffect(() => {
     document.title = title ? `${title} · tako` : "tako";
   }, [title]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.repeat || !isModKey(event, "b")) return;
+      event.preventDefault();
+      paneActions.toggleSidebar();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [paneActions]);
 
   // ⌘N はブラウザーが新しい窓に使い、ページに渡さないので、Option+N（Alt+N）で開く。
   // Mac の Option+N は ñ などを打つ合成のキーなので、文字を打つ欄の中では受けない
@@ -344,7 +396,7 @@ function TakoApp() {
 
   return (
     <div
-      className={dockClass}
+      className={appClass}
       style={
         {
           "--sidebar-width": `${sidebarWidth}px`,
@@ -352,7 +404,10 @@ function TakoApp() {
         } as CSSProperties
       }
     >
-      <aside className="sidebar">
+      {sidebarHidden && !expanded && (
+        <div className="sidebar-rail">{sidebarToggle}</div>
+      )}
+      <aside className="sidebar" hidden={sidebarHidden}>
         <SidebarResizer width={sidebarWidth} onResize={setSidebarWidth} />
         <div className="sidebar-top">
           <header className="brand">
@@ -361,6 +416,7 @@ function TakoApp() {
               <h1>tako</h1>
               <p role="status">{statusText(status, t)}</p>
             </div>
+            {!sidebarHidden && sidebarToggle}
           </header>
           <LanguageSelect />
           <PageLink
@@ -439,6 +495,7 @@ function TakoApp() {
             filter={filter}
             filterResync={filterResync}
             onFilterChange={writeFilter}
+            onSearch={() => flushSync(paneActions.showSidebar)}
             hrefFor={(sessionId) =>
               hrefFor({ view: "session", sessionId }, place.params)
             }
@@ -450,7 +507,8 @@ function TakoApp() {
           )}
         </div>
       </aside>
-      <main className="main">
+      {/* 隠しても大きさを持たせ、読んでいる位置とターミナルの桁数を保つ */}
+      <main className="main" inert={expanded}>
         <PluginsContext.Provider value={plugins}>
           {selected ? (
             <SessionPane
@@ -482,6 +540,17 @@ function TakoApp() {
         actions={dockActions}
         sessionId={selected}
         space={space}
+        expanded={expanded}
+        before={sidebarHidden && expanded && sidebarToggle}
+        after={
+          <ExpandToggle
+            expanded={expanded}
+            waiting={
+              lists.open.find(({ id }) => id === selected)?.waiting ?? false
+            }
+            onToggle={expanded ? paneActions.restore : paneActions.expand}
+          />
+        }
         point={pointing.pending}
         onPointed={pointing.finish}
         onLocate={locate}

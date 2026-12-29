@@ -13,6 +13,8 @@ export const SIDEBAR_WIDTH = { initial: 288, min: 224, max: 560 } as const;
 const KEY_STEP = 16;
 /** 会話の画面に残す幅。CSS の grid-template-columns と同じ値。 */
 export const MAIN_MIN = 480;
+/** 左の欄を隠したときに残す、出すボタンの列の幅。CSS の --sidebar-column と同じ値。 */
+export const RAIL_WIDTH = 44;
 
 function clamp(width: number): number {
   return Math.round(

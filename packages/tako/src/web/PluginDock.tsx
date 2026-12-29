@@ -21,12 +21,23 @@ import {
   type ThemeName,
   takoInitMessage,
 } from "@yuske-nakajima/tako-plugin-kit";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { rpcCall } from "../shared/rpc-client.js";
 import type { PluginSummary } from "../shared/rpc-contract.js";
 import { useT } from "./i18n.js";
 import { paneLocation } from "./router.js";
-import { EdgeResizer, MAIN_MIN, sidebarShownWidth } from "./SidebarResizer.js";
+import {
+  EdgeResizer,
+  MAIN_MIN,
+  RAIL_WIDTH,
+  sidebarShownWidth,
+} from "./SidebarResizer.js";
 import { onServerEvent } from "./server-events.js";
 import type { PendingPoint, PointAnswer } from "./usePointing.js";
 
@@ -230,9 +241,18 @@ export function useDockLayout(): [DockLayout, DockActions] {
   return [layout, actions];
 }
 
-/** 左の欄と会話の画面を残したあとに、右のペインに使える幅。DOCK_WIDTH.min より狭ければ、ペインは会話の下に並べる。 */
-export function dockSpace(windowWidth: number, sidebarWidth: number): number {
-  return windowWidth - MAIN_MIN - sidebarShownWidth(sidebarWidth, windowWidth);
+/** 左の欄と会話の画面を残したあとに、右のペインに使える幅。DOCK_WIDTH.min より狭ければ、ペインは会話の下に並べる。左の欄を隠しているときは、sidebarWidth を null にする。 */
+export function dockSpace(
+  windowWidth: number,
+  sidebarWidth: number | null,
+): number {
+  return (
+    windowWidth -
+    MAIN_MIN -
+    (sidebarWidth === null
+      ? RAIL_WIDTH
+      : sidebarShownWidth(sidebarWidth, windowWidth))
+  );
 }
 
 /** 右のペインの見える幅。使える幅が狭いと、保存した幅より狭く描く。 */
@@ -583,6 +603,9 @@ export function PluginDock({
   actions,
   sessionId,
   space,
+  expanded = false,
+  before,
+  after,
   point = null,
   onPointed,
   onLocate,
@@ -593,6 +616,11 @@ export function PluginDock({
   actions: DockActions;
   sessionId: string | null;
   space: number;
+  /** 会話の画面を隠して広げているか。幅を変える境目を出さない。 */
+  expanded?: boolean;
+  /** タブの前と後ろに置くボタン。 */
+  before?: ReactNode;
+  after?: ReactNode;
   /** ペインの画面に渡す指し示しの依頼。view の鍵の画面に渡す。 */
   point?: PendingPoint | null;
   onPointed?: (requestId: string, outcome: PointAnswer) => void;
@@ -613,7 +641,7 @@ export function PluginDock({
   const idOf = (key: string) => found.findIndex((item) => item.key === key);
   return (
     <aside className="plugin-dock" aria-label={t("plugins.dock")}>
-      {space >= DOCK_WIDTH.min && (
+      {!expanded && space >= DOCK_WIDTH.min && (
         <EdgeResizer
           width={layout.width}
           onResize={actions.resize}
@@ -624,51 +652,59 @@ export function PluginDock({
           className="dock-resizer"
         />
       )}
-      <div className="dock-tabs" role="tablist" aria-label={t("plugins.views")}>
-        {found.map(({ view, key, declared }, index) => {
-          const title = declared?.title ?? view.path;
-          return (
-            <div key={key} className="dock-tab">
-              <button
-                type="button"
-                role="tab"
-                className="dock-tab-select"
-                aria-selected={layout.active === key}
-                aria-controls={`dock-panel-${index}`}
-                id={`dock-tab-${index}`}
-                onClick={() => actions.select(key)}
-              >
-                {title}
-              </button>
-              <button
-                type="button"
-                className="small"
-                aria-label={t("plugins.moveBefore", { title })}
-                disabled={index === 0}
-                onClick={() => actions.move(key, -1)}
-              >
-                ←
-              </button>
-              <button
-                type="button"
-                className="small"
-                aria-label={t("plugins.moveAfter", { title })}
-                disabled={index === found.length - 1}
-                onClick={() => actions.move(key, 1)}
-              >
-                →
-              </button>
-              <button
-                type="button"
-                className="small"
-                aria-label={t("plugins.close", { title })}
-                onClick={() => actions.close(key)}
-              >
-                ×
-              </button>
-            </div>
-          );
-        })}
+      <div className="dock-bar">
+        {before}
+        <div
+          className="dock-tabs"
+          role="tablist"
+          aria-label={t("plugins.views")}
+        >
+          {found.map(({ view, key, declared }, index) => {
+            const title = declared?.title ?? view.path;
+            return (
+              <div key={key} className="dock-tab">
+                <button
+                  type="button"
+                  role="tab"
+                  className="dock-tab-select"
+                  aria-selected={layout.active === key}
+                  aria-controls={`dock-panel-${index}`}
+                  id={`dock-tab-${index}`}
+                  onClick={() => actions.select(key)}
+                >
+                  {title}
+                </button>
+                <button
+                  type="button"
+                  className="small"
+                  aria-label={t("plugins.moveBefore", { title })}
+                  disabled={index === 0}
+                  onClick={() => actions.move(key, -1)}
+                >
+                  ←
+                </button>
+                <button
+                  type="button"
+                  className="small"
+                  aria-label={t("plugins.moveAfter", { title })}
+                  disabled={index === found.length - 1}
+                  onClick={() => actions.move(key, 1)}
+                >
+                  →
+                </button>
+                <button
+                  type="button"
+                  className="small"
+                  aria-label={t("plugins.close", { title })}
+                  onClick={() => actions.close(key)}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        {after}
       </div>
       {panels.map(({ view, key, plugin, declared }) => {
         const hidden = layout.active !== key;

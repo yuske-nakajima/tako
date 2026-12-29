@@ -41,6 +41,7 @@ In the browser, start a session with a directory, or continue a session from the
 To start one, choose **+ New session**, or press Option + N (Alt + N) outside a text box. The + button on a group's header starts one in that directory.
 Each screen has its own URL, such as `/sessions/<ID>` or `/schedules`, so reloading, the back button, new tabs, and shared links open the same screen. The URL also keeps the language (`?lang=`) and the session search (`?q=`).
 Drag the edge of the sidebar to change its width, and double-click the edge to reset it. The browser keeps the width.
+The button at the top of the sidebar, or ⌘B (Ctrl+B outside macOS), hides the sidebar and shows it again. The browser remembers your choice.
 The first message is optional. If you do not choose a permission mode, Claude Code starts in `permissions.defaultMode` from your settings, and the page shows the mode Claude Code reports, including modes tako does not offer, such as `bypassPermissions`.
 Sessions keep running when you close the page.
 The list groups sessions by directory and shows each directory's git branch. Only the group of the open conversation is expanded; select a group's header to expand or collapse it.
@@ -93,7 +94,7 @@ A plugin added while sessions are running is added to them too. A removed plugin
 If the commands, writing, events, drawn output, or scheduled runs in a plugin's declaration change after you confirmed them, tako does not load it until you add it again.
 If a plugin's server stops within 30 seconds of starting, tako starts it again up to 3 times and then stops it; `tako plugin list` shows why.
 
-The pages a plugin declares in `views` are listed under "Plugin views" in the sidebar. Choose one to open it in the pane on the right. You can open several as tabs, reorder them, and change the pane's width; the browser keeps the layout. In a narrow window, the pane goes below the conversation.
+The pages a plugin declares in `views` are listed under "Plugin views" in the sidebar. Choose one to open it in the pane on the right. You can open several as tabs, reorder them, and change the pane's width; the browser keeps the layout. In a narrow window, the pane goes below the conversation. The button at the top right of the pane hides the sidebar and the conversation and shows only the plugin's page. Press it again, or open a session, to bring the conversation back. A dot on the button means the hidden conversation is waiting for you. While you are working inside a plugin's page, ⌘B does not reach tako, so use the buttons.
 When you act on a view in the pane, it can send text to Claude in the open session. The conversation shows it as your message, labeled with the view it came from. A plugin can also keep a session of its own, such as one per document, and send text there. That session appears in the session list.
 If a session could not load a plugin, the conversation shows which one and why.
 
