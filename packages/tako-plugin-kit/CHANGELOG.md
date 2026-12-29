@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/yuske-nakajima/tako/compare/tako-plugin-kit-v0.7.0...tako-plugin-kit-v0.8.0) (2026-12-29)
+
+
+### Features
+
+* プラグインの画面から、鍵ごとの専用の会話に送る ([#50](https://github.com/yuske-nakajima/tako/issues/50)) ([a082352](https://github.com/yuske-nakajima/tako/commit/a0823527122e8edbe0251988afe4d5ab02cbedb2))
+
 ## [0.7.0](https://github.com/yuske-nakajima/tako/compare/tako-plugin-kit-v0.6.0...tako-plugin-kit-v0.7.0) (2026-12-28)
 
 
