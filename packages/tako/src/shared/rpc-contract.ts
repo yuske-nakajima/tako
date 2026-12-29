@@ -617,6 +617,20 @@ export const rpcMethods = {
     }),
     result: ok,
   },
+  /**
+   * プラグインのペインの操作を、プラグインが key ごとに持つ会話へ、利用者の発言として送る。
+   * 会話がなければ cwd で始め、止まっているか閉じていれば続きから開く。
+   */
+  "session.converse": {
+    params: z.strictObject({
+      plugin: z.string().regex(PLUGIN_NAME),
+      key: z.string().min(1).max(4096),
+      cwd: z.string().min(1),
+      title: z.string().trim().min(1).max(200),
+      text: z.string().trim().min(1),
+    }),
+    result: z.object({ sessionId: z.string() }),
+  },
   "session.interrupt": {
     params: sessionIdParams,
     result: ok,

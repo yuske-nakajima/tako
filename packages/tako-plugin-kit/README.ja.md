@@ -176,6 +176,31 @@ button.addEventListener("click", async () => {
 });
 ```
 
+`sendTakoConversation()` は、ノートごとなど、プラグインが `key` ごとに持つ会話へ文を送ります。tako でどのセッションを開いているかは関係しません。最初の文で tako が会話を始め、止まっているか閉じていれば続きから開きます。
+
+- `cwd`（絶対パス）と `title`（200 文字まで）は、会話を始めるときだけ使います。会話は利用者の既定の許可のモードで始まり、セッションの一覧に並びます
+- セッションの識別子を返します。送れなければ `null` を返します。ほかの決まりは `sendTakoMessage()` と同じです
+- 途中の様子と返答をページに出すには、`events` を宣言し、この識別子のイベントを選びます
+- `openTakoSession()` は、セッションを tako の会話の画面で開きます。Claude がツールの許可を待っているときなどに使います。これも、利用者が操作した直後だけ動きます
+
+```ts
+import {
+  openTakoSession,
+  sendTakoConversation,
+} from "@yuske-nakajima/tako-plugin-kit";
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const sessionId = await sendTakoConversation(input.value, {
+    key: note.path,
+    cwd: note.directory,
+    title: note.title,
+  });
+  if (sessionId === null) showNotSent();
+  else openButton.onclick = () => openTakoSession(sessionId);
+});
+```
+
 ページは、利用者が押したリンクを新しいタブで開けます。
 
 `setTakoLocation()` は、開いているノートなど、ページの中の場所を tako の URL に書きます。ブラウザーの戻る・進むで場所を行き来でき、tako を読み直しても最後の場所に戻れます。ページの中で `history` を使わないでください。tako を読み直すと、積んだ履歴が効かなくなります。

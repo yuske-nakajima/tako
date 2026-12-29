@@ -297,6 +297,12 @@ export function createCommands(context: CommandContext): Commands {
       sessions.sendFromApp(sessionId, { plugin, tool }, text);
       return { ok: true };
     },
+    "session.converse": async (params) => ({
+      sessionId: await sessions.sendToConversation({
+        ...params,
+        cwd: await requireDirectory(params.cwd),
+      }),
+    }),
     "plugin.pointed": ({ requestId, connectionId, result, reason }) => {
       context.pointing.answer(requestId, connectionId, { result, reason });
       return { ok: true };

@@ -476,6 +476,7 @@ function TakoApp() {
         point={pointing.pending}
         onPointed={pointing.finish}
         onLocate={locate}
+        onOpenSession={resume}
       />
     </div>
   );

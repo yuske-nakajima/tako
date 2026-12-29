@@ -9,7 +9,7 @@
   "packages/tako-plugin-kit/src/index.ts": "9c5c6c83f04004dc3d5a2aa2a04632ff32fcbb80ac8ab116a19cd99183143bc6",
   "packages/tako-plugin-kit/src/location.ts": "088f88ded870a07819dee71e96154b24ca87ab79fd7afb21eb7761160b1649eb",
   "packages/tako-plugin-kit/src/manifest.ts": "86a2659ee9615800a11fef64ccffa1e40b717540daf7cb7714b3a59f500224e1",
-  "packages/tako-plugin-kit/src/message.ts": "392787ed7737a8528bdac827d02457e2446053c5447d09edf8c815d302468fbf",
+  "packages/tako-plugin-kit/src/message.ts": "d970b8f27b3932adc2bd9dde0f5f194346ac5012f6ca2e2218888634d05ff727",
   "packages/tako-plugin-kit/src/point.ts": "bb1c61134f79691da6a7237369950b2dec81832436f7c3c5fb585b0716a59af0",
   "packages/tako-plugin-kit/src/runtime.ts": "886b14d00069171104796fb0cc60850dc90fde3811b6c8f3257e6fefa8ea513c",
   "packages/tako-plugin-kit/src/tako-origin.ts": "5a17e052a2f4a230721e782686d5a0ef1d00ad0e40eee5841af5ad2361e713df",

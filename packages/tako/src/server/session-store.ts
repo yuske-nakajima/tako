@@ -30,16 +30,26 @@ export const storedSessionSchema = z.object({
 });
 export type StoredSession = z.infer<typeof storedSessionSchema>;
 
+/** プラグインが鍵ごとに持つ会話。閉じたセッションも指し、次の文で開き直す。 */
+const storedConversationSchema = z.object({
+  plugin: z.string(),
+  key: z.string(),
+  sessionId: z.string(),
+});
+export type StoredConversation = z.infer<typeof storedConversationSchema>;
+
 const fileSchema = z.object({
   version: z.literal(1),
   sessions: z.array(storedSessionSchema),
   /** ★ を付けたセッションの id。開いていないセッションも含む。 */
   starred: z.array(z.string()).default([]),
+  conversations: z.array(storedConversationSchema).default([]),
 });
 
 export interface StoredFile {
   sessions: StoredSession[];
   starred: string[];
+  conversations: StoredConversation[];
 }
 
 /** 記録のファイルはあるが、形が読めない。 */
@@ -51,7 +61,7 @@ export async function readSessions(file: string): Promise<StoredFile> {
     text = await readFile(file, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      return { sessions: [], starred: [] };
+      return { sessions: [], starred: [], conversations: [] };
     throw error;
   }
   let value: unknown;
@@ -63,7 +73,8 @@ export async function readSessions(file: string): Promise<StoredFile> {
   const parsed = fileSchema.safeParse(value);
   if (!parsed.success)
     throw new BrokenSessionsError(`セッションの記録を読めません: ${file}`);
-  return { sessions: parsed.data.sessions, starred: parsed.data.starred };
+  const { sessions, starred, conversations } = parsed.data;
+  return { sessions, starred, conversations };
 }
 
 export function writeSessions(file: string, stored: StoredFile): Promise<void> {

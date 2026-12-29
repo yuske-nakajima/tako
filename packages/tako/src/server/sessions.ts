@@ -40,6 +40,7 @@ import { SessionEventTracker } from "./session-events.js";
 import {
   BrokenSessionsError,
   readSessions,
+  type StoredConversation,
   type StoredFile,
   type StoredSession,
   writeSessions,
@@ -246,6 +247,14 @@ export interface SessionManagerOptions {
 
 type ShellEntry = Extract<Entry, { kind: "shell" }>;
 
+interface ConversationTarget {
+  plugin: string;
+  key: string;
+  /** 会話を始めるときに使う場所と名前。続きから開くときは使わない。 */
+  cwd: string;
+  title: string;
+}
+
 function titleOf(prompt: string): string {
   const line = prompt.trim().split("\n")[0] ?? "";
   return line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT)}…` : line;
@@ -292,8 +301,15 @@ async function readStored(options: SessionManagerOptions): Promise<StoredFile> {
       `${options.storeFile}.broken-${Date.now()}`,
     );
     options.logError(error);
-    return { sessions: [], starred: [] };
+    return { sessions: [], starred: [], conversations: [] };
   }
+}
+
+function conversationKey({
+  plugin,
+  key,
+}: Pick<StoredConversation, "plugin" | "key">): string {
+  return JSON.stringify([plugin, key]);
 }
 
 function notFound(): CommandError {
@@ -339,6 +355,10 @@ export class SessionManager {
   /** 定期実行の回。予定を消したあとに開き直した回にも、イベントで印を付ける。 */
   readonly #scheduledRuns = new Set<string>();
   #starred = new Set<string>();
+  /** プラグインと鍵ごとの会話。conversationKey で引く。 */
+  readonly #conversations = new Map<string, StoredConversation>();
+  /** 会話ごとに、文を 1 つずつ流す。続けて届いた文で、会話を 2 つ始めない。 */
+  readonly #conversing = new Map<string, Promise<unknown>>();
   /** claude の記録で見つからなかった ★。一覧を読むたびに探し直さない。付け直すと探し直す。 */
   readonly #starMisses = new Set<string>();
   /** ★ の付け外しを 1 つずつ流す。記録を確かめる間に届いた逆の操作を落とさない。 */
@@ -372,6 +392,8 @@ export class SessionManager {
     for (const session of stored.sessions)
       manager.#sessions.set(session.id, manager.#create(session));
     manager.#starred = new Set(stored.starred);
+    for (const conversation of stored.conversations)
+      manager.#conversations.set(conversationKey(conversation), conversation);
     return manager;
   }
 
@@ -403,9 +425,16 @@ export class SessionManager {
       session.stored(),
     );
     const starred = [...this.#starred];
+    const conversations = [...this.#conversations.values()];
     this.#saving = this.#saving
       .catch(() => {})
-      .then(() => writeSessions(this.#options.storeFile, { sessions, starred }))
+      .then(() =>
+        writeSessions(this.#options.storeFile, {
+          sessions,
+          starred,
+          conversations,
+        }),
+      )
       .catch(this.#options.logError);
     return this.#saving;
   }
@@ -1125,6 +1154,63 @@ export class SessionManager {
       return;
     }
     this.#sendTo(session, text, [], app);
+  }
+
+  /**
+   * プラグインが鍵ごとに持つ会話へ、画面の操作を利用者の発言として送る。
+   * 会話がなければ始め、止まっているか閉じていれば続きから開く。記録が消えていれば始め直す。
+   * @returns 送ったセッションの識別子
+   */
+  sendToConversation(
+    params: ConversationTarget & { text: string },
+  ): Promise<string> {
+    const id = conversationKey(params);
+    const sending = (this.#conversing.get(id) ?? Promise.resolve())
+      .catch(() => {})
+      .then(async () => {
+        const sessionId =
+          (await this.#reopenConversation(id)) ??
+          (await this.#startConversation(id, params));
+        this.sendFromApp(
+          sessionId,
+          { plugin: params.plugin, tool: null },
+          params.text,
+        );
+        return sessionId;
+      })
+      .finally(() => {
+        if (this.#conversing.get(id) === sending) this.#conversing.delete(id);
+      });
+    this.#conversing.set(id, sending);
+    return sending;
+  }
+
+  async #reopenConversation(id: string): Promise<string | null> {
+    const known = this.#conversations.get(id);
+    if (!known) return null;
+    try {
+      return await this.resume(known.sessionId);
+    } catch (error) {
+      if (error instanceof CommandError && error.code === RPC_ERROR.notFound)
+        return null;
+      throw error;
+    }
+  }
+
+  async #startConversation(
+    id: string,
+    { plugin, key, cwd, title }: ConversationTarget,
+  ): Promise<string> {
+    const sessionId = await this.start({
+      cwd,
+      title,
+      permissionMode: null,
+      settingSources: DEFAULT_SETTING_SOURCES,
+    });
+    this.#conversations.set(id, { plugin, key, sessionId });
+    // claude の記録の名前にもする。最初の文から作られる名前は、プラグインが組み立てた文になる
+    await this.rename(sessionId, title);
+    return sessionId;
   }
 
   #waiting(session: Session): boolean {
