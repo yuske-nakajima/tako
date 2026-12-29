@@ -91,6 +91,9 @@ export const ja: Dictionary = {
   "newSession.promptPlaceholder": "⌘ + Enter で始める",
   "newSession.start": "始める",
 
+  "model.label": "モデル",
+  "model.settings": "設定に従う",
+
   "mode.label": "モード",
   "mode.settings": "設定に従う",
   "mode.unknown": "確かめています…",
@@ -184,6 +187,15 @@ export const ja: Dictionary = {
   "shell.stopped": "停止",
   "shell.pending": "次の発言と一緒に送ります",
   "shell.stop": "止める",
+
+  "question.title": "Claude からの質問",
+  "question.multiple": "当てはまるものをすべて選びます。",
+  "question.other": "その他",
+  "question.otherText": "自分の答え",
+  "question.otherPlaceholder": "自分の言葉で答える",
+  "question.preview": "見本",
+  "question.answer": "答える",
+  "question.decline": "答えない",
 
   "permission.label": "{tool} の許可",
   "permission.title": "Claude が {tool} を使おうとしています",

@@ -3,6 +3,7 @@ import path from "node:path";
 import { z } from "zod";
 import {
   forkOriginSchema,
+  modelNameSchema,
   permissionModeSchema,
   permissionRequestSchema,
   settingSourceSchema,
@@ -16,6 +17,8 @@ export const storedSessionSchema = z.object({
   forkOf: forkOriginSchema.nullable(),
   /** 起動のときに渡すモード。null は、設定の permissions.defaultMode に任せる。 */
   permissionMode: permissionModeSchema.nullable(),
+  /** 起動のときに渡すモデル。null は、Claude Code の設定に任せる。 */
+  model: modelNameSchema.nullable().default(null),
   settingSources: z.array(settingSourceSchema),
   /** 使える組み込みのツール。null は Claude Code の既定のまま。 */
   tools: z.array(z.string()).nullable().default(null),

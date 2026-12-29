@@ -85,6 +85,7 @@ export interface ConversationActions {
   onStopShell: (runId: string) => void;
   onInterrupt: () => void;
   onModeChange: (mode: PermissionMode) => void;
+  onModelChange: (model: string | null) => void;
   onResume: () => void;
   onAnswer: (requestId: string, answer: PermissionAnswer) => void;
   onFork: (messageId: string) => void;
@@ -391,6 +392,7 @@ export function Conversation({
         stopped={state.status === "stopped"}
         permissionMode={state.permissionMode}
         unsupportedMode={state.unsupportedMode}
+        model={state.model}
         waiting={pending.length}
         terminal={terminal}
         onSend={send}
@@ -399,6 +401,7 @@ export function Conversation({
         onOpenTerminal={onOpenTerminal}
         onInterrupt={actions.onInterrupt}
         onModeChange={actions.onModeChange}
+        onModelChange={actions.onModelChange}
         onResume={actions.onResume}
       />
     </section>

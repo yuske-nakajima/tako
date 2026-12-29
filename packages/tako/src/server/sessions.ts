@@ -8,6 +8,7 @@ import {
   type Entry,
   type ForkOrigin,
   type Image,
+  type Model,
   type PastSession,
   type PermissionMode,
   type PermissionRequest,
@@ -79,6 +80,9 @@ const FOLLOW_REST = 10;
 /** 確認の途中で機械が眠ると、かかった時間が長く出るので、間隔に上限を置く。 */
 const FOLLOW_REST_LIMIT_MS = 30_000;
 
+/** モデルの一覧を読み直すまでの時間。claude の更新で変わる。 */
+const MODELS_FRESH_MS = 10 * 60_000;
+
 /** claude の記録を最後に読んだときの様子。 */
 interface HistoryMark {
   /** 記録の更新の時刻。記録がないときは null。 */
@@ -99,6 +103,8 @@ class Session {
   forkOf: ForkOrigin | null;
   /** 起動のときに渡すモードで、claude が知らせたいまのモード。null は設定に任せる。 */
   permissionMode: PermissionMode | null;
+  /** 利用者が選んだモデル。null は設定に任せる。 */
+  model: string | null;
   /** claude が知らせた、tako が選べないモード。 */
   unsupportedMode: string | null = null;
   /** init が知らせた、使うモデルと Claude Code の版。 */
@@ -173,6 +179,7 @@ class Session {
     this.title = stored.title;
     this.forkOf = stored.forkOf;
     this.permissionMode = stored.permissionMode;
+    this.model = stored.model;
     this.settingSources = stored.settingSources;
     this.tools = stored.tools;
     this.sent = stored.sent;
@@ -191,6 +198,7 @@ class Session {
       title: this.title,
       forkOf: this.forkOf,
       permissionMode: this.permissionMode,
+      model: this.model,
       settingSources: this.settingSources,
       tools: this.tools,
       permissions: [...this.permissions.values()].map(({ request }) => request),
@@ -205,6 +213,7 @@ class Session {
       problem: this.problem,
       permissionMode: this.permissionMode,
       unsupportedMode: this.unsupportedMode,
+      model: this.model,
       permissions: [...this.permissions.values()].map(({ request }) => request),
       tasks: this.transcript.tasks(),
       pluginErrors: [...this.launchErrors, ...this.addErrors],
@@ -388,6 +397,9 @@ export class SessionManager {
   >();
   readonly #stateListeners = new Set<(sessionId: string) => void>();
   #saving: Promise<void> = Promise.resolve();
+  #models: { models: Model[]; readAt: number } | null = null;
+  /** 同時に聞かれても、claude を 1 つだけ起動する。 */
+  #askingModels: Promise<Model[]> | null = null;
   #following: NodeJS.Timeout | null = null;
   /** tako の停止で止めている。確認待ちを、次の起動のために記録に残す。 */
   #shuttingDown = false;
@@ -534,6 +546,7 @@ export class SessionManager {
     const query = this.#options.sdk.query(inbox, {
       cwd: session.cwd,
       permissionMode: session.permissionMode,
+      model: session.model,
       settingSources: session.settingSources,
       tools: session.tools,
       plugins: plugins.map((plugin) => plugin.path),
@@ -785,6 +798,8 @@ export class SessionManager {
     prompt?: string;
     /** null は、設定の permissions.defaultMode に任せる。 */
     permissionMode: PermissionMode | null;
+    /** 省くか null なら、Claude Code の設定に任せる。 */
+    model?: string | null;
     settingSources: SettingSource[];
     tools?: string[] | null;
     /** 一覧に出す名前。省くと最初の文から作る。 */
@@ -802,6 +817,7 @@ export class SessionManager {
         (params.prompt ? titleOf(params.prompt) : path.basename(params.cwd)),
       forkOf: null,
       permissionMode: params.permissionMode,
+      model: params.model ?? null,
       settingSources: params.settingSources,
       tools: params.tools ?? null,
       permissions: [],
@@ -968,6 +984,7 @@ export class SessionManager {
         title: info.summary,
         forkOf: null,
         permissionMode: null,
+        model: null,
         settingSources: DEFAULT_SETTING_SOURCES,
         // 定期実行の回とその枝は、開き直しても回のツールに絞ったまま続ける
         tools: this.#scheduled().tools.get(sessionId) ?? null,
@@ -1386,6 +1403,33 @@ export class SessionManager {
     return session.permissionMode;
   }
 
+  async setModel(sessionId: string, model: string | null): Promise<void> {
+    const { session, query } = this.#live(sessionId);
+    await query.setModel(model);
+    session.model = model;
+    this.#emit(session, [], { state: true });
+    await this.#save();
+  }
+
+  /** 選べるモデル。読めなければ空にして、次に呼ばれたときに読み直す。 */
+  async models(): Promise<Model[]> {
+    const known = this.#models;
+    if (known && Date.now() - known.readAt < MODELS_FRESH_MS)
+      return known.models;
+    const executable = await this.#options.sdk.findExecutable();
+    if (!executable) return [];
+    this.#askingModels ??= this.#options.sdk
+      .listModels(executable)
+      .then((models) => {
+        this.#models = { models, readAt: Date.now() };
+        return models;
+      })
+      .finally(() => {
+        this.#askingModels = null;
+      });
+    return settleWithin(this.#askingModels, [], this.#options.queryTimeoutMs);
+  }
+
   respond(
     sessionId: string,
     requestId: string,
@@ -1437,6 +1481,7 @@ export class SessionManager {
         localMessageId: history.at(-1)?.uuid ?? null,
       },
       permissionMode: source.permissionMode,
+      model: source.model,
       settingSources: source.settingSources,
       tools: source.tools,
       permissions: [],

@@ -7,6 +7,21 @@ export const PROTOCOL_VERSION = 1;
 /**
  * 許可のモード。bypassPermissions は SDK に allowDangerouslySkipPermissions を求めるので、tako では選べない。
  */
+/** モデルの名前。claude の引数に渡るので、フラグに見える値を受け取らない。 */
+export const modelNameSchema = z
+  .string()
+  .max(200)
+  .regex(/^[A-Za-z0-9][\w.:/@[\]-]*$/);
+
+/** 選べるモデル。claude が知らせたものを並べる。 */
+export const modelSchema = z.object({
+  /** session.start と session.setModel に渡す名前。 */
+  value: modelNameSchema,
+  displayName: z.string(),
+  description: z.string(),
+});
+export type Model = z.infer<typeof modelSchema>;
+
 export const permissionModeSchema = z.enum([
   "default",
   "acceptEdits",
@@ -159,6 +174,8 @@ export const sessionStateSchema = z.object({
    * bypassPermissions のときなど。画面は選べない値として示す。
    */
   unsupportedMode: z.string().nullable(),
+  /** 利用者が選んだモデル。null は、Claude Code の設定に任せている。 */
+  model: modelNameSchema.nullable(),
   permissions: z.array(permissionRequestSchema),
   tasks: z.array(backgroundTaskSchema),
   /** tako が渡したプラグインのうち、claude が読み込めなかったものと理由。 */
@@ -539,6 +556,11 @@ export const rpcMethods = {
       terminal: z.boolean(),
     }),
   },
+  /** 選べるモデル。設定に任せる選択は含まない。claude に聞けないときは空。 */
+  "agent.models": {
+    params: z.strictObject({}),
+    result: z.object({ models: z.array(modelSchema) }),
+  },
   "session.list": {
     params: z.strictObject({}),
     result: z.object({
@@ -564,6 +586,8 @@ export const rpcMethods = {
       prompt: z.string().trim().min(1).optional(),
       /** 省くと、設定の permissions.defaultMode に任せる。 */
       permissionMode: permissionModeSchema.optional(),
+      /** 省くと、Claude Code の設定に任せる。 */
+      model: modelNameSchema.optional(),
       settingSources: z.array(settingSourceSchema).optional(),
     }),
     result: z.object({ sessionId: z.string() }),
@@ -642,6 +666,14 @@ export const rpcMethods = {
       mode: permissionModeSchema,
     }),
     result: z.object({ mode: permissionModeSchema }),
+  },
+  /** 次の返答から使うモデルを変える。null は、Claude Code の設定に任せる。 */
+  "session.setModel": {
+    params: z.strictObject({
+      sessionId: z.string().min(1),
+      model: modelNameSchema.nullable(),
+    }),
+    result: ok,
   },
   "session.fork": {
     params: z.strictObject({

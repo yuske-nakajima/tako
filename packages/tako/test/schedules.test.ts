@@ -98,6 +98,7 @@ function snapshotOf(run: FakeRun): SessionSnapshot {
       problem: null,
       permissionMode: "default",
       unsupportedMode: null,
+      model: null,
       permissions: [],
       tasks: [],
       pluginErrors: [],

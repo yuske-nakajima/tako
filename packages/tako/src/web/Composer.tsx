@@ -13,6 +13,7 @@ import {
   readImages,
 } from "./images.js";
 import { onModEnter } from "./keys.js";
+import { ModelSelect } from "./ModelSelect.js";
 import { CommandMenu, rankCommands, slashQuery } from "./slash.js";
 
 /** `!` で始まる文は、Claude に送らずにシェルで動かす。 */
@@ -23,18 +24,20 @@ export function shellCommandOf(text: string): string | null {
   return command || null;
 }
 
-/** 送る文の入力欄と、中断、許可のモードの切り替え。画像を貼るか落とすと添えられる。 */
+/** 送る文の入力欄と、中断、許可のモードとモデルの切り替え。画像を貼るか落とすと添えられる。 */
 export function Composer({
   running,
   stopped,
   permissionMode,
   unsupportedMode = null,
+  model = null,
   waiting = 0,
   terminal,
   onSend,
   onShell,
   onInterrupt,
   onModeChange,
+  onModelChange,
   onResume,
   onOpenTerminal,
   loadCommands,
@@ -45,6 +48,8 @@ export function Composer({
   permissionMode: PermissionMode | null;
   /** claude が知らせた、tako が選べないモード。 */
   unsupportedMode?: string | null;
+  /** 選んだモデル。null は、Claude Code の設定に任せている。 */
+  model?: string | null;
   /** 答えを待っている確認の数。送った文は、その確認を断る理由になる。 */
   waiting?: number;
   /** ターミナルを開ける。 */
@@ -53,6 +58,7 @@ export function Composer({
   onShell: (command: string) => Promise<void> | void;
   onInterrupt: () => void;
   onModeChange: (mode: PermissionMode) => void;
+  onModelChange: (model: string | null) => void;
   onResume: () => void;
   onOpenTerminal: () => void;
   /** 候補に出すスラッシュコマンドを読む。`/` を初めて打ったときに呼ぶ。 */
@@ -302,6 +308,7 @@ export function Composer({
             ))}
           </select>
         </label>
+        <ModelSelect value={model} hidden={stopped} onChange={onModelChange} />
         {terminal && (
           <button type="button" onClick={onOpenTerminal}>
             {t("composer.terminal")}

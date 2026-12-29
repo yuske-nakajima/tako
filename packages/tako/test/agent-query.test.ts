@@ -4,6 +4,12 @@ const sdkQuery = vi.hoisted(() =>
   vi.fn((_params: { options: Record<string, unknown> }) => ({
     async *[Symbol.asyncIterator]() {},
     interrupt: async () => {},
+    close: () => {},
+    supportedModels: async () => [
+      { value: "default", displayName: "Default", description: "" },
+      { value: "sonnet", displayName: "Sonnet", description: "Efficient" },
+      { value: "--flag", displayName: "Odd", description: "" },
+    ],
   })),
 );
 interface FakeTool {
@@ -39,10 +45,12 @@ afterEach(() => {
 
 async function optionsFor(
   permissionMode: "auto" | null,
+  model: string | null = null,
 ): Promise<Record<string, unknown>> {
   const query = createAgentSdk().query((async function* () {})(), {
     cwd: "/srv/projects/example",
     permissionMode,
+    model,
     settingSources: ["user"],
     tools: null,
     plugins: ["/srv/plugins/sample"],
@@ -69,6 +77,27 @@ describe("createAgentSdk", () => {
     expect((await optionsFor("auto")).permissionMode).toBe("auto");
   });
 
+  it("モデルは、選んだときだけ渡す", async () => {
+    expect(Object.hasOwn(await optionsFor(null), "model")).toBe(false);
+    sdkQuery.mockClear();
+    expect((await optionsFor(null, "sonnet")).model).toBe("sonnet");
+  });
+
+  it("モデルの一覧を、会話を記録せず、フックも MCP のサーバーも動かさずに読む", async () => {
+    await expect(
+      createAgentSdk().listModels("/usr/local/bin/claude"),
+    ).resolves.toEqual([
+      { value: "sonnet", displayName: "Sonnet", description: "Efficient" },
+    ]);
+    expect(sdkQuery.mock.calls[0]?.[0].options).toMatchObject({
+      pathToClaudeCodeExecutable: "/usr/local/bin/claude",
+      persistSession: false,
+      settings: { disableAllHooks: true },
+      strictMcpConfig: true,
+      tools: [],
+    });
+  });
+
   it("Claude Code の既定の指示に、tako の画面で動いていることを足す", async () => {
     const options = await optionsFor(null);
     expect(options.systemPrompt).toEqual({
@@ -78,6 +107,7 @@ describe("createAgentSdk", () => {
     });
     expect(TAKO_SYSTEM_PROMPT_APPEND).toContain("browser");
     expect(TAKO_SYSTEM_PROMPT_APPEND).toContain("Mode selector");
+    expect(TAKO_SYSTEM_PROMPT_APPEND).toContain("Model selector");
   });
 
   it("プラグインを local の形で渡し、claude にセッションの識別子を環境変数で渡す", async () => {

@@ -1410,6 +1410,88 @@ describe("! コマンド", () => {
   });
 });
 
+describe("モデル", () => {
+  const startWith = async (model: string | null) => {
+    const created = sdk.nextQuery();
+    const sessionId = await manager.start({
+      cwd: directory,
+      prompt: "hi",
+      permissionMode: null,
+      model,
+      settingSources: ["user", "project", "local"],
+    });
+    return { sessionId, query: await created };
+  };
+
+  it("選んだモデルで始め、再起動して再開しても枝分かれしても、同じモデルで動かす", async () => {
+    const { sessionId, query } = await startWith("sonnet");
+    expect(query.options.model).toBe("sonnet");
+    expect((await manager.get(sessionId)).state.model).toBe("sonnet");
+
+    await manager.shutdown();
+    manager = await createManager();
+    const resumed = sdk.nextQuery();
+    await manager.resume(sessionId);
+    expect((await resumed).options.model).toBe("sonnet");
+
+    const forked = sdk.nextQuery();
+    await manager.fork(sessionId, "u1");
+    expect((await forked).options.model).toBe("sonnet");
+  });
+
+  it("途中で変えたモデルを claude に伝え、再開のあとも使う。null で設定に戻す", async () => {
+    const { sessionId, query } = await startWith(null);
+    expect(query.options.model).toBeNull();
+    await manager.setModel(sessionId, "sonnet");
+    expect(query.models).toEqual(["sonnet"]);
+    expect((await manager.get(sessionId)).state.model).toBe("sonnet");
+
+    await manager.shutdown();
+    manager = await createManager();
+    await expect(manager.setModel(sessionId, null)).rejects.toMatchObject({
+      code: RPC_ERROR.conflict,
+    });
+    const resumed = sdk.nextQuery();
+    await manager.resume(sessionId);
+    const next = await resumed;
+    expect(next.options.model).toBe("sonnet");
+    await manager.setModel(sessionId, null);
+    expect(next.models).toEqual([null]);
+    expect((await manager.get(sessionId)).state.model).toBeNull();
+  });
+
+  it("claude が断ったモデルには変えない", async () => {
+    const { sessionId, query } = await startWith(null);
+    query.setModel = async () => {
+      throw new Error("Unknown model");
+    };
+    await expect(manager.setModel(sessionId, "nope")).rejects.toThrow(
+      "Unknown model",
+    );
+    expect((await manager.get(sessionId)).state.model).toBeNull();
+  });
+
+  it("一覧は続けて聞かれても 1 度だけ読み、読めなければ空にして、次に読み直す", async () => {
+    sdk.models = new Error("offline");
+    await expect(manager.models()).resolves.toEqual([]);
+    sdk.models = [{ value: "opus", displayName: "Opus", description: "" }];
+    const [first, second] = await Promise.all([
+      manager.models(),
+      manager.models(),
+    ]);
+    expect(first).toEqual(sdk.models);
+    expect(second).toEqual(sdk.models);
+    await manager.models();
+    expect(sdk.modelsAsked).toBe(2);
+  });
+
+  it("claude がなければ、一覧は空にする", async () => {
+    sdk.executable = null;
+    await expect(manager.models()).resolves.toEqual([]);
+    expect(sdk.modelsAsked).toBe(0);
+  });
+});
+
 describe("始め方と許可のモード", () => {
   const PNG = { mediaType: "image/png" as const, data: "aW1hZ2U=" };
 

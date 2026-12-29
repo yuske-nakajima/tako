@@ -80,6 +80,7 @@ describe("! コマンド", () => {
         onShell={onShell}
         onInterrupt={() => {}}
         onModeChange={() => {}}
+        onModelChange={() => {}}
         onResume={() => {}}
         onOpenTerminal={() => {}}
       />,
@@ -114,6 +115,7 @@ describe("! コマンド", () => {
         onShell={onShell}
         onInterrupt={() => {}}
         onModeChange={() => {}}
+        onModelChange={() => {}}
         onResume={() => {}}
         onOpenTerminal={() => {}}
       />,
