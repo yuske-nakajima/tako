@@ -72,6 +72,8 @@ function statusText(status: ServerStatus, t: Translate): string {
 }
 
 const FILTER_DELAY_MS = 300;
+/** モデルの一覧を読めなかったときに、聞き直すまでの長さ。 */
+const MODELS_RETRY_MS = 60_000;
 
 /** ページの題名。会話の画面では、その会話の題名にする。 */
 function pageTitle(
@@ -420,10 +422,24 @@ function TakoApp() {
   // 一覧はサーバーが覚えているので、始めるダイアログを開くたびに聞き直してよい
   const choosing = newCwd !== null;
   useEffect(() => {
-    if (connection === null || executable === null) return;
-    rpcCall("agent.models", {})
-      .then((result) => setModels(result.models))
-      .catch(() => {});
+    if (connection === null || !executable) return;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
+    const ask = async () => {
+      const models = await rpcCall("agent.models", {}).then(
+        (result) => result.models,
+        () => null,
+      );
+      if (!active) return;
+      // 読めないあいだは、前に読めた一覧を残す
+      if (models) setModels(models);
+      else retry = setTimeout(ask, MODELS_RETRY_MS);
+    };
+    void ask();
+    return () => {
+      active = false;
+      clearTimeout(retry);
+    };
   }, [connection, executable, choosing]);
 
   return (

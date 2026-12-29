@@ -559,10 +559,10 @@ export const rpcMethods = {
       terminal: z.boolean(),
     }),
   },
-  /** 選べるモデル。設定に任せる選択は含まない。claude に聞けないときは空。 */
+  /** 選べるモデル。設定に任せる選択は含まない。claude がないときは空、聞いても読めないときは null。 */
   "agent.models": {
     params: z.strictObject({}),
-    result: z.object({ models: z.array(modelSchema) }),
+    result: z.object({ models: z.array(modelSchema).nullable() }),
   },
   "session.list": {
     params: z.strictObject({}),

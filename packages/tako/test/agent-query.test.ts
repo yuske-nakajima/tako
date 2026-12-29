@@ -60,7 +60,11 @@ afterEach(() => {
   point.mockClear();
 });
 
-function open(permissionMode: "auto" | null, model: string | null = null) {
+function open(
+  permissionMode: "auto" | null,
+  model: string | null = null,
+  resume?: string,
+) {
   return createAgentSdk().query((async function* () {})(), {
     cwd: "/srv/projects/example",
     permissionMode,
@@ -70,6 +74,7 @@ function open(permissionMode: "auto" | null, model: string | null = null) {
     plugins: ["/srv/plugins/sample"],
     takoSessionId: "session-1",
     executable: "/usr/local/bin/claude",
+    ...(resume ? { resume } : {}),
     canUseTool: async () => ({ behavior: "allow" }),
     onToolStart: () => {},
     point,
@@ -79,8 +84,9 @@ function open(permissionMode: "auto" | null, model: string | null = null) {
 async function optionsFor(
   permissionMode: "auto" | null,
   model: string | null = null,
+  resume?: string,
 ): Promise<Record<string, unknown>> {
-  const query = open(permissionMode, model);
+  const query = open(permissionMode, model, resume);
   for await (const _ of query) {
   }
   const params = sdkQuery.mock.calls[0]?.[0];
@@ -102,6 +108,24 @@ describe("createAgentSdk", () => {
     expect(Object.hasOwn(await optionsFor(null), "model")).toBe(false);
     sdkQuery.mockClear();
     expect((await optionsFor(null, "sonnet")).model).toBe("sonnet");
+  });
+
+  it("設定に従う会話の再開では、設定にモデルがなければ claude の既定を渡す", async () => {
+    vi.stubEnv("ANTHROPIC_MODEL", "");
+    resolveSettings.mockResolvedValueOnce({ effective: {} });
+    expect((await optionsFor(null, null, "s1")).model).toBe("default");
+    sdkQuery.mockClear();
+    resolveSettings.mockResolvedValueOnce({ effective: { model: "haiku" } });
+    expect(Object.hasOwn(await optionsFor(null, null, "s1"), "model")).toBe(
+      false,
+    );
+    sdkQuery.mockClear();
+    resolveSettings.mockRejectedValueOnce(new Error("broken settings"));
+    expect(Object.hasOwn(await optionsFor(null, null, "s1"), "model")).toBe(
+      false,
+    );
+    sdkQuery.mockClear();
+    expect((await optionsFor(null, "sonnet", "s1")).model).toBe("sonnet");
   });
 
   it("モデルの一覧を、会話を記録せず、フックも MCP のサーバーも動かさずに読む", async () => {

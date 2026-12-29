@@ -424,6 +424,22 @@ async function settingsModel(
   return model && model !== DEFAULT_MODEL ? model : undefined;
 }
 
+/**
+ * 設定に従う会話を再開するときに渡すモデル。claude は設定のモデルを会話の記録より優先するが、
+ * 設定になければ記録に残ったモデルで動くので、そのときだけ既定を渡す。
+ */
+async function resumeModel(
+  sdk: Parameters<typeof settingsModel>[0],
+  options: Parameters<typeof settingsModel>[1],
+): Promise<string | undefined> {
+  try {
+    return (await settingsModel(sdk, options)) ? undefined : DEFAULT_MODEL;
+  } catch {
+    // 設定を読めなくても、再開はできる
+    return undefined;
+  }
+}
+
 /** 何も送らずに、止めるまで開いたままにする入力。 */
 async function* silence(signal: AbortSignal): AsyncGenerator<never> {
   if (!signal.aborted)
@@ -439,7 +455,10 @@ export function createAgentSdk(): AgentSdk {
     query(prompt, options) {
       const sdk = load();
       let started: ReturnType<Awaited<typeof sdk>["query"]> | undefined;
-      const pending = sdk.then((module) => {
+      const pending = sdk.then(async (module) => {
+        const model =
+          options.model ??
+          (options.resume ? await resumeModel(module, options) : undefined);
         started = module.query({
           prompt,
           options: {
@@ -448,7 +467,7 @@ export function createAgentSdk(): AgentSdk {
             ...(options.permissionMode
               ? { permissionMode: options.permissionMode }
               : {}),
-            ...(options.model ? { model: options.model } : {}),
+            ...(model ? { model } : {}),
             settingSources: options.settingSources,
             systemPrompt: {
               type: "preset",

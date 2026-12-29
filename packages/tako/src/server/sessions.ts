@@ -109,6 +109,8 @@ class Session {
   model: string | null;
   /** claude が知らせた、tako が選べないモード。 */
   unsupportedMode: string | null = null;
+  /** モデルの変更を 1 つずつ流す。続けて変えたとき、最後の選択で終わらせる。 */
+  changingModel: Promise<void> = Promise.resolve();
   /** init が知らせた、使うモデルと Claude Code の版。 */
   runtime: { model: string | null; version: string | null } = {
     model: null,
@@ -316,7 +318,7 @@ async function readStored(options: SessionManagerOptions): Promise<StoredFile> {
       `${options.storeFile}.broken-${Date.now()}`,
     );
     options.logError(error);
-    return { sessions: [], starred: [], conversations: [] };
+    return { sessions: [], starred: [], conversations: [], closedModels: [] };
   }
 }
 
@@ -345,6 +347,8 @@ function notFound(): CommandError {
  */
 /** 過去のセッションの一覧に並べる数。 */
 const PAST_LIMIT = 50;
+/** 閉じたセッションのモデルを覚えておく数。 */
+const CLOSED_MODELS_LIMIT = 1000;
 
 export interface SessionActivity {
   /** プロセスを起動した回数。閉じて再開しても数え続ける。 */
@@ -373,6 +377,8 @@ export class SessionManager {
    * 開いたままの画面が新しいイベントを古いものとして捨てないようにする。
    */
   readonly #closedSeq = new Map<string, number>();
+  /** 閉じたセッションで選んでいたモデル。閉じた順。 */
+  readonly #closedModels = new Map<string, string>();
   /** 枝の、元のセッションの識別子。閉じて開き直した枝にも、イベントで元を示す。 */
   readonly #forkSources = new Map<string, string>();
   /** 定期実行の回。予定を消したあとに開き直した回にも、イベントで印を付ける。 */
@@ -402,7 +408,7 @@ export class SessionManager {
   #saving: Promise<void> = Promise.resolve();
   #models: { models: Model[]; readAt: number } | null = null;
   /** 同時に聞かれても、claude を 1 つだけ起動する。 */
-  #askingModels: Promise<Model[]> | null = null;
+  #askingModels: Promise<Model[] | null> | null = null;
   /** tako を止めるときに、モデルの一覧を聞く claude も止める。 */
   readonly #stopping = new AbortController();
   #following: NodeJS.Timeout | null = null;
@@ -422,6 +428,8 @@ export class SessionManager {
     manager.#starred = new Set(stored.starred);
     for (const conversation of stored.conversations)
       manager.#conversations.set(conversationKey(conversation), conversation);
+    for (const { id, model } of stored.closedModels)
+      manager.#closedModels.set(id, model);
     return manager;
   }
 
@@ -454,6 +462,9 @@ export class SessionManager {
     );
     const starred = [...this.#starred];
     const conversations = [...this.#conversations.values()];
+    const closedModels = [...this.#closedModels]
+      .slice(-CLOSED_MODELS_LIMIT)
+      .map(([id, model]) => ({ id, model }));
     this.#saving = this.#saving
       .catch(() => {})
       .then(() =>
@@ -461,6 +472,7 @@ export class SessionManager {
           sessions,
           starred,
           conversations,
+          closedModels,
         }),
       )
       .catch(this.#options.logError);
@@ -991,7 +1003,7 @@ export class SessionManager {
         title: info.summary,
         forkOf: null,
         permissionMode: null,
-        model: null,
+        model: this.#closedModels.get(sessionId) ?? null,
         settingSources: DEFAULT_SETTING_SOURCES,
         // 定期実行の回とその枝は、開き直しても回のツールに絞ったまま続ける
         tools: this.#scheduled().tools.get(sessionId) ?? null,
@@ -1016,6 +1028,7 @@ export class SessionManager {
     if (session.closed || this.#shuttingDown) throw notFound();
     session.seq = Math.max(session.seq, this.#closedSeq.get(session.id) ?? 0);
     this.#closedSeq.delete(session.id);
+    this.#closedModels.delete(session.id);
     this.#sessions.set(session.id, session);
     this.#launch(
       session,
@@ -1411,15 +1424,20 @@ export class SessionManager {
   }
 
   async setModel(sessionId: string, model: string | null): Promise<void> {
-    const { session, query } = this.#live(sessionId);
-    await query.setModel(model);
-    session.model = model;
-    this.#emit(session, [], { state: true });
-    await this.#save();
+    const target = this.#get(sessionId);
+    const change = target.changingModel.then(async () => {
+      const { session, query } = this.#live(sessionId);
+      await query.setModel(model);
+      session.model = model;
+      this.#emit(session, [], { state: true });
+      await this.#save();
+    });
+    target.changingModel = change.catch(() => {});
+    await change;
   }
 
-  /** 選べるモデル。読めなければ前に読めた一覧か空を返し、次に呼ばれたときに読み直す。 */
-  async models(): Promise<Model[]> {
+  /** 選べるモデル。読めなければ前に読めた一覧か null を返し、次に呼ばれたときに読み直す。 */
+  async models(): Promise<Model[] | null> {
     const known = this.#models;
     if (known && Date.now() - known.readAt < MODELS_FRESH_MS)
       return known.models;
@@ -1439,7 +1457,7 @@ export class SessionManager {
         this.#models = { models, readAt: Date.now() };
         return models;
       })
-      .catch(() => this.#models?.models ?? [])
+      .catch(() => this.#models?.models ?? null)
       .finally(() => {
         this.#askingModels = null;
       });
@@ -1560,6 +1578,7 @@ export class SessionManager {
     session.closed = true;
     session.events.end();
     this.#closedSeq.set(session.id, session.seq);
+    if (session.model) this.#closedModels.set(session.id, session.model);
     for (const run of session.shellGroups) if (!run.gone) run.stop();
     session.shells.clear();
     session.inbox?.end();

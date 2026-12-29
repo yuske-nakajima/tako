@@ -1464,6 +1464,46 @@ describe("モデル", () => {
     expect((await manager.get(sessionId)).state.model).toBeNull();
   });
 
+  it("続けて変えたら、最後に選んだモデルで終わる", async () => {
+    const { sessionId, query } = await startWith("opus");
+    let release = () => {};
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const applied: (string | null)[] = [];
+    query.setModel = async (model) => {
+      if (model === null) await slow;
+      applied.push(model);
+    };
+    const changes = [
+      manager.setModel(sessionId, null),
+      manager.setModel(sessionId, "sonnet"),
+    ];
+    await settle();
+    release();
+    await Promise.all(changes);
+    expect(applied).toEqual([null, "sonnet"]);
+    expect((await manager.get(sessionId)).state.model).toBe("sonnet");
+  });
+
+  it("閉じた会話を開き直しても、選んだモデルで動かす", async () => {
+    const { sessionId } = await startWith("sonnet");
+    sdk.sessions = [
+      { sessionId, summary: "Closed", lastModified: 1, cwd: directory },
+    ];
+    await manager.close(sessionId);
+    await manager.shutdown();
+    manager = await createManager();
+    const resumed = sdk.nextQuery();
+    await manager.resume(sessionId);
+    expect((await resumed).options.model).toBe("sonnet");
+    await manager.setModel(sessionId, null);
+    await manager.close(sessionId);
+    const again = sdk.nextQuery();
+    await manager.resume(sessionId);
+    expect((await again).options.model).toBeNull();
+  });
+
   it("claude が断ったモデルには変えない", async () => {
     const { sessionId, query } = await startWith(null);
     query.setModel = async () => {
@@ -1475,9 +1515,9 @@ describe("モデル", () => {
     expect((await manager.get(sessionId)).state.model).toBeNull();
   });
 
-  it("一覧は続けて聞かれても 1 度だけ読み、読めなければ空にして、次に読み直す", async () => {
+  it("一覧は続けて聞かれても 1 度だけ読み、読めなければ null にして、次に読み直す", async () => {
     sdk.models = new Error("offline");
-    await expect(manager.models()).resolves.toEqual([]);
+    await expect(manager.models()).resolves.toBeNull();
     sdk.models = [{ value: "opus", displayName: "Opus", description: "" }];
     const [first, second] = await Promise.all([
       manager.models(),
@@ -1506,7 +1546,7 @@ describe("モデル", () => {
   it("一覧を聞く claude が返らなければ止め、次に聞き直す", async () => {
     manager = await createManager({ modelsTimeoutMs: 20 });
     sdk.modelsHang = true;
-    await expect(manager.models()).resolves.toEqual([]);
+    await expect(manager.models()).resolves.toBeNull();
     sdk.modelsHang = false;
     await expect(manager.models()).resolves.toHaveLength(1);
     sdk.modelsHang = true;
@@ -1514,7 +1554,7 @@ describe("モデル", () => {
     const asked = next.models();
     await settle();
     await next.shutdown();
-    await expect(asked).resolves.toEqual([]);
+    await expect(asked).resolves.toBeNull();
   });
 
   it("claude がなければ、一覧は空にする", async () => {
