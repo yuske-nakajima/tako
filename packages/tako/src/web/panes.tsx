@@ -1,4 +1,11 @@
-import { type RefObject, useCallback, useState } from "react";
+import {
+  createContext,
+  type RefObject,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
 import { useT } from "./i18n.js";
 import { isMac } from "./keys.js";
 import { parsePage } from "./router.js";
@@ -43,34 +50,58 @@ export function parseHidden(text: string | null): HiddenPanes {
   }
 }
 
-function restored(panes: HiddenPanes): HiddenPanes {
+/** 会話の画面を出したときの様子。広げている間も、ペインの下の配置はこれに合わせる。 */
+export function restored(panes: HiddenPanes): HiddenPanes {
   if (!panes.main) return panes;
   const sidebar = panes.sidebar && panes.sidebarBefore;
   return { sidebar, main: false, sidebarBefore: false };
 }
 
-/** 会話の URL を新しいタブなどで開いたか。再読み込みと、履歴から戻ったときは含めない。 */
-function openedSession(): boolean {
+/** tako の画面の URL を開いたか。再読み込みと、履歴から戻ったときは含めない。 */
+function openedPage(): boolean {
   const [entry] = performance.getEntriesByType?.("navigation") ?? [];
   return (
     (entry as PerformanceNavigationTiming | undefined)?.type === "navigate" &&
-    parsePage(window.location.pathname).view === "session"
+    parsePage(window.location.pathname).view !== "none"
   );
 }
 
+/** タブで覚えた様子を先に使う。ほかのタブで変えた様子が、再読み込みで及ばないようにする。 */
 function readHidden(): HiddenPanes {
   try {
-    const panes = parseHidden(window.localStorage.getItem(STORAGE_KEY));
-    return openedSession() ? restored(panes) : panes;
+    const panes = parseHidden(
+      window.sessionStorage.getItem(STORAGE_KEY) ??
+        window.localStorage.getItem(STORAGE_KEY),
+    );
+    const shown = openedPage() ? restored(panes) : panes;
+    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(shown));
+    return shown;
   } catch {
     return ALL_SHOWN;
   }
 }
 
 function saveHidden(panes: HiddenPanes) {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(panes));
-  } catch {}
+  const text = JSON.stringify(panes);
+  for (const storage of ["sessionStorage", "localStorage"] as const)
+    try {
+      window[storage].setItem(STORAGE_KEY, text);
+    } catch {}
+}
+
+/** 会話の中の確認が出たときに 1、消えたときに -1 を渡す。 */
+export const ConfirmationsContext = createContext<(change: 1 | -1) => void>(
+  () => {},
+);
+
+/** 会話の中に、サーバーの知らない確認が出ていることを知らせる。 */
+export function useConfirming(confirming: boolean) {
+  const report = useContext(ConfirmationsContext);
+  useEffect(() => {
+    if (!confirming) return;
+    report(1);
+    return () => report(-1);
+  }, [confirming, report]);
 }
 
 /** 隠している欄。ブラウザーに保存し、開き直しても同じ様子で開く。 */

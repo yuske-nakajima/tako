@@ -12,12 +12,17 @@ import { App } from "../src/web/App.js";
 import { installFakeServer } from "../src/web/catalog/fakeServer.js";
 import { appHandlers, samplePermission } from "../src/web/catalog/samples.js";
 import { dockSpace } from "../src/web/PluginDock.js";
-import { parseHidden } from "../src/web/panes.js";
+import {
+  ConfirmationsContext,
+  parseHidden,
+  useConfirming,
+} from "../src/web/panes.js";
 
 let server: ReturnType<typeof installFakeServer>;
 
 beforeEach(() => {
   window.localStorage.clear();
+  window.sessionStorage.clear();
   window.innerWidth = 1600;
   server = installFakeServer();
   server.use(appHandlers({ executable: "/usr/local/bin/claude", state: {} }));
@@ -42,6 +47,8 @@ function openNotes() {
 }
 
 const sidebar = () => document.querySelector("aside.sidebar") as HTMLElement;
+const isSidebarShown = () =>
+  !sidebar().hidden && !sidebar().hasAttribute("inert");
 const main = () => document.querySelector("main") as HTMLElement;
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const press = (key: string, init: KeyboardEventInit = { ctrlKey: true }) =>
@@ -51,16 +58,16 @@ it("左の欄をボタンとキーで隠し、焦点と様子を残す", async (
   render(<App />);
   await screen.findByLabelText("Search sessions");
   fireEvent.click(button("Hide sidebar"));
-  expect(sidebar().hidden).toBe(true);
+  expect(isSidebarShown()).toBe(false);
   expect(document.activeElement).toBe(button("Show sidebar"));
 
   cleanup();
   render(<App />);
-  expect(sidebar().hidden).toBe(true);
+  expect(isSidebarShown()).toBe(false);
   press("b");
-  expect(sidebar().hidden).toBe(false);
+  expect(isSidebarShown()).toBe(true);
   press("b", { ctrlKey: true, shiftKey: true });
-  expect(sidebar().hidden).toBe(false);
+  expect(isSidebarShown()).toBe(true);
 });
 
 it("隠した一覧の検索に移ると、左の欄を出す", async () => {
@@ -68,7 +75,7 @@ it("隠した一覧の検索に移ると、左の欄を出す", async () => {
   const search = await screen.findByLabelText("Search sessions");
   press("b");
   press("k");
-  expect(sidebar().hidden).toBe(false);
+  expect(isSidebarShown()).toBe(true);
   expect(document.activeElement).toBe(search);
 });
 
@@ -78,7 +85,7 @@ it("プラグインの画面だけにし、元の様子に戻す", async () => {
   await screen.findByLabelText("Search sessions");
   const panel = document.querySelector(".dock-panel");
   fireEvent.click(button("Show only the plugin pane"));
-  expect(sidebar().hidden).toBe(true);
+  expect(isSidebarShown()).toBe(false);
   expect(main().hasAttribute("inert")).toBe(true);
   expect(screen.queryByRole("separator", { name: /plugin/ })).toBeNull();
   // 画面を作り直すと、プラグインの iframe が読み直される
@@ -88,7 +95,7 @@ it("プラグインの画面だけにし、元の様子に戻す", async () => {
   render(<App />);
   expect(main().hasAttribute("inert")).toBe(true);
   fireEvent.click(button("Show the conversation again"));
-  expect(sidebar().hidden).toBe(false);
+  expect(isSidebarShown()).toBe(true);
   expect(main().hasAttribute("inert")).toBe(false);
 });
 
@@ -99,13 +106,13 @@ it("広げる前に隠していた左の欄は、戻しても隠したままに�
   press("b");
   fireEvent.click(button("Show only the plugin pane"));
   fireEvent.click(button("Show the conversation again"));
-  expect(sidebar().hidden).toBe(true);
+  expect(isSidebarShown()).toBe(false);
   // 広げたあとに出した左の欄は、戻しても出したままにする
   fireEvent.click(button("Show only the plugin pane"));
   press("b");
   expect(main().hasAttribute("inert")).toBe(true);
   fireEvent.click(button("Show the conversation again"));
-  expect(sidebar().hidden).toBe(false);
+  expect(isSidebarShown()).toBe(true);
 });
 
 it("セッションを開くか、ペインを閉じると、会話の画面を戻す", async () => {
@@ -149,23 +156,61 @@ it("隠した会話が確認を待つと、戻すボタンで示す", async () =
   expect(restore.dataset.alert).toBe("true");
 });
 
-it("会話の URL を新しく開いたときは、隠していた会話を出す", async () => {
-  openNotes();
+it("会話の中の画面が確認を求めたときも、戻すボタンで示す", () => {
+  const report = vi.fn();
+  function Confirming({ confirming }: { confirming: boolean }) {
+    useConfirming(confirming);
+    return null;
+  }
+  const view = (confirming: boolean) => (
+    <ConfirmationsContext.Provider value={report}>
+      <Confirming confirming={confirming} />
+    </ConfirmationsContext.Provider>
+  );
+  const { rerender, unmount } = render(view(false));
+  expect(report).not.toHaveBeenCalled();
+  rerender(view(true));
+  expect(report.mock.calls).toEqual([[1]]);
+  unmount();
+  expect(report.mock.calls).toEqual([[1], [-1]]);
+});
+
+it("claude がないときは、案内の出る左の欄を出す", async () => {
+  server.use(appHandlers({ executable: null, state: {} }));
   window.localStorage.setItem(
     "tako.hiddenPanes",
-    JSON.stringify({ sidebar: true, main: true, sidebarBefore: false }),
+    JSON.stringify({ sidebar: true, main: false, sidebarBefore: false }),
   );
-  window.history.replaceState(null, "", "/sessions/s1");
-  performance.getEntriesByType ??= () => [];
-  const entries = vi.spyOn(performance, "getEntriesByType");
-  entries.mockReturnValue([{ type: "navigate" }] as never);
   render(<App />);
-  expect(main().hasAttribute("inert")).toBe(false);
-  cleanup();
-  entries.mockReturnValue([{ type: "reload" }] as never);
-  render(<App />);
-  expect(main().hasAttribute("inert")).toBe(true);
+  expect(isSidebarShown()).toBe(false);
+  await waitFor(() => expect(isSidebarShown()).toBe(true));
 });
+
+it.each(["/sessions/s1", "/schedules"])(
+  "%s を新しく開いたときは、会話の画面を出し、再読み込みでも保つ",
+  async (url) => {
+    openNotes();
+    window.localStorage.setItem(
+      "tako.hiddenPanes",
+      JSON.stringify({ sidebar: true, main: true, sidebarBefore: false }),
+    );
+    window.history.replaceState(null, "", url);
+    performance.getEntriesByType ??= () => [];
+    const entries = vi.spyOn(performance, "getEntriesByType");
+    entries.mockReturnValue([{ type: "navigate" }] as never);
+    render(<App />);
+    expect(main().hasAttribute("inert")).toBe(false);
+    cleanup();
+    entries.mockReturnValue([{ type: "reload" }] as never);
+    render(<App />);
+    expect(main().hasAttribute("inert")).toBe(false);
+    // ほかのタブの様子は変えず、何も覚えていないタブでは引き継ぐ
+    cleanup();
+    window.sessionStorage.clear();
+    render(<App />);
+    expect(main().hasAttribute("inert")).toBe(true);
+  },
+);
 
 it("左の欄を隠すと、その幅を右のペインに使える", () => {
   expect(dockSpace(1200, null)).toBe(1200 - 480 - 44);

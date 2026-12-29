@@ -26,7 +26,13 @@ import {
   viewOf,
 } from "./PluginDock.js";
 import { PluginsPane } from "./PluginsPane.js";
-import { ExpandToggle, SidebarToggle, useHiddenPanes } from "./panes.js";
+import {
+  ConfirmationsContext,
+  ExpandToggle,
+  restored,
+  SidebarToggle,
+  useHiddenPanes,
+} from "./panes.js";
 import { PluginsContext } from "./RendererFrame.js";
 import { useRecentlyClosed } from "./recent.js";
 import {
@@ -325,7 +331,6 @@ function TakoApp() {
   const sidebarButton = useRef<HTMLButtonElement>(null);
   const refocusSidebarButton = useRef(false);
   // ボタンは欄とともに別の場所へ移るので、押した人の焦点を移った先に付け直す
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 欄を出し入れしたときだけ動かす
   useLayoutEffect(() => {
     if (!refocusSidebarButton.current) return;
     refocusSidebarButton.current = false;
@@ -342,14 +347,22 @@ function TakoApp() {
       }}
     />
   );
-  const space = dockSpace(windowWidth, sidebarHidden ? null : sidebarWidth);
+  // 広げたペインは、この配置の上に重ねる。会話の画面の大きさが変わらず、読んでいる位置とターミナルの桁数を保てる
+  const railed = restored(hiddenPanes).sidebar;
+  const space = dockSpace(windowWidth, railed ? null : sidebarWidth);
+  const [confirmations, setConfirmations] = useState(0);
+  const countConfirmations = useCallback(
+    (change: 1 | -1) => setConfirmations((count) => count + change),
+    [],
+  );
   // 左の欄と会話の画面を残すと右に収まらないときは、ペインを会話の下に並べる
   const appClass = [
     "app",
-    docked && !expanded && "with-dock",
-    docked && !expanded && space < DOCK_WIDTH.min && "dock-below",
+    docked && "with-dock",
+    docked && space < DOCK_WIDTH.min && "dock-below",
     expanded && "dock-expanded",
-    sidebarHidden && "sidebar-hidden",
+    expanded && sidebarHidden && "dock-full",
+    railed && "sidebar-hidden",
   ]
     .filter(Boolean)
     .join(" ");
@@ -389,10 +402,12 @@ function TakoApp() {
     rpcCall("agent.status", {})
       .then((result) => {
         setExecutable(result.executable);
+        // claude がないという案内は左の欄に出る
+        if (result.executable === null) paneActions.showSidebar();
         setTerminal(result.terminal);
       })
       .catch(() => {});
-  }, [connection]);
+  }, [connection, paneActions]);
 
   return (
     <div
@@ -404,10 +419,14 @@ function TakoApp() {
         } as CSSProperties
       }
     >
-      {sidebarHidden && !expanded && (
-        <div className="sidebar-rail">{sidebarToggle}</div>
+      {railed && (
+        <div className="sidebar-rail">{!expanded && sidebarToggle}</div>
       )}
-      <aside className="sidebar" hidden={sidebarHidden}>
+      <aside
+        className="sidebar"
+        hidden={railed}
+        inert={sidebarHidden && !railed}
+      >
         <SidebarResizer width={sidebarWidth} onResize={setSidebarWidth} />
         <div className="sidebar-top">
           <header className="brand">
@@ -507,32 +526,33 @@ function TakoApp() {
           )}
         </div>
       </aside>
-      {/* 隠しても大きさを持たせ、読んでいる位置とターミナルの桁数を保つ */}
       <main className="main" inert={expanded}>
-        <PluginsContext.Provider value={plugins}>
-          {selected ? (
-            <SessionPane
-              key={`${selected}:${resumed}`}
-              sessionId={selected}
-              connection={connection}
-              sessions={lists.open}
-              terminal={terminal}
-              onNavigate={select}
-              onResume={() => resume(selected)}
-              onClosed={closed}
-            />
-          ) : route.view === "schedules" ? (
-            <SchedulesPane
-              connection={connection}
-              plugins={plugins}
-              onOpenSession={resume}
-            />
-          ) : route.view === "plugins" ? (
-            <PluginsPane plugins={plugins} connected={connected} />
-          ) : (
-            <p className="muted">{t("main.empty")}</p>
-          )}
-        </PluginsContext.Provider>
+        <ConfirmationsContext.Provider value={countConfirmations}>
+          <PluginsContext.Provider value={plugins}>
+            {selected ? (
+              <SessionPane
+                key={`${selected}:${resumed}`}
+                sessionId={selected}
+                connection={connection}
+                sessions={lists.open}
+                terminal={terminal}
+                onNavigate={select}
+                onResume={() => resume(selected)}
+                onClosed={closed}
+              />
+            ) : route.view === "schedules" ? (
+              <SchedulesPane
+                connection={connection}
+                plugins={plugins}
+                onOpenSession={resume}
+              />
+            ) : route.view === "plugins" ? (
+              <PluginsPane plugins={plugins} connected={connected} />
+            ) : (
+              <p className="muted">{t("main.empty")}</p>
+            )}
+          </PluginsContext.Provider>
+        </ConfirmationsContext.Provider>
       </main>
       <PluginDock
         plugins={plugins}
@@ -546,7 +566,8 @@ function TakoApp() {
           <ExpandToggle
             expanded={expanded}
             waiting={
-              lists.open.find(({ id }) => id === selected)?.waiting ?? false
+              confirmations > 0 ||
+              lists.open.some(({ id, waiting }) => id === selected && waiting)
             }
             onToggle={expanded ? paneActions.restore : paneActions.expand}
           />
