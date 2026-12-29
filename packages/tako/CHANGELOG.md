@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/yuske-nakajima/tako/compare/tako-v0.10.0...tako-v0.11.0) (2026-12-29)
+
+
+### Features
+
+* Claude の質問に選んで答え、モデルを選べるようにする ([#55](https://github.com/yuske-nakajima/tako/issues/55)) ([31c11b8](https://github.com/yuske-nakajima/tako/commit/31c11b8808bda952ef30b97a3695b19fb3c769f1))
+
 ## [0.10.0](https://github.com/yuske-nakajima/tako/compare/tako-v0.9.0...tako-v0.10.0) (2026-12-29)
 
 
