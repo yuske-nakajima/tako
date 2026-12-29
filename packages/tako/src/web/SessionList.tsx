@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { PastSession, SessionSummary } from "../shared/rpc-contract.js";
 import { type Activity, activityOf } from "./activity.js";
 import { type MessageKey, useT } from "./i18n.js";
+import { isMac, isModKey } from "./keys.js";
 import { RenameField } from "./RenameField.js";
 import type { ClosedSession } from "./recent.js";
 import { isPlainClick } from "./router.js";
@@ -145,6 +146,7 @@ export function SessionList({
   filter: controlledFilter,
   filterResync,
   onFilterChange,
+  onSearch,
   hrefFor,
 }: {
   open: SessionSummary[];
@@ -171,6 +173,8 @@ export function SessionList({
   filterResync?: number;
   /** 検索の欄の文字が変わるたびに呼ぶ。 */
   onFilterChange?: (filter: string) => void;
+  /** ⌘K で検索の欄に移る直前に呼ぶ。隠した一覧は、この中で出し終える。 */
+  onSearch?: () => void;
   /** セッションの画面の URL。渡すと行をリンクにし、新しいタブでも開ける。 */
   hrefFor?: (sessionId: string) => string;
 }) {
@@ -198,6 +202,8 @@ export function SessionList({
   // 押して開け閉めしたまとまり。ほかは、開いている会話のまとまりだけを開く
   const [toggled, setToggled] = useState<Map<string, boolean>>(new Map());
   const search = useRef<HTMLInputElement>(null);
+  const onSearchRef = useRef(onSearch);
+  onSearchRef.current = onSearch;
   const selectedKey =
     open.find((session) => session.id === selected)?.cwd ?? null;
   const searching = filter.trim() !== "";
@@ -241,16 +247,10 @@ export function SessionList({
   }, [selectedKey]);
 
   useEffect(() => {
-    // macOS の Ctrl+K は入力欄で行末まで消す操作なので、Mac では ⌘K だけを受ける
-    const mac = isMac();
     const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing || event.key.toLowerCase() !== "k") return;
-      if (
-        mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey
-      )
-        return;
-      if (event.altKey || event.shiftKey) return;
+      if (!isModKey(event, "k")) return;
       event.preventDefault();
+      onSearchRef.current?.();
       search.current?.focus();
       search.current?.select();
     };
@@ -442,12 +442,6 @@ export function SessionList({
       )}
     </div>
   );
-}
-
-function isMac(): boolean {
-  const platform =
-    typeof navigator === "undefined" ? "" : navigator.platform || "";
-  return /Mac|iPhone|iPad/.test(platform);
 }
 
 function shortcutLabel(): string {

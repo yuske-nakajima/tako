@@ -14,3 +14,21 @@ export function onModEnter(action: () => void) {
     }
   };
 }
+
+export function isMac(): boolean {
+  const platform =
+    typeof navigator === "undefined" ? "" : navigator.platform || "";
+  return /Mac|iPhone|iPad/.test(platform);
+}
+
+/**
+ * ⌘ + 文字（Mac のほかは Ctrl + 文字）か。
+ * macOS の Ctrl と文字の組は、入力欄でカーソルを動かす操作などに使うので、Mac では ⌘ だけを受ける。
+ */
+export function isModKey(event: globalThis.KeyboardEvent, key: string) {
+  if (event.isComposing || event.key.toLowerCase() !== key) return false;
+  if (event.altKey || event.shiftKey) return false;
+  return isMac()
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
+}

@@ -16,6 +16,7 @@ import { rpcCall } from "../shared/rpc-client.js";
 import type { AppTool, Entry } from "../shared/rpc-contract.js";
 import { useT } from "./i18n.js";
 import { useMediaQuery } from "./PluginDock.js";
+import { useConfirming } from "./panes.js";
 import { onServerEvent } from "./server-events.js";
 
 type ToolEntry = Extract<Entry, { kind: "tool" }>;
@@ -200,6 +201,7 @@ function AppView({
   // 画面は確認の答えを待たずに次を呼べるので、出ている確認を順に並べる
   const pending = useRef<Confirmation[]>([]);
   const [confirmations, setConfirmations] = useState<Confirmation[]>([]);
+  useConfirming(confirmations.length > 0);
   // 画面からの呼び出しは、最新の入力と結果を読む
   const latest = useRef({ entry, theme, locale, sessionId });
   latest.current = { entry, theme, locale, sessionId };
