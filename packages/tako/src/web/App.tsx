@@ -376,6 +376,11 @@ function TakoApp() {
     const onKey = (event: KeyboardEvent) => {
       if (event.repeat || !isModKey(event, "b")) return;
       event.preventDefault();
+      const focused = document.activeElement;
+      refocusSidebarButton.current =
+        focused !== null &&
+        (focused === sidebarButton.current ||
+          focused.closest(".sidebar") !== null);
       paneActions.toggleSidebar();
     };
     window.addEventListener("keydown", onKey);

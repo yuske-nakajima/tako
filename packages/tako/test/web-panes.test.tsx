@@ -79,6 +79,22 @@ it("隠した一覧の検索に移ると、左の欄を出す", async () => {
   expect(document.activeElement).toBe(search);
 });
 
+it("キーで隠すときも、消える欄にあった焦点をボタンに移す", async () => {
+  window.history.replaceState(null, "", "/sessions/s1");
+  render(<App />);
+  await screen.findByLabelText("Search sessions");
+  press("k");
+  press("b");
+  expect(document.activeElement).toBe(button("Show sidebar"));
+  press("b");
+  expect(document.activeElement).toBe(button("Hide sidebar"));
+  // 会話の画面にある焦点は動かさない
+  const draft = await screen.findByLabelText(/Message/);
+  draft.focus();
+  press("b");
+  expect(document.activeElement).toBe(draft);
+});
+
 it("プラグインの画面だけにし、元の様子に戻す", async () => {
   openNotes();
   render(<App />);
