@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/yuske-nakajima/tako/compare/tako-v0.9.0...tako-v0.10.0) (2026-12-29)
+
+
+### Features
+
+* 左の欄と会話を隠し、プラグインの画面だけにできるようにする ([#52](https://github.com/yuske-nakajima/tako/issues/52)) ([2afbd9e](https://github.com/yuske-nakajima/tako/commit/2afbd9e11152b7a3dc8b1c99df1038132e6b2713))
+
 ## [0.9.0](https://github.com/yuske-nakajima/tako/compare/tako-v0.8.0...tako-v0.9.0) (2026-12-29)
 
 
