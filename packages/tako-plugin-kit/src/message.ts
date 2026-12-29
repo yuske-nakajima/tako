@@ -53,13 +53,12 @@ export function isTakoMessageResult(
 
 /** プラグインの画面が、鍵ごとに持つ会話の Claude へ送る文。 */
 export const TAKO_CONVERSE = "tako:converse";
+/** tako がプラグインの画面へ返す、文を受け取った知らせ。続けて tako:converse-result を返す。 */
+export const TAKO_CONVERSE_ACCEPTED = "tako:converse-accepted";
 /** tako がプラグインの画面へ返す、送った会話の答え。 */
 export const TAKO_CONVERSE_RESULT = "tako:converse-result";
 /** プラグインの画面が、tako の会話の画面で開くよう頼むセッション。 */
 export const TAKO_OPEN_SESSION = "tako:open-session";
-
-/** 会話を始めて返すまでを待つ時間（ミリ秒）。長い会話を開き直すと、読み込みに時間がかかる。 */
-const CONVERSE_TIMEOUT_MS = 30_000;
 
 /** プラグインが鍵ごとに持つ会話。 */
 export interface TakoConversation {
@@ -67,7 +66,7 @@ export interface TakoConversation {
   key: string;
   /** 会話を始めるときの、Claude が動く場所の絶対パス。始めたあとは使わない。 */
   cwd: string;
-  /** 会話を始めるときの、セッションの一覧に出す名前。200 文字まで。始めたあとは使わない。 */
+  /** 会話を始めるときの、セッションの一覧に出す名前。200 文字で切る。始めたあとは使わない。 */
   title: string;
 }
 
@@ -78,6 +77,12 @@ export interface TakoConverseRequest {
   id: string;
   text: string;
   conversation: TakoConversation;
+}
+
+export interface TakoConverseAccepted {
+  type: typeof TAKO_CONVERSE_ACCEPTED;
+  version: 1;
+  id: string;
 }
 
 export interface TakoConverseResult {
@@ -114,6 +119,19 @@ export function isTakoConverseRequest(
   );
 }
 
+/** 受け取ったメッセージが tako:converse-accepted の形かを確かめる。 */
+export function isTakoConverseAccepted(
+  value: unknown,
+): value is TakoConverseAccepted {
+  if (typeof value !== "object" || value === null) return false;
+  const message = value as Record<string, unknown>;
+  return (
+    message.type === TAKO_CONVERSE_ACCEPTED &&
+    message.version === 1 &&
+    typeof message.id === "string"
+  );
+}
+
 /** 受け取ったメッセージが tako:converse-result の形かを確かめる。 */
 export function isTakoConverseResult(
   value: unknown,
@@ -145,12 +163,12 @@ let nextId = 1;
 
 /**
  * tako:init が届いたオリジンにだけ依頼を送り、同じ識別子の答えを待つ。
+ * tako が受け取ったと知らせたら、答えが届くまで待ち続ける。
  * @returns 答え。tako:init が届いていないか、時間内に答えがなければ null
  */
 function askTako<Result extends { id: string }>(
   request: (id: string) => TakoMessageRequest | TakoConverseRequest,
   isResult: (value: unknown) => value is Result,
-  timeoutMs: number,
 ): Promise<Result | null> {
   const origin = takoOrigin();
   if (origin === null) return Promise.resolve(null);
@@ -163,15 +181,12 @@ function askTako<Result extends { id: string }>(
       resolve(result);
     };
     const onMessage = (event: MessageEvent) => {
-      if (
-        event.source === window.parent &&
-        event.origin === origin &&
-        isResult(event.data) &&
-        event.data.id === id
-      )
-        done(event.data);
+      const { data } = event;
+      if (event.source !== window.parent || event.origin !== origin) return;
+      if (isTakoConverseAccepted(data) && data.id === id) clearTimeout(timer);
+      else if (isResult(data) && data.id === id) done(data);
     };
-    const timer = setTimeout(() => done(null), timeoutMs);
+    const timer = setTimeout(() => done(null), ANSWER_TIMEOUT_MS);
     window.addEventListener("message", onMessage);
     window.parent.postMessage(request(id), origin);
   });
@@ -187,7 +202,6 @@ export async function sendTakoMessage(text: string): Promise<boolean> {
   const result = await askTako(
     (id) => ({ type: TAKO_MESSAGE, version: 1, id, text }),
     isTakoMessageResult,
-    ANSWER_TIMEOUT_MS,
   );
   return result?.sent ?? false;
 }
@@ -211,7 +225,6 @@ export async function sendTakoConversation(
       conversation: { key, cwd, title },
     }),
     isTakoConverseResult,
-    CONVERSE_TIMEOUT_MS,
   );
   return result?.sessionId ?? null;
 }

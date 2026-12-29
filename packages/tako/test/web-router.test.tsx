@@ -7,11 +7,11 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RPC_ERROR } from "../src/shared/rpc-contract.js";
 import { App } from "../src/web/App.js";
 import { installFakeServer } from "../src/web/catalog/fakeServer.js";
-import { appHandlers } from "../src/web/catalog/samples.js";
+import { appHandlers, samplePlugin } from "../src/web/catalog/samples.js";
 import {
   hrefFor,
   keepOnReturn,
@@ -192,6 +192,61 @@ describe("ペインの画面の場所", () => {
     expect(window.location.pathname).toBe("/");
     expect(paneLocation(KEY)).toBe("b");
     expect(screen.queryByRole("tab")).toBeNull();
+  });
+});
+
+describe("画面が頼んだセッションを開く", () => {
+  const ORIGIN = "http://127.0.0.1:62000";
+
+  it("動いているセッションは書きかけの文を残して選び、止まったものは開き直す", async () => {
+    vi.stubGlobal("navigator", {
+      ...window.navigator,
+      language: "en",
+      userActivation: { isActive: true },
+    });
+    const resumed: string[] = [];
+    server.use({
+      ...appHandlers({ executable: "/usr/local/bin/claude", state: {} }),
+      "plugin.list": () => ({
+        plugins: [{ ...samplePlugin(), server: "running", origin: ORIGIN }],
+      }),
+      "session.resume": ({ sessionId }) => {
+        resumed.push(sessionId);
+        return { sessionId };
+      },
+    });
+    window.history.replaceState(null, "", "/sessions/s1");
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /Notes/ }));
+    const draft = (await screen.findByLabelText(
+      /Message/,
+    )) as HTMLTextAreaElement;
+    fireEvent.change(draft, { target: { value: "half written" } });
+    const frame = await waitFor(() => {
+      const found = document.querySelector("iframe");
+      if (!found) throw new Error("no pane");
+      return found;
+    });
+    const open = (sessionId: string) =>
+      act(async () => {
+        frame.focus();
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            data: { type: "tako:open-session", version: 1, sessionId },
+            origin: ORIGIN,
+            source: frame.contentWindow,
+          }),
+        );
+      });
+    await open("s1");
+    expect(draft.isConnected).toBe(true);
+    expect(draft.value).toBe("half written");
+    expect(resumed).toEqual([]);
+
+    await open("s2");
+    await waitFor(() => expect(window.location.pathname).toBe("/sessions/s2"));
+    expect(resumed).toEqual(["s2"]);
+    vi.unstubAllGlobals();
   });
 });
 

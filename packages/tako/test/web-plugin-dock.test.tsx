@@ -475,7 +475,7 @@ describe("プラグインの画面からの文", () => {
     );
     if (options.onOpenSession) return { requests };
     await vi.waitFor(() =>
-      expect(post).toHaveBeenCalledWith(
+      expect(post).toHaveBeenLastCalledWith(
         expect.objectContaining({ type: `${message.type}-result`, id: "1" }),
         ORIGIN,
       ),

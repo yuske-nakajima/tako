@@ -227,6 +227,14 @@ function TakoApp() {
       setResumeError(error instanceof Error ? error.message : String(error));
     }
   };
+  /** 動いているセッションは、書きかけの文とターミナルを残すため、開き直さずに選ぶ。 */
+  const openSession = (sessionId: string) => {
+    const running = lists.open.some(
+      ({ id, status }) => id === sessionId && status !== "stopped",
+    );
+    if (running) select(sessionId);
+    else void resume(sessionId);
+  };
   const [executable, setExecutable] = useState<string | null | undefined>();
   const [terminal, setTerminal] = useState(false);
   // 再開のたびに増やし、同じセッションを選んだままでも読み直させる
@@ -476,7 +484,7 @@ function TakoApp() {
         point={pointing.pending}
         onPointed={pointing.finish}
         onLocate={locate}
-        onOpenSession={resume}
+        onOpenSession={openSession}
       />
     </div>
   );

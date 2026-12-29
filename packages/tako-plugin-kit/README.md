@@ -176,10 +176,11 @@ button.addEventListener("click", async () => {
 });
 ```
 
-`sendTakoConversation()` sends text to a conversation your plugin keeps for each `key`, such as one per note, whichever session is open in tako. tako starts the conversation on the first message, and continues it if it has stopped or been closed.
+`sendTakoConversation()` sends text to a conversation your plugin keeps for each `key`, such as one per note, whichever session is open in tako. tako starts the conversation on the first message, and continues it if it has stopped or been closed. If Claude Code's record of the conversation or its directory is gone, tako starts a new one.
 
-- `cwd` (an absolute path) and `title` (up to 200 characters) are used only when the conversation starts. It starts with the user's default permission mode and appears in the session list
+- `cwd` (an absolute path) and `title` (cut to 200 characters) are used only when the conversation starts. It starts with the user's default permission mode and appears in the session list
 - It returns the session's ID, or `null` when the text was not sent. The other rules are the same as `sendTakoMessage()`
+- When the user removes the plugin, tako forgets which conversations it kept. The sessions stay in the list
 - To show the progress and the reply on your page, declare `events` and pick out the events with that session ID
 - `openTakoSession()` opens a session in tako's main view, for example when Claude waits for the user to allow a tool. It also works only right after the user acts
 

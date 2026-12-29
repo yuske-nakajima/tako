@@ -33,6 +33,8 @@ export type StoredSession = z.infer<typeof storedSessionSchema>;
 /** プラグインが鍵ごとに持つ会話。閉じたセッションも指し、次の文で開き直す。 */
 const storedConversationSchema = z.object({
   plugin: z.string(),
+  /** プラグインの取得元。同じ名前の別のプラグインに、会話を引き継がせない。 */
+  source: z.string(),
   key: z.string(),
   sessionId: z.string(),
 });

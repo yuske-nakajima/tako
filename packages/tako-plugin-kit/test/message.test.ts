@@ -88,6 +88,16 @@ it("鍵ごとの会話へ送り、送ったセッションを返し、tako で�
   receive(answer);
   expect(await sent).toBe("s1");
 
+  // tako が受け取ったあとは、会話を開くのに時間がかかっても、送れなかったことにしない
+  vi.useFakeTimers();
+  const slow = sendTakoConversation("slow", conversation);
+  const [late] = post.mock.calls.at(-1) as unknown as [TakoConverseRequest];
+  receive({ type: "tako:converse-accepted", version: 1, id: late.id });
+  await vi.advanceTimersByTimeAsync(120_000);
+  receive({ ...answer, id: late.id });
+  expect(await slow).toBe("s1");
+  vi.useRealTimers();
+
   openTakoSession("s1");
   const [open, to] = post.mock.calls.at(-1) as unknown as [unknown, string];
   expect(to).toBe(TAKO);

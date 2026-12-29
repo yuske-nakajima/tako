@@ -4,12 +4,14 @@ import {
   isTakoMessageRequest,
   isTakoOpenSessionMessage,
   isTakoPointResultMessage,
+  TAKO_CONVERSE_ACCEPTED,
   TAKO_CONVERSE_RESULT,
   TAKO_LOCATION,
   TAKO_LOCATION_REQUEST,
   TAKO_MESSAGE_RESULT,
   TAKO_POINT,
   TAKO_READY,
+  type TakoConverseAccepted,
   type TakoConverseRequest,
   type TakoConverseResult,
   type TakoLocationMessage,
@@ -378,6 +380,12 @@ export function PluginFrame({
         target?.postMessage(result, origin);
       };
       if (!isOperated()) return answer(null);
+      const accepted: TakoConverseAccepted = {
+        type: TAKO_CONVERSE_ACCEPTED,
+        version: 1,
+        id,
+      };
+      target?.postMessage(accepted, origin);
       const { key, cwd, title } = conversation;
       try {
         const sent = await rpcCall("session.converse", {
