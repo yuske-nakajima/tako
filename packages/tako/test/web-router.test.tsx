@@ -205,8 +205,18 @@ describe("画面が頼んだセッションを開く", () => {
       userActivation: { isActive: true },
     });
     const resumed: string[] = [];
+    let status: "idle" | "stopped" = "idle";
+    const handlers = appHandlers({
+      executable: "/usr/local/bin/claude",
+      state: {},
+    });
     server.use({
-      ...appHandlers({ executable: "/usr/local/bin/claude", state: {} }),
+      ...handlers,
+      "session.list": () => {
+        const lists = handlers["session.list"]?.({});
+        if (!lists) throw new Error("no sample");
+        return { ...lists, open: lists.open.map((s) => ({ ...s, status })) };
+      },
       "plugin.list": () => ({
         plugins: [{ ...samplePlugin(), server: "running", origin: ORIGIN }],
       }),
@@ -243,9 +253,20 @@ describe("画面が頼んだセッションを開く", () => {
     expect(draft.value).toBe("half written");
     expect(resumed).toEqual([]);
 
+    // 止まったセッションを表示しているときも、開き直すだけで画面を作り直さない
+    status = "stopped";
+    await act(async () => {
+      server.emit({ type: "sessions" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await open("s1");
+    await waitFor(() => expect(resumed).toEqual(["s1"]));
+    expect(draft.isConnected).toBe(true);
+    expect(draft.value).toBe("half written");
+
     await open("s2");
     await waitFor(() => expect(window.location.pathname).toBe("/sessions/s2"));
-    expect(resumed).toEqual(["s2"]);
+    expect(resumed).toEqual(["s1", "s2"]);
     vi.unstubAllGlobals();
   });
 });

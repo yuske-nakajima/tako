@@ -2328,6 +2328,21 @@ describe("プラグインの画面", () => {
       expect(await converse("two", { key: "b.md" })).not.toBe(moved);
     });
 
+    it("最初のターンの途中で落ちて名前のない記録も、続きから開く", async () => {
+      const sessionId = await converse("one");
+      sdk.recorded.add(sessionId);
+      sdk.histories.set(sessionId, [
+        {
+          type: "user",
+          uuid: "u1",
+          parent_tool_use_id: null,
+          message: { role: "user", content: "one" },
+        } as AgentHistoryMessage,
+      ]);
+      await restart();
+      expect(await converse("two")).toBe(sessionId);
+    });
+
     it("続きから開くときは、始める場所を確かめない", async () => {
       const sessionId = await converse("one");
       expect(

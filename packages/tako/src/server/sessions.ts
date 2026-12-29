@@ -1209,11 +1209,16 @@ export class SessionManager {
     // claude の起動の失敗は、文を受け取ったあとに届く。続けられないことは、起動の前に確かめる
     if (!session || session.sent) {
       const info = await this.#options.sdk.findSession(sessionId, cwd);
-      if (!info) return null;
-      cwd ??= info.cwd ?? undefined;
+      // 最初のターンの途中で落ちた会話は、名前にできる文がなく、記録が残っていても findSession で見つからない
+      if (!info && !(session && (await this.#recorded(session)))) return null;
+      cwd ??= info?.cwd ?? undefined;
     }
     if (!cwd || !(await isDirectory(cwd))) return null;
     return this.resume(sessionId);
+  }
+
+  async #recorded({ id, cwd }: Session): Promise<boolean> {
+    return (await this.#options.sdk.getSessionMessages(id, cwd)).length > 0;
   }
 
   /** プラグインの会話の対応を、入っているプラグインにそろえる。セッションは残す。 */
