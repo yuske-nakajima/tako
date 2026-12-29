@@ -1,12 +1,19 @@
 import {
+  isTakoConverseRequest,
   isTakoLocateMessage,
   isTakoMessageRequest,
+  isTakoOpenSessionMessage,
   isTakoPointResultMessage,
+  TAKO_CONVERSE_ACCEPTED,
+  TAKO_CONVERSE_RESULT,
   TAKO_LOCATION,
   TAKO_LOCATION_REQUEST,
   TAKO_MESSAGE_RESULT,
   TAKO_POINT,
   TAKO_READY,
+  type TakoConverseAccepted,
+  type TakoConverseRequest,
+  type TakoConverseResult,
   type TakoLocationMessage,
   type TakoMessageResult,
   type TakoPointKind,
@@ -275,6 +282,7 @@ export function PluginFrame({
   point = null,
   onPointed,
   onLocate,
+  onOpenSession,
 }: {
   plugin: string;
   origin: string;
@@ -287,6 +295,8 @@ export function PluginFrame({
   onPointed?: (requestId: string, outcome: PointAnswer) => void;
   /** 画面が自分の場所を変えたとき。URL に書く。 */
   onLocate?: (location: string, replace: boolean) => void;
+  /** 画面が、会話の画面で開くよう頼んだセッション。 */
+  onOpenSession?: (sessionId: string) => void;
 }) {
   const key = viewKey({ plugin, path });
   // 画面が知っている自分の場所。戻る・進むで URL がこれと違うときだけ、画面に伝える
@@ -317,6 +327,17 @@ export function PluginFrame({
     };
     frame.current?.contentWindow?.postMessage(message, origin);
   }, [key, origin]);
+  /**
+   * 利用者がこの画面を操作した直後か。画面が勝手に Claude を動かさないよう、文と移動はこの間だけ受ける。
+   * userActivation は窓の全体の値なので、フォーカスがこの画面にあることも確かめる。
+   */
+  const isOperated = useCallback(
+    () =>
+      !hidden &&
+      document.activeElement === frame.current &&
+      navigator.userActivation?.isActive === true,
+    [hidden],
+  );
   /** 画面の文を、開いているセッションへ利用者の発言として送り、送れたかを答える。 */
   const sendMessage = useCallback(
     async ({ id, text }: { id: string; text: string }) => {
@@ -330,13 +351,7 @@ export function PluginFrame({
         };
         target?.postMessage(result, origin);
       };
-      // 画面が勝手に Claude を動かさないよう、利用者がこの画面を操作した直後だけ受ける。
-      // userActivation は窓の全体の値なので、フォーカスがこの画面にあることも確かめる
-      const isOperated =
-        !hidden &&
-        document.activeElement === frame.current &&
-        navigator.userActivation?.isActive;
-      if (!sessionId || !isOperated) return answer(false);
+      if (!sessionId || !isOperated()) return answer(false);
       try {
         await rpcCall("session.appMessage", {
           sessionId,
@@ -349,7 +364,43 @@ export function PluginFrame({
         answer(false);
       }
     },
-    [origin, plugin, sessionId, hidden],
+    [origin, plugin, sessionId, isOperated],
+  );
+  /** 画面の文を、プラグインが鍵ごとに持つ会話へ送り、送ったセッションを答える。 */
+  const converse = useCallback(
+    async ({ id, text, conversation }: TakoConverseRequest) => {
+      const target = frame.current?.contentWindow;
+      const answer = (sent: string | null) => {
+        const result: TakoConverseResult = {
+          type: TAKO_CONVERSE_RESULT,
+          version: 1,
+          id,
+          sessionId: sent,
+        };
+        target?.postMessage(result, origin);
+      };
+      if (!isOperated()) return answer(null);
+      const accepted: TakoConverseAccepted = {
+        type: TAKO_CONVERSE_ACCEPTED,
+        version: 1,
+        id,
+      };
+      target?.postMessage(accepted, origin);
+      const { key, cwd, title } = conversation;
+      try {
+        const sent = await rpcCall("session.converse", {
+          plugin,
+          key,
+          cwd,
+          title,
+          text,
+        });
+        answer(sent.sessionId);
+      } catch {
+        answer(null);
+      }
+    },
+    [origin, plugin, isOperated],
   );
   useEffect(() => {
     send();
@@ -383,10 +434,24 @@ export function PluginFrame({
       } else if (isTakoPointResultMessage(data))
         waiting.current.get(data.id)?.(data.found);
       else if (isTakoMessageRequest(data)) void sendMessage(data);
+      else if (isTakoConverseRequest(data)) void converse(data);
+      else if (isTakoOpenSessionMessage(data) && isOperated())
+        onOpenSession?.(data.sessionId);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [origin, send, sendStep, sendMessage, sendLocation, onLocate, hidden]);
+  }, [
+    origin,
+    send,
+    sendStep,
+    sendMessage,
+    converse,
+    isOperated,
+    sendLocation,
+    onLocate,
+    onOpenSession,
+    hidden,
+  ]);
   useEffect(() => {
     if (!point || !onPointed) return;
     let cancelled = false;
@@ -521,6 +586,7 @@ export function PluginDock({
   point = null,
   onPointed,
   onLocate,
+  onOpenSession,
 }: {
   plugins: PluginSummary[] | null;
   layout: DockLayout;
@@ -532,6 +598,8 @@ export function PluginDock({
   onPointed?: (requestId: string, outcome: PointAnswer) => void;
   /** 画面が自分の場所を変えたとき。view は画面の鍵。 */
   onLocate?: (view: string, location: string, replace: boolean) => void;
+  /** 画面が、会話の画面で開くよう頼んだセッション。 */
+  onOpenSession?: (sessionId: string) => void;
 }) {
   const t = useT();
   if (layout.open.length === 0) return null;
@@ -639,6 +707,7 @@ export function PluginDock({
                 onLocate={(location, replace) =>
                   onLocate?.(key, location, replace)
                 }
+                onOpenSession={onOpenSession}
               />
             )}
           </div>

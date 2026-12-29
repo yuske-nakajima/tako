@@ -176,6 +176,32 @@ button.addEventListener("click", async () => {
 });
 ```
 
+`sendTakoConversation()` sends text to a conversation your plugin keeps for each `key`, such as one per note, whichever session is open in tako. tako starts the conversation on the first message, and continues it if it has stopped or been closed. If Claude Code's record of the conversation or its directory is gone, tako starts a new one.
+
+- `cwd` (an absolute path) and `title` (cut to 200 characters) are used only when the conversation starts. It starts with the user's default permission mode and appears in the session list
+- It returns the session's ID, or `null` when the text was not sent. The other rules are the same as `sendTakoMessage()`
+- When the user removes the plugin, tako forgets which conversations it kept. The sessions stay in the list
+- To show the progress and the reply on your page, declare `events` and pick out the events with that session ID
+- `openTakoSession()` opens a session in tako's main view, for example when Claude waits for the user to allow a tool. It also works only right after the user acts
+
+```ts
+import {
+  openTakoSession,
+  sendTakoConversation,
+} from "@yuske-nakajima/tako-plugin-kit";
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const sessionId = await sendTakoConversation(input.value, {
+    key: note.path,
+    cwd: note.directory,
+    title: note.title,
+  });
+  if (sessionId === null) showNotSent();
+  else openButton.onclick = () => openTakoSession(sessionId);
+});
+```
+
 A page can open links the user clicks in a new tab.
 
 `setTakoLocation()` writes the page's own location, such as the open note, to the URL of tako. The browser's back and forward buttons then move between the locations, and reloading tako restores the last one. Do not use `history` inside the page: its entries stop working when tako is reloaded.

@@ -179,11 +179,13 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
   const syncSchedulesNow = async (dropped: string[]) => {
     // 読めずに移した設定が残る間は、戻したときに利用者の決めた頻度と場所を失わないよう、予定を消さない
     const keepMissing = await hasBrokenConfig(configFile);
-    await schedules.syncPlugins(plugins.schedules(), {
+    const installed = plugins.schedules();
+    await schedules.syncPlugins(installed, {
       frequency: { kind: "daily", time: "09:00" },
       keepMissing,
       dropped,
     });
+    await sessions.syncConversations(installed, { keepMissing, dropped });
   };
   sessions.setScheduledSessions(() => schedules.scheduledSessions());
   const app = await createApp({

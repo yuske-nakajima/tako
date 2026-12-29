@@ -2232,6 +2232,212 @@ describe("プラグインの画面", () => {
     expect(JSON.stringify(events)).toContain("tako stopped");
   });
 
+  describe("プラグインが鍵ごとに持つ会話", () => {
+    let installed = true;
+    beforeEach(() => {
+      installed = true;
+    });
+    const converse = (
+      text: string,
+      { key = "a.md", plugin = "minimal", source = "A", cwd = directory } = {},
+    ) =>
+      manager.sendToConversation({
+        plugin,
+        source,
+        key,
+        installed: () => installed,
+        place: async () => ({ cwd, title: `Note ${key}` }),
+        text,
+      });
+    /** claude の記録に、会話があることにする。 */
+    const record = (sessionId: string, cwd = directory) => {
+      sdk.recorded.add(sessionId);
+      sdk.sessions.push({ sessionId, summary: "x", lastModified: 1, cwd });
+    };
+    const restart = async () => {
+      await manager.shutdown();
+      manager = await createManager();
+    };
+
+    it("なければ設定のモードと渡した名前で始め、同じ鍵の文は同じ会話に送る", async () => {
+      const created = sdk.nextQuery();
+      // 続けて届いた文で、会話を 2 つ始めない
+      const [first, second] = await Promise.all([
+        converse("one"),
+        converse("two"),
+      ]);
+      const query = await created;
+      expect(second).toBe(first);
+      expect(sdk.queries).toHaveLength(1);
+      expect(query.options).toMatchObject({
+        cwd: directory,
+        permissionMode: null,
+      });
+      expect(await query.nextInput()).toBe(
+        '<tako-app plugin="minimal">\none\n</tako-app>',
+      );
+      expect(await query.nextInput()).toContain("two");
+      expect((await manager.get(first)).summary.title).toBe("Note a.md");
+
+      const others = [
+        await converse("x", { key: "b.md" }),
+        await converse("x", { plugin: "other" }),
+      ];
+      expect(new Set([first, ...others]).size).toBe(3);
+    });
+
+    it("claude の記録の名前を、組み立てた文でなく、渡した名前にする", async () => {
+      const created = sdk.nextQuery();
+      const sessionId = await converse("one");
+      sdk.recorded.add(sessionId);
+      (await created).emit(success);
+      await settle();
+      expect(sdk.renamed.get(sessionId)).toBe("Note a.md");
+    });
+
+    it("tako を起動し直しても、閉じても、同じ会話の続きに送る", async () => {
+      const sessionId = await converse("one");
+      record(sessionId);
+      await restart();
+      const restarted = sdk.nextQuery();
+      expect(await converse("two")).toBe(sessionId);
+      expect((await restarted).options.resume).toBe(sessionId);
+
+      await manager.close(sessionId);
+      const reopened = sdk.nextQuery();
+      expect(await converse("three")).toBe(sessionId);
+      expect(await (await reopened).nextInput()).toContain("three");
+    });
+
+    it("閉じた会話の記録が消えていたら、始め直す", async () => {
+      const sessionId = await converse("one");
+      sdk.recorded.add(sessionId);
+      await manager.close(sessionId);
+      const next = await converse("two");
+      expect(next).not.toBe(sessionId);
+      expect(await converse("three")).toBe(next);
+    });
+
+    it("止まった会話の記録か、始めたディレクトリーが消えていたら、始め直す", async () => {
+      const lost = await converse("one");
+      sdk.recorded.add(lost);
+      await restart();
+      expect(await converse("two")).not.toBe(lost);
+
+      const cwd = path.join(directory, "moved");
+      await mkdir(cwd);
+      const moved = await converse("one", { key: "b.md", cwd });
+      record(moved, cwd);
+      await restart();
+      await rm(cwd, { recursive: true });
+      expect(await converse("two", { key: "b.md" })).not.toBe(moved);
+    });
+
+    it("最初のターンの途中で落ちて名前のない記録も、続きから開く", async () => {
+      const sessionId = await converse("one");
+      sdk.recorded.add(sessionId);
+      sdk.histories.set(sessionId, [
+        {
+          type: "user",
+          uuid: "u1",
+          parent_tool_use_id: null,
+          message: { role: "user", content: "one" },
+        } as AgentHistoryMessage,
+      ]);
+      await restart();
+      expect(await converse("two")).toBe(sessionId);
+    });
+
+    it("記録があるか確かめられないときは失敗し、対応を残す", async () => {
+      const sessionId = await converse("one");
+      sdk.recorded.add(sessionId);
+      await restart();
+      const { hasRecord } = sdk;
+      sdk.hasRecord = async () => {
+        throw new Error("EACCES");
+      };
+      await expect(converse("two")).rejects.toThrow("EACCES");
+      sdk.hasRecord = hasRecord;
+      record(sessionId);
+      expect(await converse("three")).toBe(sessionId);
+    });
+
+    it("始めている間に外したプラグインの対応を残さない", async () => {
+      const sending = converse("one");
+      installed = false;
+      const sessionId = await sending;
+      installed = true;
+      expect(await converse("two")).not.toBe(sessionId);
+    });
+
+    it("始めている間に tako を止めたら、claude を起動せずに失敗する", async () => {
+      const { findExecutable } = sdk;
+      let found = () => {};
+      sdk.findExecutable = async () => {
+        await new Promise<void>((resolve) => {
+          found = resolve;
+        });
+        return findExecutable();
+      };
+      const refused = expect(converse("one")).rejects.toThrow();
+      await settle();
+      await manager.shutdown();
+      found();
+      await refused;
+      expect(sdk.queries).toHaveLength(0);
+    });
+
+    it("続きから開くときは、始める場所を確かめない", async () => {
+      const sessionId = await converse("one");
+      expect(
+        await manager.sendToConversation({
+          plugin: "minimal",
+          source: "A",
+          key: "a.md",
+          text: "two",
+          installed: () => true,
+          place: () => Promise.reject(new Error("gone")),
+        }),
+      ).toBe(sessionId);
+    });
+
+    it("tako を止めている間は、開き直せない会話を新しい会話に置き換えない", async () => {
+      const sessionId = await converse("one");
+      record(sessionId);
+      await restart();
+      const refused = expect(converse("two")).rejects.toThrow();
+      await manager.shutdown();
+      await refused;
+      manager = await createManager();
+      expect(await converse("three")).toBe(sessionId);
+    });
+
+    it("外したプラグインと、取得元の違う同じ名前のプラグインに、会話を引き継がない", async () => {
+      const first = await converse("one");
+      expect(await converse("two", { source: "B" })).not.toBe(first);
+
+      const kept = await converse("one", { key: "b.md" });
+      const installed = [{ name: "minimal", source: "A" }];
+      await manager.syncConversations(installed, { keepMissing: false });
+      expect(await converse("two", { key: "b.md" })).toBe(kept);
+      await manager.syncConversations([], { keepMissing: true });
+      expect(await converse("three", { key: "b.md" })).toBe(kept);
+      await manager.syncConversations([], {
+        keepMissing: true,
+        dropped: ["minimal"],
+      });
+      expect(await converse("four", { key: "b.md" })).not.toBe(kept);
+    });
+
+    it("始められなければ失敗を返し、次の文でまた始める", async () => {
+      const { executable } = sdk;
+      sdk.executable = null;
+      await expect(converse("one")).rejects.toThrow(/not found/);
+      sdk.executable = executable;
+      expect(await converse("two")).toBeTruthy();
+    });
+  });
+
   it("止まったセッションへの画面の操作を断る", async () => {
     const { sessionId, query } = await start("first");
     query.fail(new Error("boom"));

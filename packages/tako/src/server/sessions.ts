@@ -1,6 +1,6 @@
 import { randomUUID, type UUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { rename } from "node:fs/promises";
+import { rename, stat } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { pluginToolOf } from "../shared/plugin-tool.js";
@@ -40,6 +40,7 @@ import { SessionEventTracker } from "./session-events.js";
 import {
   BrokenSessionsError,
   readSessions,
+  type StoredConversation,
   type StoredFile,
   type StoredSession,
   writeSessions,
@@ -246,6 +247,17 @@ export interface SessionManagerOptions {
 
 type ShellEntry = Extract<Entry, { kind: "shell" }>;
 
+interface ConversationTarget {
+  plugin: string;
+  /** プラグインの取得元。 */
+  source: string;
+  key: string;
+  /** プラグインが、いまもこの取得元で入っているか。 */
+  installed: () => boolean;
+  /** 会話を始めるときの場所と名前を、確かめて返す。続きから開くときは呼ばない。 */
+  place: () => Promise<{ cwd: string; title: string }>;
+}
+
 function titleOf(prompt: string): string {
   const line = prompt.trim().split("\n")[0] ?? "";
   return line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT)}…` : line;
@@ -292,8 +304,23 @@ async function readStored(options: SessionManagerOptions): Promise<StoredFile> {
       `${options.storeFile}.broken-${Date.now()}`,
     );
     options.logError(error);
-    return { sessions: [], starred: [] };
+    return { sessions: [], starred: [], conversations: [] };
   }
+}
+
+async function isDirectory(directory: string): Promise<boolean> {
+  try {
+    return (await stat(directory)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function conversationKey({
+  plugin,
+  key,
+}: Pick<StoredConversation, "plugin" | "key">): string {
+  return JSON.stringify([plugin, key]);
 }
 
 function notFound(): CommandError {
@@ -339,6 +366,10 @@ export class SessionManager {
   /** 定期実行の回。予定を消したあとに開き直した回にも、イベントで印を付ける。 */
   readonly #scheduledRuns = new Set<string>();
   #starred = new Set<string>();
+  /** プラグインと鍵ごとの会話。conversationKey で引く。 */
+  readonly #conversations = new Map<string, StoredConversation>();
+  /** 会話ごとに、文を 1 つずつ流す。続けて届いた文で、会話を 2 つ始めない。 */
+  readonly #conversing = new Map<string, Promise<unknown>>();
   /** claude の記録で見つからなかった ★。一覧を読むたびに探し直さない。付け直すと探し直す。 */
   readonly #starMisses = new Set<string>();
   /** ★ の付け外しを 1 つずつ流す。記録を確かめる間に届いた逆の操作を落とさない。 */
@@ -372,6 +403,8 @@ export class SessionManager {
     for (const session of stored.sessions)
       manager.#sessions.set(session.id, manager.#create(session));
     manager.#starred = new Set(stored.starred);
+    for (const conversation of stored.conversations)
+      manager.#conversations.set(conversationKey(conversation), conversation);
     return manager;
   }
 
@@ -403,9 +436,16 @@ export class SessionManager {
       session.stored(),
     );
     const starred = [...this.#starred];
+    const conversations = [...this.#conversations.values()];
     this.#saving = this.#saving
       .catch(() => {})
-      .then(() => writeSessions(this.#options.storeFile, { sessions, starred }))
+      .then(() =>
+        writeSessions(this.#options.storeFile, {
+          sessions,
+          starred,
+          conversations,
+        }),
+      )
       .catch(this.#options.logError);
     return this.#saving;
   }
@@ -753,6 +793,7 @@ export class SessionManager {
     scheduled?: boolean;
   }): Promise<string> {
     const executable = await this.#executable();
+    if (this.#shuttingDown) throw notFound();
     const session = this.#create({
       id: randomUUID(),
       cwd: params.cwd,
@@ -1125,6 +1166,104 @@ export class SessionManager {
       return;
     }
     this.#sendTo(session, text, [], app);
+  }
+
+  /**
+   * プラグインが鍵ごとに持つ会話へ、画面の操作を利用者の発言として送る。
+   * 会話がなければ始め、止まっているか閉じていれば続きから開く。
+   * 記録か、会話を始めたディレクトリーがなくなっていれば始め直す。
+   * @returns 送ったセッションの識別子
+   */
+  sendToConversation(
+    params: ConversationTarget & { text: string },
+  ): Promise<string> {
+    const id = conversationKey(params);
+    const sending = (this.#conversing.get(id) ?? Promise.resolve())
+      .catch(() => {})
+      .then(async () => {
+        const sessionId =
+          (await this.#reopenConversation(id, params.source)) ??
+          (await this.#startConversation(id, params));
+        this.sendFromApp(
+          sessionId,
+          { plugin: params.plugin, tool: null },
+          params.text,
+        );
+        return sessionId;
+      })
+      .finally(() => {
+        if (this.#conversing.get(id) === sending) this.#conversing.delete(id);
+      });
+    this.#conversing.set(id, sending);
+    return sending;
+  }
+
+  /** @returns 続けられる会話がなければ null。続けられるのに開けなければ投げる */
+  async #reopenConversation(
+    id: string,
+    source: string,
+  ): Promise<string | null> {
+    const known = this.#conversations.get(id);
+    if (known?.source !== source) return null;
+    const { sessionId } = known;
+    const session = this.#sessions.get(sessionId);
+    if (session?.query) return sessionId;
+    let cwd = session?.cwd;
+    // claude の起動の失敗は、文を受け取ったあとに届く。続けられないことは、起動の前に確かめる
+    if (!session || session.sent) {
+      const info = await this.#options.sdk.findSession(sessionId, cwd);
+      // 最初のターンの途中で落ちた会話と、一時的に読めない会話は、記録が残っていても findSession で見つからない
+      if (!info && !(await this.#options.sdk.hasRecord(sessionId))) return null;
+      cwd ??= info?.cwd ?? undefined;
+    }
+    if (cwd && !(await isDirectory(cwd))) return null;
+    return this.resume(sessionId);
+  }
+
+  /** プラグインの会話の対応を、入っているプラグインにそろえる。セッションは残す。 */
+  async syncConversations(
+    plugins: readonly { name: string; source: string }[],
+    {
+      keepMissing,
+      dropped = [],
+    }: {
+      /** 一覧にないプラグインの対応を残す。 */
+      keepMissing: boolean;
+      /** 外したプラグイン。keepMissing でも対応を消す。 */
+      dropped?: readonly string[];
+    },
+  ): Promise<void> {
+    const sources = new Map(plugins.map(({ name, source }) => [name, source]));
+    let changed = false;
+    for (const [id, { plugin, source }] of this.#conversations) {
+      const found = sources.get(plugin);
+      const keep =
+        !dropped.includes(plugin) &&
+        (found === undefined ? keepMissing : found === source);
+      if (keep) continue;
+      this.#conversations.delete(id);
+      changed = true;
+    }
+    if (changed) await this.#save();
+  }
+
+  async #startConversation(
+    id: string,
+    { plugin, source, key, installed, place }: ConversationTarget,
+  ): Promise<string> {
+    const { cwd, title } = await place();
+    const sessionId = await this.start({
+      cwd,
+      title,
+      permissionMode: null,
+      settingSources: DEFAULT_SETTING_SOURCES,
+    });
+    // 始めている間に外したプラグインの対応を、syncConversations が消したあとに残さない
+    if (installed())
+      this.#conversations.set(id, { plugin, source, key, sessionId });
+    // claude の記録の名前にもする。最初の文から作られる名前は、プラグインが組み立てた文になる
+    await this.rename(sessionId, title);
+    return sessionId;
   }
 
   #waiting(session: Session): boolean {

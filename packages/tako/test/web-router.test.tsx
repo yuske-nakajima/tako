@@ -7,11 +7,11 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RPC_ERROR } from "../src/shared/rpc-contract.js";
 import { App } from "../src/web/App.js";
 import { installFakeServer } from "../src/web/catalog/fakeServer.js";
-import { appHandlers } from "../src/web/catalog/samples.js";
+import { appHandlers, samplePlugin } from "../src/web/catalog/samples.js";
 import {
   hrefFor,
   keepOnReturn,
@@ -193,6 +193,118 @@ describe("ペインの画面の場所", () => {
     expect(paneLocation(KEY)).toBe("b");
     expect(screen.queryByRole("tab")).toBeNull();
   });
+});
+
+describe("画面が頼んだセッションを開く", () => {
+  const ORIGIN = "http://127.0.0.1:62000";
+
+  it("動いているセッションは書きかけの文を残して選び、止まったものは開き直す", async () => {
+    vi.stubGlobal("navigator", {
+      ...window.navigator,
+      language: "en",
+      userActivation: { isActive: true },
+    });
+    const resumed: string[] = [];
+    let status: "idle" | "stopped" = "idle";
+    const handlers = appHandlers({
+      executable: "/usr/local/bin/claude",
+      state: {},
+    });
+    server.use({
+      ...handlers,
+      "session.list": () => {
+        const lists = handlers["session.list"]?.({});
+        if (!lists) throw new Error("no sample");
+        return { ...lists, open: lists.open.map((s) => ({ ...s, status })) };
+      },
+      "plugin.list": () => ({
+        plugins: [{ ...samplePlugin(), server: "running", origin: ORIGIN }],
+      }),
+      "session.resume": ({ sessionId }) => {
+        resumed.push(sessionId);
+        return { sessionId };
+      },
+    });
+    window.history.replaceState(null, "", "/sessions/s1");
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /Notes/ }));
+    const draft = (await screen.findByLabelText(
+      /Message/,
+    )) as HTMLTextAreaElement;
+    fireEvent.change(draft, { target: { value: "half written" } });
+    const frame = await waitFor(() => {
+      const found = document.querySelector("iframe");
+      if (!found) throw new Error("no pane");
+      return found;
+    });
+    const open = (sessionId: string) =>
+      act(async () => {
+        frame.focus();
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            data: { type: "tako:open-session", version: 1, sessionId },
+            origin: ORIGIN,
+            source: frame.contentWindow,
+          }),
+        );
+      });
+    await open("s1");
+    expect(draft.isConnected).toBe(true);
+    expect(draft.value).toBe("half written");
+    expect(resumed).toEqual([]);
+
+    // 止まったセッションを表示しているときも、開き直すだけで画面を作り直さない
+    status = "stopped";
+    await act(async () => {
+      server.emit({ type: "sessions" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await open("s1");
+    await waitFor(() => expect(resumed).toEqual(["s1"]));
+    expect(draft.isConnected).toBe(true);
+    expect(draft.value).toBe("half written");
+
+    await open("s2");
+    await waitFor(() => expect(window.location.pathname).toBe("/sessions/s2"));
+    expect(resumed).toEqual(["s1", "s2"]);
+    vi.unstubAllGlobals();
+  });
+});
+
+it("tako で開いていないと出したセッションが開き直されたら、会話を出す", async () => {
+  const handlers = appHandlers({
+    executable: "/usr/local/bin/claude",
+    state: {},
+  });
+  let opened = false;
+  server.use({
+    ...handlers,
+    "session.get": (params) => {
+      const snapshot = handlers["session.get"]?.(params);
+      if (!opened || !snapshot)
+        throw Object.assign(new Error("Session not found"), {
+          code: RPC_ERROR.notFound,
+        });
+      return snapshot;
+    },
+  });
+  window.history.replaceState(null, "", "/sessions/s1");
+  render(<App />);
+  await screen.findByRole("button", { name: /Reopen|Resume|Continue/ });
+  expect(screen.queryByLabelText(/Message/)).toBeNull();
+  opened = true;
+  act(() =>
+    server.emit({
+      type: "session",
+      sessionId: "s1",
+      seq: 1,
+      entries: [],
+      state: null,
+      reset: true,
+      earlier: null,
+    }),
+  );
+  expect(await screen.findByLabelText(/Message/)).toBeDefined();
 });
 
 describe("URL で動く画面", () => {

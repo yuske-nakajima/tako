@@ -671,6 +671,14 @@ export class PluginManager {
     );
   }
 
+  /**
+   * 入っているプラグインの取得元。別の作者の同じ名前のプラグインを見分けるのに使う。
+   * 新しい版を確かめている間は、schedules() と同じく前の版のもの。
+   */
+  origin(name: string): string | null {
+    return this.schedules().find((item) => item.name === name)?.source ?? null;
+  }
+
   /** 入っているプラグインの、宣言の定期実行。新しい版を確かめている間は、前の版のもの。 */
   schedules(): PluginSchedules[] {
     return [...this.#plugins.values()].map((current) => {

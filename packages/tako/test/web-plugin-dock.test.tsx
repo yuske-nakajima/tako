@@ -420,6 +420,10 @@ describe("プラグインの画面からの文", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   async function sendFrom(options: {
+    /** 送る文。省くと、開いているセッションへの文。 */
+    message?: { type: string } & Record<string, unknown>;
+    result?: unknown;
+    onOpenSession?: (sessionId: string) => void;
     sessionId: string | null;
     active: boolean;
     focused?: boolean;
@@ -436,7 +440,7 @@ describe("プラグインの画面からの文", () => {
           id: request.id,
           ...(options.status === "error"
             ? { error: { code: -32000, message: "stopped" } }
-            : { result: { ok: true } }),
+            : { result: options.result ?? { ok: true } }),
         }),
         { headers: { "content-type": "application/json" } },
       );
@@ -453,6 +457,7 @@ describe("プラグインの画面からの文", () => {
         title="List"
         sessionId={options.sessionId}
         hidden={options.hidden ?? false}
+        onOpenSession={options.onOpenSession}
       />,
     );
     const frame = document.querySelector("iframe");
@@ -460,21 +465,26 @@ describe("プラグインの画面からの文", () => {
     const child = frame?.contentWindow;
     if (!child) throw new Error("iframe がありません");
     const post = vi.spyOn(child, "postMessage");
+    const message = options.message ?? { type: "tako:message", text: "hi" };
     window.dispatchEvent(
       new MessageEvent("message", {
-        data: { type: "tako:message", version: 1, id: "1", text: "hi" },
+        data: { version: 1, id: "1", ...message },
         origin: ORIGIN,
         source: child,
       }),
     );
+    if (options.onOpenSession) return { requests };
     await vi.waitFor(() =>
-      expect(post).toHaveBeenCalledWith(
-        expect.objectContaining({ type: "tako:message-result", id: "1" }),
+      expect(post).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: `${message.type}-result`, id: "1" }),
         ORIGIN,
       ),
     );
-    const [answer] = post.mock.calls.at(-1) as unknown as [{ sent: boolean }];
-    return { sent: answer.sent, requests };
+    const [answer] = post.mock.calls.at(-1) as unknown as [
+      { sent?: boolean; sessionId?: string | null },
+    ];
+    const { sent, sessionId } = answer;
+    return sent === undefined ? { sessionId, requests } : { sent, requests };
   }
 
   it("利用者が操作した直後の文を、開いているセッションへ送る", async () => {
@@ -510,6 +520,66 @@ describe("プラグインの画面からの文", () => {
     expect(
       await sendFrom({ sessionId: "s1", active: true, hidden: true }),
     ).toEqual(unsent);
+  });
+
+  const CONVERSE = {
+    type: "tako:converse",
+    text: "hi",
+    conversation: { key: "a.md", cwd: "/work", title: "A" },
+  };
+
+  it("鍵ごとの会話への文は、セッションを開いていなくても送り、送った先を答える", async () => {
+    expect(
+      await sendFrom({
+        message: CONVERSE,
+        result: { sessionId: "s9" },
+        sessionId: null,
+        active: true,
+      }),
+    ).toEqual({
+      sessionId: "s9",
+      requests: [
+        {
+          method: "session.converse",
+          params: {
+            plugin: "notes",
+            key: "a.md",
+            cwd: "/work",
+            title: "A",
+            text: "hi",
+          },
+        },
+      ],
+    });
+  });
+
+  it("鍵ごとの会話への文も、操作のないときは送らず、断られたら送れなかったと答える", async () => {
+    expect(
+      await sendFrom({ message: CONVERSE, sessionId: "s1", active: false }),
+    ).toEqual({ sessionId: null, requests: [] });
+    cleanup();
+    expect(
+      await sendFrom({
+        message: CONVERSE,
+        sessionId: "s1",
+        active: true,
+        status: "error",
+      }),
+    ).toMatchObject({ sessionId: null });
+  });
+
+  it("利用者が操作した直後だけ、画面が頼んだセッションを開く", async () => {
+    const onOpenSession = vi.fn();
+    const open = {
+      message: { type: "tako:open-session", sessionId: "s9" },
+      sessionId: null,
+      onOpenSession,
+    };
+    await sendFrom({ ...open, active: false });
+    expect(onOpenSession).not.toHaveBeenCalled();
+    cleanup();
+    await sendFrom({ ...open, active: true });
+    expect(onOpenSession.mock.calls).toEqual([["s9"]]);
   });
 
   it("セッションが断ったら、送れなかったと答える", async () => {

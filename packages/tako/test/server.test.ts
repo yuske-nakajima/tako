@@ -828,6 +828,46 @@ describe("プラグインの操作", () => {
     ).toEqual({ ok: true });
   });
 
+  it("入っているプラグインだけが鍵ごとの会話に送れて、始めるときだけ場所と名前を確かめる", async () => {
+    const converse = (cwd: string, title: string) =>
+      rpcCall(
+        "session.converse",
+        { plugin: "minimal", key: "a.md", cwd, title, text: "hi" },
+        { endpoint: endpoint() },
+      );
+    await expect(converse(directory, "A")).rejects.toMatchObject({
+      code: RPC_ERROR.notFound,
+    });
+    const {
+      path: source,
+      enabledSchedules,
+      ...approved
+    } = await rpcCall(
+      "plugin.inspect",
+      { path: fixture },
+      { endpoint: endpoint() },
+    );
+    expect(enabledSchedules).toEqual([]);
+    await rpcCall(
+      "plugin.link",
+      { path: source, approved },
+      { endpoint: endpoint() },
+    );
+    for (const [cwd, title] of [
+      ["relative", "A"],
+      [path.join(directory, "absent"), "A"],
+      [directory, " "],
+    ] as const)
+      await expect(converse(cwd, title)).rejects.toMatchObject({
+        code: RPC_ERROR.invalidParams,
+      });
+    const { sessionId } = await converse(directory, "あ".repeat(300));
+    expect((await sessions.get(sessionId)).summary.title).toBe(
+      "あ".repeat(200),
+    );
+    expect(await converse("gone", "")).toEqual({ sessionId });
+  });
+
   it("宣言と違う確認、ないプラグイン、相対パスを断る", async () => {
     await expect(
       rpcCall(

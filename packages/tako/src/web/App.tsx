@@ -217,15 +217,24 @@ function TakoApp() {
     [navigate],
   );
   const [resumeError, setResumeError] = useState<string | null>(null);
-  const resume = async (sessionId: string) => {
+  const resume = async (
+    sessionId: string,
+    { keepPane = false }: { keepPane?: boolean } = {},
+  ) => {
     try {
       await rpcCall("session.resume", { sessionId });
       setResumeError(null);
       select(sessionId);
-      setResumed((count) => count + 1);
+      if (!keepPane) setResumed((count) => count + 1);
     } catch (error) {
       setResumeError(error instanceof Error ? error.message : String(error));
     }
+  };
+  /** 一覧にあるセッションは、会話の画面を作り直さずに開き、書きかけの文とターミナルを残す。 */
+  const openSession = (sessionId: string) => {
+    const open = lists.open.find(({ id }) => id === sessionId);
+    if (open && open.status !== "stopped") select(sessionId);
+    else void resume(sessionId, { keepPane: open !== undefined });
   };
   const [executable, setExecutable] = useState<string | null | undefined>();
   const [terminal, setTerminal] = useState(false);
@@ -476,6 +485,7 @@ function TakoApp() {
         point={pointing.pending}
         onPointed={pointing.finish}
         onLocate={locate}
+        onOpenSession={openSession}
       />
     </div>
   );

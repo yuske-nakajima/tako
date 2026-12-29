@@ -67,6 +67,9 @@ function isRpcMethod(method: string): method is RpcMethod {
   return Object.hasOwn(rpcMethods, method);
 }
 
+/** プラグインの会話の名前の長さ。文書の題名は長いことがあるので、断らずに切る。 */
+const CONVERSATION_TITLE_LIMIT = 200;
+
 /** セッションを動かすディレクトリーは、絶対パスで、存在するディレクトリーに限る。 */
 async function requireDirectory(cwd: string): Promise<string> {
   if (!path.isAbsolute(cwd))
@@ -75,6 +78,13 @@ async function requireDirectory(cwd: string): Promise<string> {
     if ((await stat(cwd)).isDirectory()) return path.resolve(cwd);
   } catch {}
   throw new CommandError(RPC_ERROR.invalidParams, "cwd is not a directory");
+}
+
+function requireTitle(title: string): string {
+  const characters = [...title.trim()];
+  if (characters.length === 0)
+    throw new CommandError(RPC_ERROR.invalidParams, "title is empty");
+  return characters.slice(0, CONVERSATION_TITLE_LIMIT).join("");
 }
 
 /** すべての操作を、入力の検証を含めて受け持つ。通信の方式には依存しない。 */
@@ -296,6 +306,23 @@ export function createCommands(context: CommandContext): Commands {
     "session.appMessage": ({ sessionId, plugin, tool, text }) => {
       sessions.sendFromApp(sessionId, { plugin, tool }, text);
       return { ok: true };
+    },
+    "session.converse": async ({ plugin, key, cwd, title, text }) => {
+      const source = plugins.origin(plugin);
+      if (source === null)
+        throw new CommandError(RPC_ERROR.notFound, "Plugin not found");
+      const sessionId = await sessions.sendToConversation({
+        plugin,
+        source,
+        key,
+        text,
+        installed: () => plugins.origin(plugin) === source,
+        place: async () => ({
+          cwd: await requireDirectory(cwd),
+          title: requireTitle(title),
+        }),
+      });
+      return { sessionId };
     },
     "plugin.pointed": ({ requestId, connectionId, result, reason }) => {
       context.pointing.answer(requestId, connectionId, { result, reason });

@@ -1,5 +1,6 @@
 import type { UUID } from "node:crypto";
-import { access, constants } from "node:fs/promises";
+import { access, constants, readdir } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import type { SessionStoreEntry } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
@@ -99,6 +100,34 @@ const POINT_DESCRIPTION = [
   "The result says whether the target was shown, was not found, or the view could not be shown.",
 ].join(" ");
 
+function isMissing(error: unknown): boolean {
+  const { code } = error as NodeJS.ErrnoException;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+export async function hasRecord(
+  sessionId: string,
+  configDirectory = process.env.CLAUDE_CONFIG_DIR ??
+    path.join(os.homedir(), ".claude"),
+): Promise<boolean> {
+  const root = path.join(configDirectory, "projects");
+  let projects: string[];
+  try {
+    projects = await readdir(root);
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw error;
+  }
+  for (const project of projects)
+    try {
+      await access(path.join(root, project, `${sessionId}.jsonl`));
+      return true;
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+    }
+  return false;
+}
+
 export interface AgentAccount {
   email: string | null;
   organization: string | null;
@@ -147,6 +176,11 @@ export interface AgentSdk {
   /** 新しい順に、limit 件まで。 */
   listSessions(limit: number): Promise<AgentSessionInfo[]>;
   /** 一覧の件数の上限によらず、id で探す。cwd を渡すと、getSessionMessages と同じ場所だけを探す。 */
+  /**
+   * claude の記録のファイルがあるか。findSession は、名前にできる文がない記録も、読めない記録も null にする。
+   * あるかを確かめられなければ投げる。
+   */
+  hasRecord(sessionId: string): Promise<boolean>;
   findSession(
     sessionId: string,
     cwd?: string,
@@ -532,6 +566,7 @@ export function createAgentSdk(): AgentSdk {
         cwd: session.cwd ?? null,
       }));
     },
+    hasRecord,
     async findSession(sessionId, cwd) {
       const session = await (await load()).getSessionInfo(
         sessionId,
