@@ -156,6 +156,34 @@ it("隠した会話が確認を待つと、戻すボタンで示す", async () =
   expect(restore.dataset.alert).toBe("true");
 });
 
+it("隠した会話の返答が終わると、一覧に印を付け、戻すと外す", async () => {
+  openNotes();
+  const handlers = appHandlers({
+    executable: "/usr/local/bin/claude",
+    state: {},
+  });
+  let status: "running" | "idle" = "running";
+  server.use({
+    ...handlers,
+    "session.list": () => {
+      const lists = handlers["session.list"]?.({});
+      if (!lists) throw new Error("no sample");
+      return { ...lists, open: lists.open.map((s) => ({ ...s, status })) };
+    },
+  });
+  window.history.replaceState(null, "", "/sessions/s1");
+  render(<App />);
+  const marks = (activity: string) =>
+    sidebar().querySelectorAll(`[data-activity="${activity}"]`).length;
+  await waitFor(() => expect(marks("working")).toBeGreaterThan(0));
+  fireEvent.click(button("Show only the plugin pane"));
+  status = "idle";
+  act(() => server.emit({ type: "sessions" }));
+  await waitFor(() => expect(marks("done")).toBeGreaterThan(0));
+  fireEvent.click(button("Show the conversation again"));
+  await waitFor(() => expect(marks("done")).toBe(0));
+});
+
 it("会話の中の画面が確認を求めたときも、戻すボタンで示す", () => {
   const report = vi.fn();
   function Confirming({ confirming }: { confirming: boolean }) {

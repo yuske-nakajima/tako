@@ -226,7 +226,6 @@ function TakoApp() {
     [rememberClosed],
   );
   const selected = route.view === "session" ? route.sessionId : null;
-  const unread = useUnread(lists.open, selected);
   const select = useCallback(
     (sessionId: string | null) =>
       navigate(sessionId ? { view: "session", sessionId } : { view: "none" }),
@@ -324,6 +323,8 @@ function TakoApp() {
   const windowWidth = useWindowWidth();
   const sidebarHidden = hiddenPanes.sidebar;
   const expanded = hiddenPanes.main && docked;
+  // 隠した会話は読まれていないので、終わったら一覧に印を付ける
+  const unread = useUnread(lists.open, expanded ? null : selected);
   // 広げたペインをすべて閉じたら、会話の画面を戻す
   useEffect(() => {
     if (!docked) paneActions.restore();
