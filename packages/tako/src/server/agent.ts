@@ -407,17 +407,27 @@ export const TAKO_SESSION_ENV = "TAKO_SESSION_ID";
 
 /** 一覧の中で、設定に任せることを表す値。tako は、モデルを渡さないことで表す。 */
 const DEFAULT_MODEL = "default";
+/** エージェントの定義で、会話のモデルに任せることを表す値。 */
+const INHERITED_MODEL = "inherit";
+
+type ResolveSettings = Pick<
+  typeof import("@anthropic-ai/claude-agent-sdk"),
+  "resolveSettings"
+>;
 
 /**
  * 利用者の設定が決めるモデル。決めていなければ undefined。
  * claude は起動のときだけこの順で選び、動いている間に既定へ戻すと、設定を見ずにアカウントの既定にする。
+ * @param agentModel 設定のエージェントが持つモデルを、エージェントの名前から読む
  */
 async function settingsModel(
-  sdk: Pick<typeof import("@anthropic-ai/claude-agent-sdk"), "resolveSettings">,
+  sdk: ResolveSettings,
   { cwd, settingSources }: Pick<AgentQueryOptions, "cwd" | "settingSources">,
+  agentModel: (name: string) => Promise<string | undefined>,
 ): Promise<string | undefined> {
   const { effective } = await sdk.resolveSettings({ cwd, settingSources });
   const model =
+    (effective.agent && (await agentModel(effective.agent))) ||
     effective.env?.ANTHROPIC_MODEL ||
     process.env.ANTHROPIC_MODEL ||
     effective.model;
@@ -429,11 +439,13 @@ async function settingsModel(
  * 設定になければ記録に残ったモデルで動くので、そのときだけ既定を渡す。
  */
 async function resumeModel(
-  sdk: Parameters<typeof settingsModel>[0],
-  options: Parameters<typeof settingsModel>[1],
+  sdk: ResolveSettings,
+  options: Pick<AgentQueryOptions, "cwd" | "settingSources">,
 ): Promise<string | undefined> {
   try {
-    return (await settingsModel(sdk, options)) ? undefined : DEFAULT_MODEL;
+    // 起動の前にはエージェントのモデルを読めないので、エージェントがあれば claude に任せる
+    const model = await settingsModel(sdk, options, async (name) => name);
+    return model ? undefined : DEFAULT_MODEL;
   } catch {
     // 設定を読めなくても、再開はできる
     return undefined;
@@ -593,8 +605,13 @@ export function createAgentSdk(): AgentSdk {
         },
         async setModel(model) {
           const query = await pending;
+          const agentModel = async (name: string) => {
+            const agents = await query.supportedAgents();
+            const found = agents.find((agent) => agent.name === name)?.model;
+            return found === INHERITED_MODEL ? undefined : found;
+          };
           await query.setModel(
-            model ?? (await settingsModel(await sdk, options)),
+            model ?? (await settingsModel(await sdk, options, agentModel)),
           );
         },
         async stopTask(taskId) {

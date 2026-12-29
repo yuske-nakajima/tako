@@ -110,7 +110,7 @@ class Session {
   /** claude が知らせた、tako が選べないモード。 */
   unsupportedMode: string | null = null;
   /** モデルの変更を 1 つずつ流す。続けて変えたとき、最後の選択で終わらせる。 */
-  changingModel: Promise<void> = Promise.resolve();
+  changingModel: Promise<void> | null = null;
   /** init が知らせた、使うモデルと Claude Code の版。 */
   runtime: { model: string | null; version: string | null } = {
     model: null,
@@ -560,7 +560,7 @@ export class SessionManager {
     session.addedPlugins = [];
     session.launchErrors = [];
     session.addErrors = [];
-    const query = this.#options.sdk.query(inbox, {
+    const query = this.#options.sdk.query(this.#input(session, inbox), {
       cwd: session.cwd,
       permissionMode: session.permissionMode,
       model: session.model,
@@ -1425,15 +1425,43 @@ export class SessionManager {
 
   async setModel(sessionId: string, model: string | null): Promise<void> {
     const target = this.#get(sessionId);
-    const change = target.changingModel.then(async () => {
-      const { session, query } = this.#live(sessionId);
-      await query.setModel(model);
-      session.model = model;
-      this.#emit(session, [], { state: true });
-      await this.#save();
-    });
-    target.changingModel = change.catch(() => {});
+    const change = (target.changingModel ?? Promise.resolve()).then(
+      async () => {
+        const { session, query } = this.#live(sessionId);
+        await query.setModel(model);
+        session.model = model;
+        this.#emit(session, [], { state: true });
+        await this.#save();
+      },
+    );
+    const settled = change
+      .catch(() => {})
+      .then(() => {
+        if (target.changingModel === settled) target.changingModel = null;
+      });
+    target.changingModel = settled;
     await change;
+  }
+
+  /** 途中のモデルの変更を待つ。claude が答えないときは、待ち続けない。 */
+  async #modelSettled(session: Session): Promise<void> {
+    if (session.changingModel)
+      await settleWithin(
+        session.changingModel,
+        undefined,
+        this.#options.queryTimeoutMs,
+      );
+  }
+
+  /** 発言を claude に渡す。モデルを変えた直後の発言は、変え終えてから渡す。 */
+  async *#input(
+    session: Session,
+    inbox: Inbox<AgentUserMessage>,
+  ): AsyncGenerator<AgentUserMessage> {
+    for await (const message of inbox) {
+      await this.#modelSettled(session);
+      yield message;
+    }
   }
 
   /** 選べるモデル。読めなければ前に読めた一覧か null を返し、次に呼ばれたときに読み直す。 */
@@ -1487,6 +1515,7 @@ export class SessionManager {
 
   async fork(sessionId: string, messageId: string): Promise<string> {
     const source = this.#get(sessionId);
+    await this.#modelSettled(source);
     const forkId = await this.#options.sdk.forkSession(
       source.id,
       source.cwd,
@@ -1564,6 +1593,7 @@ export class SessionManager {
 
   async close(sessionId: string): Promise<void> {
     const session = this.#get(sessionId);
+    if (session.changingModel) await this.#modelSettled(session);
     // 閉じると書き直す機会がないので、書けていない名前をここで書く
     if (session.titlePending && session.sent) await this.#syncTitle(session);
     const snapshot = this.#snapshot(session);

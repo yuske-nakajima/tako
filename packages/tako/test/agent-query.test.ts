@@ -8,7 +8,11 @@ const { sdkClose, sdkSetModel, resolveSettings } = vi.hoisted(() => ({
       cwd: string;
       settingSources: string[];
     }): Promise<{
-      effective: { model?: string; env?: Record<string, string> };
+      effective: {
+        model?: string;
+        agent?: string;
+        env?: Record<string, string>;
+      };
     }> => ({ effective: {} }),
   ),
 }));
@@ -18,6 +22,10 @@ const sdkQuery = vi.hoisted(() =>
     interrupt: async () => {},
     close: sdkClose,
     setModel: sdkSetModel,
+    supportedAgents: async () => [
+      { name: "reviewer", description: "", model: "haiku" },
+      { name: "writer", description: "" },
+    ],
     supportedModels: async () => [
       { value: "default", displayName: "Default", description: "" },
       { value: "sonnet", displayName: "Sonnet", description: "Efficient" },
@@ -187,6 +195,25 @@ describe("createAgentSdk", () => {
     });
     await query.setModel(null);
     expect(sdkSetModel).toHaveBeenLastCalledWith("opus");
+  });
+
+  it("設定のエージェントがモデルを持てば、設定のモデルや環境変数より優先する", async () => {
+    vi.stubEnv("ANTHROPIC_MODEL", "sonnet");
+    resolveSettings.mockResolvedValue({
+      effective: { agent: "reviewer", model: "opus" },
+    });
+    const query = open(null, "sonnet");
+    await query.setModel(null);
+    expect(sdkSetModel).toHaveBeenLastCalledWith("haiku");
+    resolveSettings.mockResolvedValue({ effective: { agent: "writer" } });
+    await query.setModel(null);
+    expect(sdkSetModel).toHaveBeenLastCalledWith("sonnet");
+    vi.stubEnv("ANTHROPIC_MODEL", "");
+    sdkQuery.mockClear();
+    // 再開では claude がエージェントのモデルを選ぶ
+    expect(Object.hasOwn(await optionsFor(null, null, "s1"), "model")).toBe(
+      false,
+    );
   });
 
   it("質問の選択肢に見本を付けてもらう", async () => {

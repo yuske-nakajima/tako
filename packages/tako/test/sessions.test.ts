@@ -1486,6 +1486,42 @@ describe("モデル", () => {
     expect((await manager.get(sessionId)).state.model).toBe("sonnet");
   });
 
+  it("変えた直後の発言、枝分かれ、閉じる操作は、モデルの変更が済んでから行う", async () => {
+    const { sessionId, query } = await startWith(null);
+    const before = query.received.length;
+    const applied: string[] = [];
+    const slowly = (target: typeof query) => {
+      target.setModel = async (model) => {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        applied.push(`model ${model} after ${target.received.length - before}`);
+      };
+    };
+    slowly(query);
+    const first = manager.setModel(sessionId, "opus");
+    const second = manager.setModel(sessionId, "sonnet");
+    manager.send(sessionId, "変えたあとの発言");
+    await Promise.all([first, second]);
+    await settle();
+    expect(applied).toEqual(["model opus after 0", "model sonnet after 0"]);
+    expect(query.received.at(-1)).toBe("変えたあとの発言");
+
+    const third = manager.setModel(sessionId, "haiku");
+    const forked = sdk.nextQuery();
+    await manager.fork(sessionId, "a1");
+    expect((await forked).options.model).toBe("haiku");
+    await third;
+
+    sdk.sessions = [
+      { sessionId, summary: "Closed", lastModified: 1, cwd: directory },
+    ];
+    const last = manager.setModel(sessionId, "opus");
+    await manager.close(sessionId);
+    await last;
+    const resumed = sdk.nextQuery();
+    await manager.resume(sessionId);
+    expect((await resumed).options.model).toBe("opus");
+  });
+
   it("閉じた会話を開き直しても、選んだモデルで動かす", async () => {
     const { sessionId } = await startWith("sonnet");
     sdk.sessions = [
