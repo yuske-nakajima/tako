@@ -58,6 +58,7 @@ import { SidebarResizer, useSidebarWidth } from "./SidebarResizer.js";
 import { TakoMark } from "./TakoMark.js";
 import { usePointing } from "./usePointing.js";
 import { type ServerStatus, useServerStatus } from "./useServerStatus.js";
+import { useSessionPlace } from "./useSessionPlace.js";
 import { useSessionLists } from "./useSessions.js";
 
 function statusText(status: ServerStatus, t: Translate): string {
@@ -229,9 +230,11 @@ function TakoApp() {
     [rememberClosed],
   );
   const selected = route.view === "session" ? route.sessionId : null;
-  const selectedCwd =
-    [...lists.open, ...lists.past, ...recent].find(({ id }) => id === selected)
-      ?.cwd ?? null;
+  const selectedCwd = useSessionPlace(
+    selected,
+    [...lists.open, ...recent, ...lists.past],
+    connection,
+  );
   const select = useCallback(
     (sessionId: string | null) =>
       navigate(sessionId ? { view: "session", sessionId } : { view: "none" }),

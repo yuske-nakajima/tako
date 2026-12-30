@@ -573,6 +573,9 @@ describe("セッションの操作とイベント", () => {
     expect(
       (await rpcCall("session.commands", { sessionId }, { endpoint })).commands,
     ).toHaveLength(1);
+    expect(await rpcCall("session.place", { sessionId }, { endpoint })).toEqual(
+      { cwd: directory },
+    );
     await rpcCall("session.star", { sessionId, starred: true }, { endpoint });
     expect((await rpcCall("session.list", {}, { endpoint })).starred).toEqual([
       sessionId,

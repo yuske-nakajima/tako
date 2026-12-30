@@ -35,15 +35,15 @@ describe("tako:init", () => {
     expect(message).toMatchObject({ sessionId: "s1", sessionCwd: "/srv/app" });
   });
 
-  it("セッションの場所を渡さない tako のものも受ける", () => {
+  it("セッションの場所を省いたものも受ける", () => {
     const message = takoInitMessage({
       theme: "light",
       reducedMotion: false,
       sessionId: "s1",
     });
-    expect(message.sessionCwd).toBe(null);
-    const { sessionCwd: _, ...without } = message;
-    expect(isTakoInitMessage(without)).toBe(true);
+    // 場所がないことを表す null と区別する
+    expect("sessionCwd" in message).toBe(false);
+    expect(isTakoInitMessage(message)).toBe(true);
   });
 
   it("動きを減らす設定では、時間の変数を 0 にする", () => {

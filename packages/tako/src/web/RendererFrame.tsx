@@ -90,12 +90,10 @@ export function RendererFrame({
   entry,
   target,
   sessionId,
-  sessionCwd,
 }: {
   entry: Extract<Entry, { kind: "tool" | "shell" }>;
   target: RendererTarget;
   sessionId: string;
-  sessionCwd: string;
 }) {
   const t = useT();
   const frame = useRef<HTMLIFrameElement>(null);
@@ -109,11 +107,11 @@ export function RendererFrame({
     const view = frame.current?.contentWindow;
     if (!view) return;
     view.postMessage(
-      takoInitMessage({ theme, reducedMotion, sessionId, sessionCwd }),
+      takoInitMessage({ theme, reducedMotion, sessionId }),
       origin,
     );
     view.postMessage(message, origin);
-  }, [origin, theme, reducedMotion, sessionId, sessionCwd, message]);
+  }, [origin, theme, reducedMotion, sessionId, message]);
   useEffect(() => {
     send();
   }, [send]);

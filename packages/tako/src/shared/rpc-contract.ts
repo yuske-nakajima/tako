@@ -575,6 +575,11 @@ export const rpcMethods = {
       starred: z.array(z.string()),
     }),
   },
+  /** セッションの作業ディレクトリー。開いていないものは claude の記録から引き、わからなければ null。 */
+  "session.place": {
+    params: sessionIdParams,
+    result: z.object({ cwd: z.string().nullable() }),
+  },
   "session.star": {
     params: z.strictObject({
       sessionId: z.string().min(1),

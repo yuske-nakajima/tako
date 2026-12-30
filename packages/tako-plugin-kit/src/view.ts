@@ -22,7 +22,7 @@ export interface TakoInitMessage {
   variables: Record<string, string>;
   /** tako の画面で開いているセッション。開いていなければ null。 */
   sessionId: string | null;
-  /** そのセッションの作業ディレクトリー。わからなければ null。渡さない版の tako では undefined。 */
+  /** そのセッションの作業ディレクトリー。わからなければ null。tako が調べている間と、渡さないときは undefined。 */
   sessionCwd?: string | null;
 }
 
@@ -72,7 +72,9 @@ export function takoInitMessage(options: {
     reducedMotion: options.reducedMotion,
     variables,
     sessionId: options.sessionId,
-    sessionCwd: options.sessionCwd ?? null,
+    ...(options.sessionCwd !== undefined && {
+      sessionCwd: options.sessionCwd,
+    }),
   };
 }
 

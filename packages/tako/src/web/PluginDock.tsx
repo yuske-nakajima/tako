@@ -298,7 +298,7 @@ export function PluginFrame({
   path,
   title,
   sessionId,
-  sessionCwd = null,
+  sessionCwd,
   hidden,
   point = null,
   onPointed,
@@ -310,8 +310,8 @@ export function PluginFrame({
   path: string;
   title: string;
   sessionId: string | null;
-  /** 開いているセッションの作業ディレクトリー。わからなければ null。 */
-  sessionCwd?: string | null;
+  /** 開いているセッションの作業ディレクトリー。わからなければ null、調べている間は undefined。 */
+  sessionCwd?: string | null | undefined;
   hidden: boolean;
   /** この画面に渡す指し示しの依頼。 */
   point?: PendingPoint | null;
@@ -605,7 +605,7 @@ export function PluginDock({
   layout,
   actions,
   sessionId,
-  sessionCwd = null,
+  sessionCwd,
   space,
   expanded = false,
   before,
@@ -619,7 +619,7 @@ export function PluginDock({
   layout: DockLayout;
   actions: DockActions;
   sessionId: string | null;
-  sessionCwd?: string | null;
+  sessionCwd?: string | null | undefined;
   space: number;
   /** 会話の画面を隠して広げているか。幅を変える境目を出さない。 */
   expanded?: boolean;
@@ -742,7 +742,10 @@ export function PluginDock({
                 path={declared.path}
                 title={title}
                 sessionId={sessionId}
-                sessionCwd={sessionCwd}
+                // 場所は、session のイベントを受け取ると利用者が認めたプラグインにだけ渡す
+                sessionCwd={
+                  plugin.events.includes("session") ? sessionCwd : undefined
+                }
                 hidden={hidden}
                 point={point?.view === key ? point : null}
                 onPointed={onPointed}

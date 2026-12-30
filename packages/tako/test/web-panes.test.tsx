@@ -7,7 +7,9 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { isTakoInitMessage } from "@yuske-nakajima/tako-plugin-kit";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { PluginSummary } from "../src/shared/rpc-contract.js";
 import { App } from "../src/web/App.js";
 import { installFakeServer } from "../src/web/catalog/fakeServer.js";
 import {
@@ -120,30 +122,76 @@ it("プラグインの画面だけにし、元の様子に戻す", async () => {
   expect(main().hasAttribute("inert")).toBe(false);
 });
 
-it("閉じたセッションでも、その作業ディレクトリーをプラグインの画面に渡す", async () => {
+/** プラグインの画面を開き、届いた tako:init の、セッションと場所の組を返す。 */
+async function openPlugin(
+  events: PluginSummary["events"],
+  handlers: Partial<ReturnType<typeof appHandlers>> = {},
+) {
   openNotes();
   server.use({
     ...appHandlers({ executable: "/usr/local/bin/claude", state: {} }),
     "plugin.list": () => ({
-      plugins: [{ ...samplePlugin(), origin: "http://127.0.0.1:6200" }],
+      plugins: [{ ...samplePlugin(), events, origin: "http://127.0.0.1:6200" }],
     }),
+    ...handlers,
   });
-  window.history.replaceState(null, "", "/sessions/s2");
   render(<App />);
-  await screen.findByLabelText("Search sessions");
   const frame = await waitFor(() => {
     const found = document.querySelector<HTMLIFrameElement>("iframe");
     if (!found?.contentWindow) throw new Error("iframe がありません");
     return found;
   });
   const post = vi.spyOn(frame.contentWindow as Window, "postMessage");
-  await waitFor(() => {
-    fireEvent.load(frame);
-    expect(post).toHaveBeenCalledWith(
-      expect.objectContaining({ sessionId: "s2", sessionCwd: SAMPLE_CWD }),
-      expect.any(String),
-    );
+  fireEvent.load(frame);
+  return () =>
+    post.mock.calls
+      .map(([data]) => data)
+      .filter(isTakoInitMessage)
+      .map(({ sessionId, sessionCwd }) => [sessionId, sessionCwd]);
+}
+
+it("閉じたセッションでも、その作業ディレクトリーをプラグインの画面に渡す", async () => {
+  window.history.replaceState(null, "", "/sessions/s2");
+  const sent = await openPlugin(["session"]);
+  await waitFor(() => expect(sent().at(-1)).toEqual(["s2", SAMPLE_CWD]));
+});
+
+it("一覧にないセッションの場所はサーバーに聞き、わかるまでは null を送らない", async () => {
+  window.history.replaceState(null, "", "/sessions/old");
+  const sent = await openPlugin(["session"], {
+    "session.place": () => ({ cwd: "/srv/old" }),
   });
+  await waitFor(() => expect(sent().at(-1)).toEqual(["old", "/srv/old"]));
+  expect(sent().some(([, cwd]) => cwd === null)).toBe(false);
+});
+
+it("一覧が場所を持たないセッションも、サーバーに聞く", async () => {
+  window.history.replaceState(null, "", "/sessions/s2");
+  const sent = await openPlugin(["session"], {
+    "session.list": () => ({
+      open: [],
+      past: [
+        {
+          id: "s2",
+          cwd: null,
+          title: "Started in a terminal",
+          lastModified: 0,
+        },
+      ],
+      branches: {},
+      starred: [],
+    }),
+    "session.place": () => ({ cwd: "/srv/found" }),
+  });
+  await waitFor(() => expect(sent().at(-1)).toEqual(["s2", "/srv/found"]));
+});
+
+it("session のイベントを宣言していないプラグインには、場所を渡さない", async () => {
+  window.history.replaceState(null, "", "/sessions/s2");
+  const sent = await openPlugin([]);
+  await screen.findAllByText("Started in a terminal");
+  expect(sent().at(-1)).toEqual(["s2", undefined]);
+  expect(sent().every(([, cwd]) => cwd === undefined)).toBe(true);
 });
 
 it("広げる前に隠していた左の欄は、戻しても隠したままにする", async () => {
