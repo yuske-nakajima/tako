@@ -12,6 +12,14 @@
         "source": "url",
         "url": "https://github.com/yuske-nakajima/tako-markdown.git"
       }
+    },
+    {
+      "name": "git-graph",
+      "description": "Shows how commits connect, with their diffs, and points at them with Claude.",
+      "source": {
+        "source": "url",
+        "url": "https://github.com/yuske-nakajima/tako-git-graph.git"
+      }
     }
   ]
 }
