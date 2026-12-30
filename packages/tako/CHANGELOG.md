@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/yuske-nakajima/tako/compare/tako-v0.11.0...tako-v0.12.0) (2026-12-30)
+
+
+### Features
+
+* 開いているセッションの場所をプラグインの画面に渡す ([#58](https://github.com/yuske-nakajima/tako/issues/58)) ([e33f5c2](https://github.com/yuske-nakajima/tako/commit/e33f5c27a5ae915554c3fdf75dd82662d606559c))
+
 ## [0.11.0](https://github.com/yuske-nakajima/tako/compare/tako-v0.10.0...tako-v0.11.0) (2026-12-29)
 
 
