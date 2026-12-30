@@ -15,7 +15,7 @@ export type Handlers = {
   [M in RpcMethod]?: (params: RpcParams<M>) => RpcResult<M>;
 };
 
-const READ_METHOD = /\.(?:health|status|list|get|branches)$/;
+const READ_METHOD = /\.(?:health|status|list|get|place|branches)$/;
 
 /** 画面がつなぐ WebSocket の代わり。つないだ直後に開き、偽のサーバーのイベントを受け取る。 */
 class FakeSocket extends EventTarget {

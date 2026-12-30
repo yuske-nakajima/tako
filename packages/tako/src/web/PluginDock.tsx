@@ -742,7 +742,7 @@ export function PluginDock({
                 path={declared.path}
                 title={title}
                 sessionId={sessionId}
-                // 場所は、session のイベントを受け取ると利用者が認めたプラグインにだけ渡す
+                // session のイベントでも場所が届くので、その受け取りを利用者が認めたプラグインにだけ渡す
                 sessionCwd={
                   plugin.events.includes("session") ? sessionCwd : undefined
                 }

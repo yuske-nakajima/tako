@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { rpcCall } from "../shared/rpc-client.js";
+import { onServerEvent } from "./server-events.js";
 
 const RETRY_MS = 3000;
 
@@ -32,28 +33,39 @@ export function useSessionPlace(
   )
     setFound({ id: sessionId, cwd: current });
   const place = found?.id === sessionId ? found.cwd : undefined;
-  const missing = current === null && !place;
+  const unlisted = current === null;
 
   useEffect(() => {
-    if (sessionId === null || connection === null || !missing) return;
-    let disposed = false;
+    if (sessionId === null || connection === null || !unlisted) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // 前の接続で不明だった場所を、聞き直す間は不明とみなさない
-    setFound((known) => (known?.cwd === null ? null : known));
+    // 遅れて届いた古い答えで、新しい答えを上書きしない
+    let latest = 0;
     const ask = async () => {
+      const request = ++latest;
+      clearTimeout(timer);
       try {
         const { cwd } = await rpcCall("session.place", { sessionId });
-        if (!disposed) setFound({ id: sessionId, cwd });
+        if (request !== latest) return;
+        // 記録を一時的に読めないこともあるので、わかっている場所を null で消さない
+        setFound((known) =>
+          known?.id === sessionId && (cwd === null || cwd === known.cwd)
+            ? known
+            : { id: sessionId, cwd },
+        );
       } catch {
-        if (!disposed) timer = setTimeout(ask, RETRY_MS);
+        if (request === latest) timer = setTimeout(ask, RETRY_MS);
       }
     };
     void ask();
+    const off = onServerEvent((event) => {
+      if (event.type === "sessions") void ask();
+    });
     return () => {
-      disposed = true;
+      latest = -1;
       clearTimeout(timer);
+      off();
     };
-  }, [sessionId, connection, missing]);
+  }, [sessionId, connection, unlisted]);
 
   if (sessionId === null) return null;
   const known = current ?? place;
