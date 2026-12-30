@@ -242,6 +242,7 @@ export function Conversation({
             entry={entry}
             target={renderer}
             sessionId={summary.id}
+            sessionCwd={summary.cwd}
           />
         )}
         {entry.kind === "assistant" &&

@@ -23,6 +23,7 @@ describe("tako:init", () => {
       theme: "dark",
       reducedMotion: false,
       sessionId: "s1",
+      sessionCwd: "/srv/app",
     });
     expect(isTakoInitMessage(message)).toBe(true);
     expect(message.variables["--tako-color-background"]).toBe(
@@ -31,7 +32,18 @@ describe("tako:init", () => {
     expect(message.variables["--tako-duration-short"]).toBe(
       `${motion.duration.short}ms`,
     );
-    expect(message.sessionId).toBe("s1");
+    expect(message).toMatchObject({ sessionId: "s1", sessionCwd: "/srv/app" });
+  });
+
+  it("セッションの場所を渡さない tako のものも受ける", () => {
+    const message = takoInitMessage({
+      theme: "light",
+      reducedMotion: false,
+      sessionId: "s1",
+    });
+    expect(message.sessionCwd).toBe(null);
+    const { sessionCwd: _, ...without } = message;
+    expect(isTakoInitMessage(without)).toBe(true);
   });
 
   it("動きを減らす設定では、時間の変数を 0 にする", () => {
@@ -55,6 +67,7 @@ describe("tako:init", () => {
       { ...valid, theme: "blue" },
       { ...valid, variables: { "--x": 1 } },
       { ...valid, sessionId: 1 },
+      { ...valid, sessionCwd: 1 },
     ])
       expect(isTakoInitMessage(value)).toBe(false);
   });

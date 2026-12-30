@@ -221,6 +221,7 @@ describe("RendererFrame", () => {
         entry={shell({ status: "running", exitCode: null, stdout: "a" })}
         target={target}
         sessionId="s1"
+        sessionCwd="/srv/app"
       />,
     );
     const frame = frameOf();
@@ -249,6 +250,7 @@ describe("RendererFrame", () => {
         entry={shell({ status: "exited", exitCode: 1, stdout: "ab" })}
         target={target}
         sessionId="s1"
+        sessionCwd="/srv/app"
       />,
     );
     const render2 = post.mock.calls.find(([data]) => isTakoRenderMessage(data));
@@ -265,6 +267,7 @@ describe("RendererFrame", () => {
         entry={shell({ status: "exited", exitCode: null })}
         target={{ plugin: "logs", origin: ORIGIN, path: "/git" }}
         sessionId="s1"
+        sessionCwd="/srv/app"
       />,
     );
     const frame = frameOf();
@@ -280,6 +283,7 @@ describe("RendererFrame", () => {
         entry={bash("git log")}
         target={{ plugin: "logs", origin: ORIGIN, path: "/git" }}
         sessionId="s1"
+        sessionCwd="/srv/app"
       />,
     );
     const frame = frameOf();

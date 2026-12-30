@@ -229,6 +229,9 @@ function TakoApp() {
     [rememberClosed],
   );
   const selected = route.view === "session" ? route.sessionId : null;
+  const selectedCwd =
+    [...lists.open, ...lists.past, ...recent].find(({ id }) => id === selected)
+      ?.cwd ?? null;
   const select = useCallback(
     (sessionId: string | null) =>
       navigate(sessionId ? { view: "session", sessionId } : { view: "none" }),
@@ -594,6 +597,7 @@ function TakoApp() {
           layout={dock}
           actions={dockActions}
           sessionId={selected}
+          sessionCwd={selectedCwd}
           space={space}
           expanded={expanded}
           before={sidebarHidden && expanded && sidebarToggle}

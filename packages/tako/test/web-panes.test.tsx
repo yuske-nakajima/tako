@@ -10,7 +10,12 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../src/web/App.js";
 import { installFakeServer } from "../src/web/catalog/fakeServer.js";
-import { appHandlers, samplePermission } from "../src/web/catalog/samples.js";
+import {
+  appHandlers,
+  SAMPLE_CWD,
+  samplePermission,
+  samplePlugin,
+} from "../src/web/catalog/samples.js";
 import { dockSpace } from "../src/web/PluginDock.js";
 import {
   ConfirmationsContext,
@@ -113,6 +118,32 @@ it("プラグインの画面だけにし、元の様子に戻す", async () => {
   fireEvent.click(button("Show the conversation again"));
   expect(isSidebarShown()).toBe(true);
   expect(main().hasAttribute("inert")).toBe(false);
+});
+
+it("閉じたセッションでも、その作業ディレクトリーをプラグインの画面に渡す", async () => {
+  openNotes();
+  server.use({
+    ...appHandlers({ executable: "/usr/local/bin/claude", state: {} }),
+    "plugin.list": () => ({
+      plugins: [{ ...samplePlugin(), origin: "http://127.0.0.1:6200" }],
+    }),
+  });
+  window.history.replaceState(null, "", "/sessions/s2");
+  render(<App />);
+  await screen.findByLabelText("Search sessions");
+  const frame = await waitFor(() => {
+    const found = document.querySelector<HTMLIFrameElement>("iframe");
+    if (!found?.contentWindow) throw new Error("iframe がありません");
+    return found;
+  });
+  const post = vi.spyOn(frame.contentWindow as Window, "postMessage");
+  await waitFor(() => {
+    fireEvent.load(frame);
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: "s2", sessionCwd: SAMPLE_CWD }),
+      expect.any(String),
+    );
+  });
 });
 
 it("広げる前に隠していた左の欄は、戻しても隠したままにする", async () => {
