@@ -232,7 +232,8 @@ function TakoApp() {
   const selected = route.view === "session" ? route.sessionId : null;
   const selectedCwd = useSessionPlace(
     selected,
-    [...lists.open, ...recent, ...lists.past],
+    [...lists.open, ...lists.past],
+    recent,
     connection,
   );
   const select = useCallback(

@@ -22,7 +22,7 @@ export interface TakoInitMessage {
   variables: Record<string, string>;
   /** tako の画面で開いているセッション。開いていなければ null。 */
   sessionId: string | null;
-  /** そのセッションの作業ディレクトリー。わからなければ null。tako が調べている間と、渡さないときは undefined。 */
+  /** そのセッションの作業ディレクトリー。わからなければ null。tako が調べている間と、渡さないとき（renderers の画面、session のイベントを宣言していないプラグイン）は undefined。 */
   sessionCwd?: string | null;
 }
 

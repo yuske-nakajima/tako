@@ -63,7 +63,8 @@ export const ja: Dictionary = {
   "pluginAdmin.access": "書き込み",
   "pluginAdmin.writes": "する（書き込みのツールは許可の確認を通ります）",
   "pluginAdmin.reads": "しない",
-  "pluginAdmin.events": "受け取るセッションのイベント",
+  "pluginAdmin.events":
+    "受け取るセッションのイベント（session では、開いているセッションの作業ディレクトリーも画面に渡る）",
   "pluginAdmin.renderers": "描く出力（入力と出力がプラグインの画面に渡ります）",
   "pluginAdmin.schedules": "定期実行（新しい予定は止めた状態で足します）",
   "pluginAdmin.scheduleTools": "ツール: {tools}",

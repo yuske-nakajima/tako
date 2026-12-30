@@ -94,6 +94,7 @@ A plugin that runs from npm with `npx` is downloaded before it starts. Any other
 The version you have keeps running until the new one is built. If the build fails, or the new version's server does not start, tako keeps or goes back to the version you had.
 A plugin added while sessions are running is added to them too. A removed plugin, or one added again from another directory, keeps its old copy in running sessions until you close or resume them.
 If the commands, writing, events, drawn output, or scheduled runs in a plugin's declaration change after you confirmed them, tako does not load it until you add it again.
+The views of a plugin that receives `session` events also get the working directory of the session open in tako.
 If a plugin's server stops within 30 seconds of starting, tako starts it again up to 3 times and then stops it; `tako plugin list` shows why.
 
 The pages a plugin declares in `views` are listed under "Plugin views" in the sidebar. Choose one to open it in the pane on the right. You can open several as tabs, reorder them, and change the pane's width; the browser keeps the layout. In a narrow window, the pane goes below the conversation. The button at the top right of the pane hides the sidebar and the conversation and shows only the plugin's page. Press it again, or open a session, to bring the conversation back. A dot on the button means the hidden conversation is waiting for you. While you are working inside a plugin's page, ⌘B does not reach tako, so use the buttons.

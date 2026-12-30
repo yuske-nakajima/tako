@@ -61,7 +61,8 @@ export const en = {
   "pluginAdmin.access": "Writing",
   "pluginAdmin.writes": "Writes. Its write tools ask for permission",
   "pluginAdmin.reads": "Does not write",
-  "pluginAdmin.events": "Session events it receives",
+  "pluginAdmin.events":
+    "Session events it receives (with session, its views also get the open session's working directory)",
   "pluginAdmin.renderers":
     "Output it draws (its view receives the input and output)",
   "pluginAdmin.schedules": "Scheduled runs (new ones start turned off)",
