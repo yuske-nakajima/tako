@@ -298,6 +298,7 @@ export function PluginFrame({
   path,
   title,
   sessionId,
+  sessionCwd,
   hidden,
   point = null,
   onPointed,
@@ -309,6 +310,8 @@ export function PluginFrame({
   path: string;
   title: string;
   sessionId: string | null;
+  /** 開いているセッションの作業ディレクトリー。わからなければ null、調べている間は undefined。 */
+  sessionCwd?: string | null | undefined;
   hidden: boolean;
   /** この画面に渡す指し示しの依頼。 */
   point?: PendingPoint | null;
@@ -330,10 +333,10 @@ export function PluginFrame({
   const theme: ThemeName = dark ? "dark" : "light";
   const send = useCallback(() => {
     frame.current?.contentWindow?.postMessage(
-      takoInitMessage({ theme, reducedMotion, sessionId }),
+      takoInitMessage({ theme, reducedMotion, sessionId, sessionCwd }),
       origin,
     );
-  }, [origin, theme, reducedMotion, sessionId]);
+  }, [origin, theme, reducedMotion, sessionId, sessionCwd]);
   const sendStep = useCallback(() => {
     if (step.current)
       frame.current?.contentWindow?.postMessage(step.current, origin);
@@ -602,6 +605,7 @@ export function PluginDock({
   layout,
   actions,
   sessionId,
+  sessionCwd,
   space,
   expanded = false,
   before,
@@ -615,6 +619,7 @@ export function PluginDock({
   layout: DockLayout;
   actions: DockActions;
   sessionId: string | null;
+  sessionCwd?: string | null | undefined;
   space: number;
   /** 会話の画面を隠して広げているか。幅を変える境目を出さない。 */
   expanded?: boolean;
@@ -737,6 +742,10 @@ export function PluginDock({
                 path={declared.path}
                 title={title}
                 sessionId={sessionId}
+                // session のイベントでも場所が届くので、その受け取りを利用者が認めたプラグインにだけ渡す
+                sessionCwd={
+                  plugin.events.includes("session") ? sessionCwd : undefined
+                }
                 hidden={hidden}
                 point={point?.view === key ? point : null}
                 onPointed={onPointed}

@@ -311,6 +311,7 @@ describe("プラグインの画面への tako:init", () => {
         path="/list"
         title="List"
         sessionId="s1"
+        sessionCwd="/srv/a"
         hidden={false}
       />,
     );
@@ -321,12 +322,16 @@ describe("プラグインの画面への tako:init", () => {
         origin={ORIGIN}
         path="/list"
         title="List"
-        sessionId={null}
+        sessionId="s2"
+        sessionCwd="/srv/b"
         hidden={false}
       />,
     );
     expect(post).toHaveBeenCalledTimes(1);
-    expect(post.mock.calls[0]?.[0]).toMatchObject({ sessionId: null });
+    expect(post.mock.calls[0]?.[0]).toMatchObject({
+      sessionId: "s2",
+      sessionCwd: "/srv/b",
+    });
   });
 });
 

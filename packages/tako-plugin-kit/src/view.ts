@@ -22,6 +22,8 @@ export interface TakoInitMessage {
   variables: Record<string, string>;
   /** tako の画面で開いているセッション。開いていなければ null。 */
   sessionId: string | null;
+  /** そのセッションの作業ディレクトリー。わからなければ null。tako が調べている間と、渡さないとき（renderers の画面、session のイベントを宣言していないプラグイン）は undefined。 */
+  sessionCwd?: string | null;
 }
 
 function isRecordOfStrings(value: unknown): value is Record<string, string> {
@@ -42,7 +44,10 @@ export function isTakoInitMessage(value: unknown): value is TakoInitMessage {
     (message.theme === "light" || message.theme === "dark") &&
     typeof message.reducedMotion === "boolean" &&
     isRecordOfStrings(message.variables) &&
-    (message.sessionId === null || typeof message.sessionId === "string")
+    (message.sessionId === null || typeof message.sessionId === "string") &&
+    (message.sessionCwd === undefined ||
+      message.sessionCwd === null ||
+      typeof message.sessionCwd === "string")
   );
 }
 
@@ -51,6 +56,7 @@ export function takoInitMessage(options: {
   theme: ThemeName;
   reducedMotion: boolean;
   sessionId: string | null;
+  sessionCwd?: string | null;
 }): TakoInitMessage {
   const variables = {
     ...staticVariables(),
@@ -66,6 +72,9 @@ export function takoInitMessage(options: {
     reducedMotion: options.reducedMotion,
     variables,
     sessionId: options.sessionId,
+    ...(options.sessionCwd !== undefined && {
+      sessionCwd: options.sessionCwd,
+    }),
   };
 }
 

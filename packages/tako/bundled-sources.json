@@ -14,5 +14,5 @@
   "packages/tako-plugin-kit/src/runtime.ts": "886b14d00069171104796fb0cc60850dc90fde3811b6c8f3257e6fefa8ea513c",
   "packages/tako-plugin-kit/src/tako-origin.ts": "5a17e052a2f4a230721e782686d5a0ef1d00ad0e40eee5841af5ad2361e713df",
   "packages/tako-plugin-kit/src/theme.ts": "c84dcc83e4020e14379dc3db228b9fb46b1b39e3656958f91b736dcd43e1638b",
-  "packages/tako-plugin-kit/src/view.ts": "f947a35cec1341fae801eafa7aa02e8733fd90c1156d70817185979ba5316d31"
+  "packages/tako-plugin-kit/src/view.ts": "85e5dcf4b0efd8397403f9996380b9837682e3574892509f00ec4fef763b8625"
 }

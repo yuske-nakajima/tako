@@ -148,7 +148,7 @@ const server = createServer((request, response) => {
 ## Plugin views
 
 The paths a plugin declares in `views` are pages of its server. tako opens them in an iframe in the pane on the right.
-On each page, `listenTakoInit()` receives `tako:init` from tako: the light or dark theme, the reduce motion setting, the `--tako-` CSS variables, and the ID of the session open in tako (`null` when none is open).
+On each page, `listenTakoInit()` receives `tako:init` from tako: the light or dark theme, the reduce motion setting, the `--tako-` CSS variables, and the ID of the session open in tako (`sessionId`, `null` when none is open). The `views` of a plugin that declares `session` in `events` also receive the session's working directory (`sessionCwd`): `null` when unknown, and `undefined` while tako is looking it up or from a tako that does not send it. Pages in `renderers` do not receive it.
 It accepts messages only from the parent window with tako's origin (`http://127.0.0.1:<port>` or `http://localhost:<port>`), writes the variables to `:root`, and tells tako it is ready with `tako:ready`.
 It does not compare the port, so a page of another plugin or of another local server that frames yours can still send it `tako:init`.
 Every plugin server listens on `127.0.0.1`, and cookies are not separated by port, so all plugin pages see the same cookies. The port changes at every start, so `localStorage` and other storage for the page's origin are lost when the server restarts, and another plugin that later gets the same port can read them. Keep secrets and data you want to keep on the server, in the data directory, instead.

@@ -1909,6 +1909,16 @@ describe("名前、状態、コマンド", () => {
     expect(find.mock.calls.map(([id]) => id)).toEqual(["old-1"]);
   });
 
+  it("作業ディレクトリーを、開いていないセッションでも claude の記録から引く", async () => {
+    const { sessionId } = await start();
+    sdk.sessions = [
+      { sessionId: "p", summary: "x", lastModified: 1, cwd: "/srv/app" },
+    ];
+    expect(await manager.place(sessionId)).toBe(directory);
+    expect(await manager.place("p")).toBe("/srv/app");
+    expect(await manager.place("nope")).toBe(null);
+  });
+
   it("★ の付け外しは頼んだ順に効く", async () => {
     sdk.sessions = [
       { sessionId: "p", summary: "x", lastModified: 1, cwd: directory },

@@ -179,6 +179,9 @@ export function createCommands(context: CommandContext): Commands {
       await sessions.rename(sessionId, title);
       return { ok: true };
     },
+    "session.place": async ({ sessionId }) => ({
+      cwd: await sessions.place(sessionId),
+    }),
     "session.star": async ({ sessionId, starred }) => {
       await sessions.star(sessionId, starred);
       return { ok: true };

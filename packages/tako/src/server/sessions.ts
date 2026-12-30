@@ -1765,6 +1765,13 @@ export class SessionManager {
     return { open, past, branches, starred: [...this.#starred] };
   }
 
+  /** セッションの作業ディレクトリー。わからなければ null。 */
+  async place(sessionId: string): Promise<string | null> {
+    const session = this.#sessions.get(sessionId);
+    if (session) return session.cwd;
+    return (await this.#options.sdk.findSession(sessionId))?.cwd ?? null;
+  }
+
   /**
    * ★ を付け外しする。開いていないセッションにも付けられるので、付けるときは claude の記録で
    * あるかを確かめる。外すのは、記録が消えたセッションでもできる。

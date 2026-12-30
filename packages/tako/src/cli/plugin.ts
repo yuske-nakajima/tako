@@ -79,7 +79,7 @@ export function describeDisclosure(
     `  起動する MCP のサーバー: ${disclosure.mcp.length > 0 ? disclosure.mcp.map((command) => command.map(quote).join(" ")).join("、") : "なし"}`,
     `  自動で動く hooks など: ${disclosure.automatic.length > 0 ? disclosure.automatic.map((command) => command.map(quote).join(" ")).join("、") : "なし"}`,
     `  書き込み: ${disclosure.access === "write" ? "する（書き込みのツールは許可の確認を通る）" : "しない"}`,
-    `  受け取るイベント: ${disclosure.events.length > 0 ? disclosure.events.join("、") : "なし"}`,
+    `  受け取るイベント（session では、開いているセッションの作業ディレクトリーも画面に渡る）: ${disclosure.events.length > 0 ? disclosure.events.join("、") : "なし"}`,
     `  描く出力（入力と出力がプラグインの画面に渡る）: ${
       disclosure.renderers.length > 0
         ? disclosure.renderers

@@ -297,6 +297,7 @@ export function appHandlers({
       branches: { [SAMPLE_CWD]: "main" },
       starred: [],
     }),
+    "session.place": () => ({ cwd: SAMPLE_CWD }),
     "session.star": () => ({ ok: true }),
     "session.get": () => snapshot,
     "session.branches": () => ({ points: [] }),
