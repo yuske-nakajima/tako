@@ -274,6 +274,25 @@ describe("tarball の検査", () => {
       expect(output).not.toContain(value);
   });
 
+  // 完成した形をソースに書くと、コミットの前の検査が止める
+  const code = (value) => ["x=this.lexed.tok", `ens,${value};`].join("");
+
+  it.each(["n=this.c.pos-1", "i=this.probe=new Map"])(
+    "縮めたコードの変数への代入 %s を、秘密情報とみなさない",
+    (value) => {
+      expect(inspect({}, { "dist/a.js": code(value) })).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["変数への代入に続く値", ["n=this.c", "q7Zk2Vx9Lm4Tp8Rw"].join("=")],
+    ["代入の形でない値", ["q7Zk2Vx9", "Lm4Tp8Rw"].join("")],
+  ])("縮めたコードの中でも、%s は秘密情報として見つける", (_name, value) => {
+    expect(inspect({}, { "dist/a.js": code(value) }).join("\n")).toContain(
+      "秘密情報",
+    );
+  });
+
   it("禁止語の一覧がないときは、GitHub Actions の外では失敗する", () => {
     const directory = temporaryDirectory("terms");
     const module = path.join(ROOT, "scripts/public-check/terms.mjs");

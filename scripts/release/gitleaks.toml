@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+# 縮めた JavaScript では、tokens のような名前の直後に「n=this.c.pos-1」のような代入が続き、
+# 鍵の名前と値の組と同じ並びになる。値の全体が変数への代入の形のときだけ外す
+[[allowlists]]
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = ['''^[\w$]{1,3}=this(?:\.[A-Za-z_$][\w$]*)+(?:=new|[-+]\d+)?$''']
