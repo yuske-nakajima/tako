@@ -32,6 +32,7 @@ The server only listens on `127.0.0.1`.
 | --- | --- |
 | `--port <port>` | Port to listen on. `0` picks a free port. Without this option, tako uses `6300`, or a free port if `6300` is taken |
 | `--stop` | Stop the running server |
+| `mcp` | Run as an MCP server over standard input and output. See [Use tako from Claude Code](#use-tako-from-claude-code) |
 | `-h`, `--help` | Show help |
 | `-v`, `--version` | Show the version |
 
@@ -84,6 +85,22 @@ The octopus button at the bottom right opens a chat beside any screen. The same 
 - Drag the edge of the chat, or focus it and press the arrow keys, to change its width, or expand the chat to the whole window. In a narrow window it always covers the other screens. The browser keeps the layout
 - `!` commands and the terminal are available only in the main conversation view
 - If the directory of a chat is gone, you can read the chat but not continue it
+
+### Use tako from Claude Code
+
+Add one MCP server to use the tools of all your tako plugins from Claude Code in a terminal or the desktop app. You do not need to add the plugins to Claude Code one by one.
+
+```bash
+claude mcp add --scope user tako -- npx -y @yuske-nakajima/tako mcp
+```
+
+- It starts tako if it is not running, and leaves it running when Claude Code exits
+- Each tool is named after its plugin, such as `git-graph_list_commits`. When you add, update, or remove a plugin, the list of tools changes without reconnecting
+- Claude can also show a chart, a table, a comparison, or a timetable in tako's chat panel (`show`), ask you a question there (`ask`), and point at something in a plugin's view (`point`). Open tako in a browser to see them. Your answer goes back to Claude as the result of the tool
+- These appear at the top of the chat panel with the name of the app and its directory. tako keeps the last 30 in memory, and they are gone when tako stops
+- Claude Code asks for permission before it runs these tools, according to your settings
+- Only tools are passed on. To use a plugin's skills and hooks in Claude Code, add the plugin to Claude Code as well; its tools are then listed twice
+- Sessions that run in tako load the plugins directly, so this server does not list the plugins' tools to them again
 
 ### Scheduled runs
 

@@ -24,6 +24,8 @@ npx -y @yuske-nakajima/tako
 
 tako needs the Claude Code CLI (`claude`), installed and signed in. See [packages/tako](./packages/tako) for the requirements and the options.
 
+To use the tools of your tako plugins from Claude Code in a terminal, add tako's MCP server. See [Use tako from Claude Code](./packages/tako/README.md#use-tako-from-claude-code).
+
 ## Packages
 
 | Package | Description |

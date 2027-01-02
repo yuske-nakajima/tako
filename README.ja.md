@@ -24,6 +24,8 @@ npx -y @yuske-nakajima/tako
 
 tako には、入れてサインインした Claude Code の CLI（`claude`）が要ります。必要なものとオプションは [packages/tako](./packages/tako/README.ja.md) にあります。
 
+ターミナルの Claude Code から tako のプラグインのツールを使うには、tako の MCP サーバーを足します。手順は「[Claude Code から使う](./packages/tako/README.ja.md#claude-code-から使う)」にあります。
+
 ## パッケージ
 
 | パッケージ | 内容 |
