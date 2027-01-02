@@ -30,7 +30,7 @@ export interface ServerLinkOptions {
   identity: () => Omit<RpcParams<"external.open">, "connectionId">;
   onEvent: (event: ServerEvent) => void;
   /** つながっていた接続が切れた。 */
-  onLost: () => void;
+  onLost: (connectionId: string) => void;
 }
 
 interface Opened {
@@ -43,6 +43,8 @@ interface Opened {
 export class ServerLink {
   readonly #options: ServerLinkOptions;
   #opened: Promise<Opened> | null = null;
+  /** つながっている接続。 */
+  #current: Opened | null = null;
   readonly #closing = new AbortController();
 
   constructor(options: ServerLinkOptions) {
@@ -50,6 +52,7 @@ export class ServerLink {
   }
 
   async #open(): Promise<Opened> {
+    this.#closing.signal.throwIfAborted();
     const { port } = await this.#options.connect();
     const socket = new WebSocket(
       `ws://127.0.0.1:${port}/ws?client=${EXTERNAL_CLIENT}`,
@@ -106,50 +109,76 @@ export class ServerLink {
     if (this.#opened) return this.#opened;
     const opening = this.#open();
     this.#opened = opening;
-    const forget = () => {
-      if (this.#opened !== opening) return false;
-      this.#opened = null;
-      return true;
-    };
-    opening.then(({ socket }) => {
-      const lost = () => {
-        if (forget()) this.#options.onLost();
-      };
-      if (socket.readyState === WebSocket.OPEN) socket.once("close", lost);
-      else lost();
-    }, forget);
+    opening.then(
+      (opened) => {
+        if (this.#opened !== opening) return;
+        this.#current = opened;
+        const { socket } = opened;
+        const lost = () => this.#lose(opened);
+        if (socket.readyState === WebSocket.OPEN) socket.once("close", lost);
+        else lost();
+      },
+      () => {
+        if (this.#opened === opening) this.#opened = null;
+      },
+    );
     return opening;
   }
 
-  /** @returns 操作の結果と、つないだサーバーのポート */
+  /** 切れた接続を忘れる。ほかの呼び出しがつなぎ直した接続には触れない。 */
+  #lose(opened: Opened): void {
+    opened.socket.terminate();
+    if (this.#current !== opened) return;
+    this.#current = null;
+    this.#opened = null;
+    this.#options.onLost(opened.connectionId);
+  }
+
+  /** つながっている接続。切れている間は null。 */
+  get current(): { port: number; connectionId: string } | null {
+    return this.#current;
+  }
+
+  async #request<M extends ConnectedMethod>(
+    { port, connectionId }: Opened,
+    method: M,
+    params: Omit<RpcParams<M>, "connectionId">,
+  ): Promise<{ result: RpcResult<M>; port: number; connectionId: string }> {
+    const result = await callServer(
+      port,
+      method,
+      { ...params, connectionId } as RpcParams<M>,
+      CALL_TIMEOUT_MS,
+      this.#closing.signal,
+    );
+    return { result, port, connectionId };
+  }
+
+  /** つながっていなければつなぐ。 */
   async call<M extends ConnectedMethod>(
     method: M,
     params: Omit<RpcParams<M>, "connectionId">,
-  ): Promise<{ result: RpcResult<M>; port: number }> {
+  ) {
     for (let attempt = 1; ; attempt += 1) {
-      const { port, connectionId, socket } = await this.#ensure();
+      const opened = await this.#ensure();
       try {
-        const result = await callServer(
-          port,
-          method,
-          { ...params, connectionId } as RpcParams<M>,
-          CALL_TIMEOUT_MS,
-          this.#closing.signal,
-        );
-        return { result, port };
+        return await this.#request(opened, method, params);
       } catch (error) {
         // 止まったサーバーは要求を受けていないので、つなぎ直して 1 度だけやり直せる
         if (!isRefused(error) || attempt > 1) throw error;
-        socket.terminate();
-        this.#opened = null;
-        this.#options.onLost();
+        this.#lose(opened);
       }
     }
   }
 
-  /** つないだサーバーのポート。 */
-  async port(): Promise<number> {
-    return (await this.#ensure()).port;
+  /** つながっているときだけ呼ぶ。利用者が止めたサーバーを、裏の処理で起動し直さない。 */
+  async callIfOpen<M extends ConnectedMethod>(
+    method: M,
+    params: Omit<RpcParams<M>, "connectionId">,
+  ) {
+    const opened = this.#current;
+    if (!opened) throw new Error("tako is not connected.");
+    return this.#request(opened, method, params);
   }
 
   /** 接続を切り、待っている呼び出しをやめる。 */
@@ -157,6 +186,7 @@ export class ServerLink {
     this.#closing.abort(new Error("The connection to tako is closed."));
     const opened = this.#opened;
     this.#opened = null;
+    this.#current = null;
     opened?.then(
       ({ socket }) => socket.terminate(),
       () => {},

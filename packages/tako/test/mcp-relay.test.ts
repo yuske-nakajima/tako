@@ -1,4 +1,4 @@
-import { rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -197,6 +197,59 @@ it("止まったサーバーには次の呼び出しでつなぎ直し、変わ�
   expect(connectServer).toHaveBeenCalledTimes(2);
   await vi.waitFor(() => expect(changed).toHaveBeenCalled());
   expect(await names()).toHaveLength(3);
+});
+
+it("やめた呼び出しを、プラグインにも伝える", async () => {
+  const plugin = await copyPlugin("alpha");
+  const log = path.join(directory, "calls.log");
+  await writeFile(
+    path.join(plugin, "mcp.mjs"),
+    `import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const reply = (id, result) => console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(line);
+  if (method === "initialize") reply(id, { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "slow", version: "0" } });
+  if (method === "tools/list") reply(id, { tools: [{ name: "wait", inputSchema: { type: "object" } }] });
+  if (method === "tools/call" || method === "notifications/cancelled") appendFileSync(${JSON.stringify(log)}, method + "\\n");
+}
+`,
+  );
+  await link(server.record.port, plugin);
+  const read = () => readFile(log, "utf8").catch(() => "");
+  const stop = new AbortController();
+  const calling = client
+    .callTool({ name: "alpha_wait", arguments: {} }, { signal: stop.signal })
+    .catch(() => "stopped");
+  await vi.waitFor(async () => expect(await read()).toContain("tools/call"));
+  stop.abort();
+  expect(await calling).toBe("stopped");
+  await vi.waitFor(async () =>
+    expect(await read()).toContain("notifications/cancelled"),
+  );
+});
+
+it("答えを待つ間にサーバーが止まったら、起動し直さずに誤りを返す", async () => {
+  await connect(server.record.port);
+  await names();
+  const asking = use("ask", QUESTIONS);
+  await vi.waitFor(async () =>
+    expect((await call("external.list", {})).items).toHaveLength(1),
+  );
+  await server.close?.();
+  expect(await asking).toMatchObject({ isError: true });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(connectServer).toHaveBeenCalledOnce();
+});
+
+it("一覧を読めなかったあとにつながったら、変わった一覧を知らせる", async () => {
+  await link(server.record.port, await copyPlugin("alpha"));
+  connectServer.mockRejectedValueOnce(new Error("no server"));
+  expect(await names()).toHaveLength(3);
+  const view = { kind: "table", columns: ["a"], rows: [[1]] };
+  expect((await use("show", { view })).isError).toBe(false);
+  await vi.waitFor(() => expect(changed).toHaveBeenCalled());
+  expect(await names()).toContain("alpha_whoami");
 });
 
 it("サーバーを起動できなくても共通のツールを出し、呼ぶと理由を返す", async () => {

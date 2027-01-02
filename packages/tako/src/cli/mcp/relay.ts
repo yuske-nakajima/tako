@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   type CallToolResult,
   Server,
@@ -76,8 +77,8 @@ export function createRelay(options: RelayOptions): Server {
       if (event.type === "answer") questions.settle(event);
       if (event.type === "plugins") void refresh();
     },
-    onLost: () => {
-      questions.lost();
+    onLost: (connectionId) => {
+      questions.lost(connectionId);
       stale = true;
     },
   });
@@ -87,18 +88,24 @@ export function createRelay(options: RelayOptions): Server {
     named = nameTools(result.tools);
   }
 
-  /** 一覧を読み直し、渡した一覧と違うときだけ知らせる。読む間に届いた変化は、続けてもう 1 度読む。 */
-  function refresh(): Promise<void> {
+  /**
+   * 一覧を読み直し、渡した一覧と違うときだけ知らせる。読む間に届いた変化は、続けてもう 1 度読む。
+   * 切れていれば、次につながったあとに読む。
+   */
+  async function refresh(): Promise<void> {
     stale = true;
+    if (!link.current) return;
     refreshing ??= (async () => {
       try {
         while (stale) {
           stale = false;
-          await load();
+          const { result } = await link.callIfOpen("external.tools", {});
+          named = nameTools(result.tools);
         }
         if (sent !== null && sent !== JSON.stringify(definitionsOf(named)))
           await server.sendToolListChanged();
       } catch (error) {
+        stale = true;
         options.logError(error);
       } finally {
         refreshing = null;
@@ -122,13 +129,24 @@ export function createRelay(options: RelayOptions): Server {
     const listed = named.get(name);
     if (!listed) return text(`tako has no tool named "${name}".`, true);
     const { plugin, tool } = listed;
-    const called = await link.call("external.callTool", {
-      plugin,
-      tool,
-      arguments: input,
-    });
-    // 形は、サーバーが契約と照合している
-    return called.result.result as CallToolResult;
+    signal.throwIfAborted();
+    const callId = randomUUID();
+    const cancel = () => {
+      link.callIfOpen("external.cancel", { requestId: callId }).catch(() => {});
+    };
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      const called = await link.call("external.callTool", {
+        plugin,
+        tool,
+        arguments: input,
+        callId,
+      });
+      // 形は、サーバーが契約と照合している
+      return called.result.result as CallToolResult;
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
   }
 
   server.setRequestHandler("tools/list", async () => {
@@ -138,6 +156,7 @@ export function createRelay(options: RelayOptions): Server {
       // 共通のツールは出しておき、呼ばれたときに理由を返す
       options.logError(error);
       named = new Map();
+      stale = true;
     }
     const tools = definitionsOf(named);
     sent = JSON.stringify(tools);

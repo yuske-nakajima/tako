@@ -1,13 +1,12 @@
 import path from "node:path";
 import type { ExternalTool } from "../shared/external.js";
-import { RPC_ERROR } from "../shared/rpc-contract.js";
+import { RPC_ERROR, type RpcParams } from "../shared/rpc-contract.js";
 import { CommandError } from "./command-error.js";
 import type { ExternalSource } from "./external-board.js";
-import type { PluginMcp, ToolDefinition } from "./plugin-mcp.js";
+import type { PluginMcp } from "./plugin-mcp.js";
 import type { PluginManager } from "./plugins.js";
+import { toolsInTime } from "./tools-in-time.js";
 
-/** ツールの一覧を返すまでに、プラグインの MCP の起動を待つ時間。 */
-const LIST_WAIT_MS = 10_000;
 /** ツールの実行を待つ時間。呼ぶ側の Claude が先に待つのをやめることもある。 */
 const CALL_TIMEOUT_MS = 30 * 60_000;
 
@@ -15,6 +14,8 @@ interface ExternalClient extends ExternalSource {
   sessionId: string | null;
   /** プラグインごとの、この呼び出し元のプロセス。shared が入れ替わったら作り直す。 */
   mcps: Map<string, { shared: PluginMcp; own: PluginMcp }>;
+  /** 実行中のツール。callId で引く。 */
+  calls: Map<string, AbortController>;
 }
 
 export interface ExternalClientsOptions {
@@ -54,7 +55,11 @@ export class ExternalClients {
       throw new CommandError(RPC_ERROR.invalidParams, "cwd must be absolute");
     if (this.#clients.has(connectionId))
       throw new CommandError(RPC_ERROR.conflict, "Already open");
-    this.#clients.set(connectionId, { ...client, mcps: new Map() });
+    this.#clients.set(connectionId, {
+      ...client,
+      mcps: new Map(),
+      calls: new Map(),
+    });
   }
 
   get(connectionId: string): ExternalClient {
@@ -68,45 +73,52 @@ export class ExternalClients {
     const { sessionId } = this.get(connectionId);
     // 開いている tako のセッションは、同じプラグインを直接読み込んでいる
     if (sessionId && this.#options.isScheduled(sessionId) !== null) return [];
+    const { notify, logError, listWaitMs } = this.#options;
     const lists = await Promise.all(
       [...this.#options.plugins.mcps()].map(async ([plugin, mcp]) => {
-        const definitions = await this.#listInTime(connectionId, mcp);
+        const definitions = await toolsInTime(mcp, {
+          waitMs: listWaitMs,
+          late: () => {
+            if (this.#clients.has(connectionId)) notify(connectionId);
+          },
+          logError,
+        });
         return definitions.map((definition) => ({ plugin, definition }));
       }),
     );
     return lists.flat();
   }
 
-  async #listInTime(
-    connectionId: string,
-    mcp: PluginMcp,
-  ): Promise<ToolDefinition[]> {
-    const { notify, logError, listWaitMs = LIST_WAIT_MS } = this.#options;
-    const listing = mcp.modelTools().catch((error): ToolDefinition[] => {
-      logError(error);
-      return [];
-    });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), listWaitMs);
-    });
-    const listed = await Promise.race([listing, late]);
-    clearTimeout(timer);
-    if (listed) return listed;
-    void listing.then((definitions) => {
-      if (definitions.length > 0 && this.#clients.has(connectionId))
-        notify(connectionId);
-    });
-    return [];
-  }
-
   async callTool(
     connectionId: string,
-    plugin: string,
-    tool: string,
-    input: Record<string, unknown>,
+    request: Omit<RpcParams<"external.callTool">, "connectionId">,
   ): Promise<unknown> {
     const client = this.get(connectionId);
+    const { callId } = request;
+    const stop = new AbortController();
+    client.calls.set(callId, stop);
+    try {
+      return await this.#call(connectionId, client, request, stop.signal);
+    } finally {
+      client.calls.delete(callId);
+    }
+  }
+
+  /** 実行中のツールをやめ、プラグインにも伝える。 */
+  cancel(connectionId: string, callId: string): void {
+    this.get(connectionId).calls.get(callId)?.abort();
+  }
+
+  async #call(
+    connectionId: string,
+    client: ExternalClient,
+    {
+      plugin,
+      tool,
+      arguments: input,
+    }: Omit<RpcParams<"external.callTool">, "connectionId">,
+    signal: AbortSignal,
+  ): Promise<unknown> {
     const shared = this.#options.plugins.mcps().get(plugin);
     if (!shared) throw new CommandError(RPC_ERROR.notFound, "Plugin not found");
     const definitions = await shared.modelTools();
@@ -119,7 +131,11 @@ export class ExternalClients {
     if (this.#clients.get(connectionId) !== client) throw unknownConnection();
     const own = this.#own(client, plugin, shared);
     try {
-      return await own.callTool(tool, input, CALL_TIMEOUT_MS);
+      signal.throwIfAborted();
+      return await own.callTool(tool, input, {
+        timeout: CALL_TIMEOUT_MS,
+        signal,
+      });
     } catch (error) {
       if (error instanceof CommandError) throw error;
       throw new CommandError(

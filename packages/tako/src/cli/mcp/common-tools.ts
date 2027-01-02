@@ -96,9 +96,11 @@ const ask = commonTool(
       answer = await waiting.ask(link, questions, signal);
     } catch (error) {
       if (!(error instanceof RpcClientError)) throw error;
-      const port = await link.port();
+      const open = link.current
+        ? `, or ask the user to open ${urlOf(link.current.port)}`
+        : "";
       return text(
-        `${error.message} Ask in your own conversation, or ask the user to open ${urlOf(port)}.`,
+        `${error.message} Ask in your own conversation${open}.`,
         true,
       );
     }

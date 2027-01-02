@@ -9,6 +9,9 @@ it("起動元の Claude のセッションを示す値だけを除く", () => {
       CLAUDE_CONFIG_DIR: "/srv/claude",
       CLAUDE_CODE_USE_BEDROCK: "1",
       CLAUDE_CODE_SKIP_BEDROCK_AUTH: "1",
+      CLAUDE_CODE_OAUTH_TOKEN: "token",
+      MCP_TIMEOUT: "1000",
+      MCP_TOOL_TIMEOUT: "2000",
       CLAUDECODE: "1",
       AI_AGENT: "agent",
       CLAUDE_PROJECT_DIR: "/srv/app",
@@ -24,5 +27,17 @@ it("起動元の Claude のセッションを示す値だけを除く", () => {
     CLAUDE_CONFIG_DIR: "/srv/claude",
     CLAUDE_CODE_USE_BEDROCK: "1",
     CLAUDE_CODE_SKIP_BEDROCK_AUTH: "1",
+    CLAUDE_CODE_OAUTH_TOKEN: "token",
+    MCP_TIMEOUT: "1000",
+    MCP_TOOL_TIMEOUT: "2000",
   });
+});
+
+it("起動元のアプリが更新する認証は、更新を受け取れないので引き継がない", () => {
+  expect(
+    withoutClaudeSession({
+      CLAUDE_CODE_OAUTH_TOKEN: "token",
+      CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH: "1",
+    }),
+  ).toEqual({});
 });

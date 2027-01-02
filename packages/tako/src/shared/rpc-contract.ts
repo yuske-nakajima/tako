@@ -1056,6 +1056,8 @@ export const rpcMethods = {
       plugin: z.string().min(1),
       tool: z.string().min(1),
       arguments: z.record(z.string(), z.unknown()),
+      /** 呼ぶ側が決める。external.cancel でやめるときに使う。 */
+      callId: z.uuid(),
     }),
     result: z.object({ result: callToolResultSchema }),
   },
@@ -1079,11 +1081,11 @@ export const rpcMethods = {
     }),
     result: ok,
   },
-  /** 答えを待つのをやめる。答えの済んだ質問には何もしない。 */
+  /** ツールの実行か、答えを待つのをやめる。requestId は callId か questionId。済んだものには何もしない。 */
   "external.cancel": {
     params: z.strictObject({
       connectionId: z.string().min(1),
-      questionId: z.uuid(),
+      requestId: z.uuid(),
     }),
     result: ok,
   },

@@ -18,7 +18,11 @@ export function nameTools(tools: readonly ExternalTool[]) {
     let name = `${plugin}_${normalizeToolName(definition.name)}`;
     while (named.has(name)) name += "_";
     const { _meta: meta, ...rest } = definition;
-    const { ui: _, ...kept } = (meta ?? {}) as Record<string, unknown>;
+    const {
+      ui: _,
+      "ui/resourceUri": __,
+      ...kept
+    } = (meta ?? {}) as Record<string, unknown>;
     named.set(name, {
       plugin,
       tool: definition.name,

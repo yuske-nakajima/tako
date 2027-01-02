@@ -50,6 +50,7 @@ async function whoami(connectionId: string, plugin = "alpha") {
     plugin,
     tool: "whoami",
     arguments: {},
+    callId: randomUUID(),
   });
   return (result.content as { text: string }[])[0]?.text;
 }
@@ -112,7 +113,12 @@ it("tako のセッションは同じプラグインを直接読み込むので�
 it("画面専用のツール、ないツール、ないプラグインは呼べない", async () => {
   await link(port, await copyPlugin("alpha"));
   const { id } = await open();
-  const params = { connectionId: id, plugin: "alpha", arguments: {} };
+  const params = {
+    connectionId: id,
+    plugin: "alpha",
+    arguments: {},
+    callId: randomUUID(),
+  };
   for (const tool of ["echo", "missing"])
     await expect(
       call("external.callTool", { ...params, tool }),

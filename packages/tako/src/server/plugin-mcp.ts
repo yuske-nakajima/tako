@@ -284,17 +284,14 @@ export class PluginMcp {
     return { html, csp: ui.csp ?? null, permissions: ui.permissions ?? null };
   }
 
-  /** @param timeoutMs 省くと、MCP のクライアントの既定の時間まで待つ */
+  /** @param options 省くと、MCP のクライアントの既定の時間まで待つ */
   async callTool(
     name: string,
     input: Record<string, unknown>,
-    timeoutMs?: number,
+    options?: { timeout: number; signal: AbortSignal },
   ) {
     const client = await this.#connect();
-    return client.callTool(
-      { name, arguments: input },
-      timeoutMs === undefined ? undefined : { timeout: timeoutMs },
-    );
+    return client.callTool({ name, arguments: input }, options);
   }
 
   async close(): Promise<void> {

@@ -375,15 +375,8 @@ export function createCommands(context: CommandContext): Commands {
     "external.tools": async ({ connectionId }) => ({
       tools: await externals.tools(connectionId),
     }),
-    "external.callTool": async (params) => ({
-      result: toolResult(
-        await externals.callTool(
-          params.connectionId,
-          params.plugin,
-          params.tool,
-          params.arguments,
-        ),
-      ),
+    "external.callTool": async ({ connectionId, ...request }) => ({
+      result: toolResult(await externals.callTool(connectionId, request)),
     }),
     "external.show": ({ connectionId, view }) => ({
       pages: externalBoard.show(externals.get(connectionId), view),
@@ -393,8 +386,9 @@ export function createCommands(context: CommandContext): Commands {
       externalBoard.ask(source, waiting, questions);
       return { ok: true };
     },
-    "external.cancel": ({ connectionId, questionId }) => {
-      externalBoard.cancel(connectionId, questionId);
+    "external.cancel": ({ connectionId, requestId }) => {
+      externals.cancel(connectionId, requestId);
+      externalBoard.cancel(connectionId, requestId);
       return { ok: true };
     },
     "external.point": async ({ connectionId, ...request }) => {
