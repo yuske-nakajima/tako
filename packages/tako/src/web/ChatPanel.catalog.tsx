@@ -1,5 +1,6 @@
 import type { Chat } from "../shared/rpc-contract.js";
-import { ChatButton, ChatPanel } from "./ChatPanel.js";
+import { ChatButton } from "./ChatButton.js";
+import { ChatPanel } from "./ChatPanel.js";
 import { defineCatalog } from "./catalog/defineCatalog.js";
 import { appHandlers, SAMPLE_CWD } from "./catalog/samples.js";
 
@@ -40,6 +41,7 @@ export default defineCatalog<{
       {!open && <ChatButton waiting={1} focus={false} onOpen={noop} />}
       <ChatPanel
         layout={{ open, maximized: false, width: 400, sessionId }}
+        restored
         actions={{
           select: noop,
           setOpen: noop,

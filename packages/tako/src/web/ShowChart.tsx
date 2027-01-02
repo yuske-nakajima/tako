@@ -2,9 +2,9 @@ import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import type { ShowView } from "../shared/show-view.js";
 import { axisTicks, barPath, linePath } from "./chart-scale.js";
 import { useT } from "./i18n.js";
-import { ScrollRegion } from "./ScrollRegion.js";
+import { ShowChartTable } from "./ShowChartTable.js";
 
-type Chart = Extract<ShowView, { kind: "chart" }>;
+export type Chart = Extract<ShowView, { kind: "chart" }>;
 
 const HEIGHT = 240;
 const TOP = 12;
@@ -194,35 +194,7 @@ export function ShowChart({ view }: { view: Chart }) {
           </div>
         )}
       </div>
-      <details className="show-data">
-        <summary>{t("show.asTable")}</summary>
-        <ScrollRegion label={t("show.asTable")}>
-          <table>
-            <thead>
-              <tr>
-                <td />
-                {series.map(({ name }, index) => (
-                  <th key={`${index}:${name}`} scope="col" data-number>
-                    {name}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {labels.map((label, at) => (
-                <tr key={`${at}:${label}`}>
-                  <th scope="row">{label}</th>
-                  {series.map(({ name, values }, index) => (
-                    <td key={`${index}:${name}`} data-number>
-                      {text(values[at])}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </ScrollRegion>
-      </details>
+      <ShowChartTable view={view} text={text} />
     </div>
   );
 }

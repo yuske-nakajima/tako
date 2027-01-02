@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { Chat } from "../shared/rpc-contract.js";
 import { ChatConversation } from "./ChatConversation.js";
+import { ChatHead } from "./ChatHead.js";
 import { ChatList } from "./ChatList.js";
 import { ChatStart } from "./ChatStart.js";
 import { useT } from "./i18n.js";
-import { ExpandIcon } from "./panes.js";
 import { ReferenceChip } from "./ReferenceCard.js";
 import { EdgeResizer } from "./SidebarResizer.js";
-import { TakoMark } from "./TakoMark.js";
 import {
   baseName,
   CHAT_WIDTH,
@@ -17,47 +16,10 @@ import {
 } from "./useChat.js";
 import type { AttachedSelection } from "./useViewing.js";
 
-/** 右下の、チャットの欄を開くボタン。答えを待っている会話の数を出す。 */
-export function ChatButton({
-  waiting,
-  focus,
-  onOpen,
-}: {
-  waiting: number;
-  /** 欄を閉じた人の焦点を受ける。 */
-  focus: boolean;
-  onOpen: () => void;
-}) {
-  const t = useT();
-  const button = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (focus) button.current?.focus();
-  }, [focus]);
-  const label =
-    waiting > 0 ? t("chat.openWaiting", { count: waiting }) : t("chat.open");
-  return (
-    <button
-      ref={button}
-      type="button"
-      className="chat-button"
-      aria-label={label}
-      aria-expanded={false}
-      title={label}
-      onClick={onOpen}
-    >
-      <TakoMark waiting={false} highlight={false} />
-      {waiting > 0 && (
-        <span className="chat-badge" aria-hidden="true">
-          {waiting}
-        </span>
-      )}
-    </button>
-  );
-}
-
 /** 全プラグインに共通のチャットの欄。 */
 export function ChatPanel({
   layout,
+  restored,
   actions,
   overlay,
   narrow,
@@ -72,6 +34,8 @@ export function ChatPanel({
   onDismiss,
 }: {
   layout: ChatLayout;
+  /** ページを読み込んだときから開いていた。利用者が開いたのではないので、焦点を移さない。 */
+  restored: boolean;
   actions: ChatActions;
   /** ほかの画面に重ねている。 */
   overlay: boolean;
@@ -96,7 +60,7 @@ export function ChatPanel({
   const panel = useRef<HTMLElement>(null);
   const [listing, setListing] = useState(false);
   const { open, sessionId } = layout;
-  const wasOpen = useRef(open);
+  const wasOpen = useRef(restored);
   useEffect(() => {
     if (open && !wasOpen.current)
       (panel.current?.querySelector("textarea") ?? panel.current)?.focus();
@@ -121,14 +85,6 @@ export function ChatPanel({
   const consume = () => {
     if (attached) onDismiss(attached);
   };
-  const title = listing
-    ? t("chat.list")
-    : sessionId === null
-      ? t("chat.new")
-      : current?.title || t("chat.title");
-
-  const expandLabel = t(layout.maximized ? "chat.restore" : "chat.maximize");
-
   return (
     <aside
       ref={panel}
@@ -150,55 +106,15 @@ export function ChatPanel({
           className="dock-resizer"
         />
       )}
-      <header className="chat-head">
-        <button
-          type="button"
-          className="small"
-          aria-pressed={listing}
-          onClick={() => setListing((shown) => !shown)}
-        >
-          {t("chat.list")}
-        </button>
-        <div className="chat-title">
-          <h2 title={title}>{title}</h2>
-          {!listing && current && (
-            <p className="muted" title={current.repository ?? undefined}>
-              {current.repository === null
-                ? t("chat.undecided")
-                : baseName(current.repository)}
-            </p>
-          )}
-        </div>
-        <button
-          type="button"
-          className="small"
-          disabled={!listing && sessionId === null}
-          onClick={() => navigate(null)}
-        >
-          {t("chat.newShort")}
-        </button>
-        {!narrow && (
-          <button
-            type="button"
-            className="pane-button"
-            aria-pressed={layout.maximized}
-            aria-label={expandLabel}
-            title={expandLabel}
-            onClick={actions.toggleMaximized}
-          >
-            <ExpandIcon expanded={layout.maximized} />
-          </button>
-        )}
-        <button
-          type="button"
-          className="small"
-          aria-label={t("chat.close")}
-          title={t("chat.close")}
-          onClick={() => actions.setOpen(false)}
-        >
-          ×
-        </button>
-      </header>
+      <ChatHead
+        layout={layout}
+        actions={actions}
+        narrow={narrow}
+        current={current}
+        listing={listing}
+        onToggleList={() => setListing((shown) => !shown)}
+        onNew={() => navigate(null)}
+      />
       {elsewhere && !listing && (
         <p className="chat-switch">
           <button

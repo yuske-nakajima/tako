@@ -307,6 +307,7 @@ export function PluginFrame({
   onLocate,
   onOpenSession,
   onViewing,
+  onMessage: onSending,
 }: {
   plugin: string;
   origin: string;
@@ -325,6 +326,8 @@ export function PluginFrame({
   onOpenSession?: (sessionId: string) => void;
   /** 画面が、見ている場所と選んだ内容を知らせたとき。読み込み直すか閉じると null。 */
   onViewing?: (viewing: TakoViewing | null) => void;
+  /** 利用者の操作で、画面が開いているセッションへ文を送る前。終わってから送る。 */
+  onMessage?: () => Promise<void>;
 }) {
   const key = viewKey({ plugin, path });
   // 画面が知っている自分の場所。戻る・進むで URL がこれと違うときだけ、画面に伝える
@@ -381,6 +384,7 @@ export function PluginFrame({
       };
       if (!sessionId || !isOperated()) return answer(false);
       try {
+        await onSending?.();
         await rpcCall("session.appMessage", {
           sessionId,
           plugin,
@@ -392,7 +396,7 @@ export function PluginFrame({
         answer(false);
       }
     },
-    [origin, plugin, sessionId, isOperated],
+    [origin, plugin, sessionId, isOperated, onSending],
   );
   /** 画面の文を、プラグインが鍵ごとに持つ会話へ送り、送ったセッションを答える。 */
   const converse = useCallback(
@@ -627,6 +631,7 @@ export function PluginDock({
   onLocate,
   onOpenSession,
   onViewing,
+  onMessage,
 }: {
   plugins: PluginSummary[] | null;
   layout: DockLayout;
@@ -648,6 +653,8 @@ export function PluginDock({
   onOpenSession?: (sessionId: string) => void;
   /** 画面が見ている場所と選んだ内容。view は画面の鍵。 */
   onViewing?: (view: string, viewing: TakoViewing | null) => void;
+  /** 利用者の操作で、画面が開いているセッションへ文を送る前。終わってから送る。 */
+  onMessage?: () => Promise<void>;
 }) {
   const t = useT();
   if (layout.open.length === 0) return null;
@@ -769,6 +776,7 @@ export function PluginDock({
                 }
                 onOpenSession={onOpenSession}
                 onViewing={(viewing) => onViewing?.(key, viewing)}
+                onMessage={onMessage}
               />
             )}
           </div>

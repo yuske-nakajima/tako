@@ -383,13 +383,7 @@ it("返答の途中は、ボタンを押せない", async () => {
   expect((button as HTMLButtonElement).disabled).toBe(true);
 });
 
-it("指し示しが届くと、全体に広げたチャットを元の幅に戻す", async () => {
-  start({
-    chats: [chat("s1", REPO)],
-    layout: { open: true, maximized: true, sessionId: "s1" },
-  });
-  await screen.findByRole("button", { name: "Restore chat width" });
-  await screen.findByTitle("graph");
+const pointAtGraph = () =>
   act(() =>
     dispatchServerEvent(
       JSON.stringify({
@@ -405,11 +399,68 @@ it("指し示しが届くと、全体に広げたチャットを元の幅に戻�
       }),
     ),
   );
+
+it("指し示しが届くと、全体に広げたチャットを元の幅に戻す", async () => {
+  start({
+    chats: [chat("s1", REPO)],
+    layout: { open: true, maximized: true, sessionId: "s1" },
+  });
+  await screen.findByRole("button", { name: "Restore chat width" });
+  await screen.findByTitle("graph");
+  pointAtGraph();
   expect(
     await screen.findByRole("button", {
       name: "Expand chat to the whole window",
     }),
   ).toBeDefined();
+});
+
+it("狭い窓では広げるボタンを出さず、指し示しが届くと欄を閉じる", async () => {
+  vi.stubGlobal("innerWidth", 375);
+  start({
+    chats: [chat("s1", REPO)],
+    layout: { open: true, sessionId: "s1" },
+  });
+  await screen.findByRole("button", { name: "Close chat" });
+  expect(
+    screen.queryByRole("button", { name: "Expand chat to the whole window" }),
+  ).toBeNull();
+  await screen.findByTitle("graph");
+  pointAtGraph();
+  fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+  expect(screen.getByRole("button", { name: "Close chat" })).toBeDefined();
+});
+
+it("閉じたチャットの会話へ画面が文を送ると、欄を開く", async () => {
+  vi.stubGlobal("navigator", {
+    ...window.navigator,
+    userActivation: { isActive: true },
+  });
+  start({
+    chats: [chat("s1", REPO)],
+    layout: { open: false, sessionId: "s1" },
+  });
+  (await screen.findByTitle("graph")).focus();
+  await post("graph", {
+    type: "tako:message",
+    version: 1,
+    id: "1",
+    text: "hi",
+  });
+  expect(
+    await screen.findByRole("button", { name: "Close chat" }),
+  ).toBeDefined();
+  await waitFor(() =>
+    expect(paramsOf("session.appMessage")).toEqual([
+      { sessionId: "s1", plugin: "graph", tool: null, text: "hi" },
+    ]),
+  );
+  // 止まった会話に送って断られないよう、先に開き直す
+  const methods = calls.map(({ method }) => method);
+  expect(methods.indexOf("chat.open")).toBeGreaterThan(-1);
+  expect(methods.indexOf("chat.open")).toBeLessThan(
+    methods.indexOf("session.appMessage"),
+  );
 });
 
 it("境目の矢印キーで、窓に収まる幅まで広げ、狭くもできる", async () => {
@@ -425,6 +476,16 @@ it("境目の矢印キーで、窓に収まる幅まで広げ、狭くもでき�
   expect(now()).toBe(chatPlace(parseChatLayout(null), window.innerWidth).limit);
   for (let i = 0; i < 100; i++) fireEvent.keyDown(edge, { key: "ArrowRight" });
   expect(now()).toBe(CHAT_WIDTH.min);
+});
+
+it("利用者が開いた欄は入力欄に焦点を移し、読み込んだときから開いていた欄は移さない", async () => {
+  start({ layout: { open: false } });
+  fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+  expect(document.activeElement?.tagName).toBe("TEXTAREA");
+  cleanup();
+  start({ layout: { open: true } });
+  await screen.findByRole("button", { name: "Close chat" });
+  expect(document.activeElement).toBe(document.body);
 });
 
 it("狭い窓では重ね、広い窓では会話の画面に幅を残す", () => {

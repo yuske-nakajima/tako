@@ -11,7 +11,8 @@ import { flushSync } from "react-dom";
 import { rpcCall } from "../shared/rpc-client.js";
 import type { Model, SessionSummary } from "../shared/rpc-contract.js";
 import { useUnread } from "./activity.js";
-import { ChatButton, ChatPanel } from "./ChatPanel.js";
+import { ChatButton } from "./ChatButton.js";
+import { ChatPanel } from "./ChatPanel.js";
 import { I18nProvider, LanguageSelect, type Translate, useT } from "./i18n.js";
 import { isModKey } from "./keys.js";
 import { ModelsContext } from "./ModelSelect.js";
@@ -239,11 +240,11 @@ function TakoApp() {
   const [chat, chatActions] = useChatLayout();
   // 閉じたまま始めたページでは、会話を動かさない。1 度開いたら、閉じても会話と書きかけの文を残す
   const chatOpened = useRef(chat.open);
+  const chatRestored = useRef(chat.open);
   if (chat.open) chatOpened.current = true;
   const chats = useChats(connection);
-  const chatSession = chatOpened.current ? chat.sessionId : null;
-  // プラグインの画面がつながるセッション。会話の画面を先にする
-  const linked = selected ?? chatSession;
+  // プラグインの画面がつながるセッション。会話の画面を先にする。チャットは閉じていてもつなぐ
+  const linked = selected ?? chat.sessionId;
   const linkedCwd = useSessionPlace(
     linked,
     [...lists.open, ...lists.past],
@@ -340,7 +341,7 @@ function TakoApp() {
   const plugins = usePlugins(connection);
   const pointing = usePointing({
     sessionId: selected,
-    chatSessionId: chatSession,
+    chatSessionId: chat.sessionId,
     plugins,
     layout: dock,
     actions: dockActions,
@@ -351,10 +352,21 @@ function TakoApp() {
   const chatRoom = chatPlace(chat, fullWidth);
   const windowWidth = fullWidth - chatRoom.column;
   const covered = chat.open && chatRoom.overlay;
-  const pointed = pointing.pending !== null;
+  const showLinkedChat = useCallback(async () => {
+    if (selected !== null || chat.sessionId === null) return;
+    // 見えていない会話へ、送ったことがわからないまま文を届けない
+    chatActions.setOpen(true);
+    // 止まった会話は、開き直すまで文を受け取れない
+    await rpcCall("chat.open", { sessionId: chat.sessionId });
+  }, [selected, chat.sessionId, chatActions]);
+  const pointed = pointing.pending?.requestId ?? null;
+  const uncovered = useRef<string | null>(null);
   useEffect(() => {
-    // Claude が指し示した場所を、チャットの下に隠したままにしない
-    if (pointed && covered) chatActions.uncover(chatRoom.narrow);
+    // Claude が指し示した場所を、チャットの下に隠したままにしない。
+    // 退けるのは依頼ごとに 1 度だけにし、利用者が開き直した欄を閉じない
+    if (pointed === null || pointed === uncovered.current) return;
+    uncovered.current = pointed;
+    if (covered) chatActions.uncover(chatRoom.narrow);
   }, [pointed, covered, chatRoom.narrow, chatActions]);
   const sidebarHidden = hiddenPanes.sidebar;
   const expanded = hiddenPanes.main && docked;
@@ -663,6 +675,7 @@ function TakoApp() {
           onLocate={locate}
           onOpenSession={openSession}
           onViewing={viewing.report}
+          onMessage={showLinkedChat}
         />
       </div>
       {!chat.open && (
@@ -676,6 +689,7 @@ function TakoApp() {
         <PluginsContext.Provider value={plugins}>
           <ChatPanel
             layout={chat}
+            restored={chatRestored.current}
             actions={chatActions}
             overlay={chatRoom.overlay}
             narrow={chatRoom.narrow}

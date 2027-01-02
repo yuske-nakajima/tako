@@ -60,6 +60,10 @@
   flex-direction: column;
   background: var(--tako-color-background);
   border-left: 1px solid var(--tako-color-border);
+}
+
+/* 全体の :focus-visible の枠に負けない強さで消す */
+aside.chat-panel:focus-visible {
   outline: none;
 }
 
