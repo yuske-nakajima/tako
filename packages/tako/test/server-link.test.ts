@@ -120,6 +120,22 @@ it("つなぎ直して聞いた質問の答えを受け取る", async () => {
   link.close();
 });
 
+it("つなぐ間にやめた呼び出しを、つながったあとに送らない", async () => {
+  const methods: string[] = [];
+  const stub = await startStub((method) => methods.push(method));
+  stubs.push(stub);
+  const stop = new AbortController();
+  const link = linkTo(() => {
+    stop.abort(new Error("canceled"));
+    return stub.port;
+  });
+  await expect(
+    link.call("external.show", { view }, stop.signal),
+  ).rejects.toThrow("canceled");
+  expect(methods).toEqual(["external.open"]);
+  link.close();
+});
+
 it("閉じたあとは、サーバーを探しも起動もしない", async () => {
   const connect = vi.fn(async () => ({ port: 1 }));
   const link = new ServerLink({

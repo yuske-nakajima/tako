@@ -129,19 +129,17 @@ export function createRelay(options: RelayOptions): Server {
     const listed = named.get(name);
     if (!listed) return text(`tako has no tool named "${name}".`, true);
     const { plugin, tool } = listed;
-    signal.throwIfAborted();
     const callId = randomUUID();
     const cancel = () => {
       link.callIfOpen("external.cancel", { requestId: callId }).catch(() => {});
     };
     signal.addEventListener("abort", cancel, { once: true });
     try {
-      const called = await link.call("external.callTool", {
-        plugin,
-        tool,
-        arguments: input,
-        callId,
-      });
+      const called = await link.call(
+        "external.callTool",
+        { plugin, tool, arguments: input, callId },
+        signal,
+      );
       // 形は、サーバーが契約と照合している
       return called.result.result as CallToolResult;
     } finally {

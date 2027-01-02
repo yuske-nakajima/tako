@@ -71,8 +71,8 @@ const show = commonTool(
     "Limits: 8 series of 500 points, 20 columns by 200 rows.",
   ].join(" "),
   z.object({ view: displayViewSchema }),
-  async (input, { link }) => {
-    const { result, port } = await link.call("external.show", input);
+  async (input, { link, signal }) => {
+    const { result, port } = await link.call("external.show", input, signal);
     return text(
       result.pages > 0
         ? "Shown to the user in tako's chat panel."
@@ -137,8 +137,8 @@ const point = commonTool(
       .optional()
       .describe("A short explanation shown next to the target."),
   }),
-  async (input, { link }) => {
-    const { result, port } = await link.call("external.point", input);
+  async (input, { link, signal }) => {
+    const { result, port } = await link.call("external.point", input, signal);
     return text(
       result.result === "unavailable"
         ? `${result.text} tako is at ${urlOf(port)}.`

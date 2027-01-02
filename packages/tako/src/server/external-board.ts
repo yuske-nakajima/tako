@@ -74,13 +74,14 @@ export class ExternalBoard {
     waiting: Posted["waiting"],
   ): void {
     const item = { id: randomUUID(), client, cwd, at: Date.now(), content };
-    const posted = [...this.#posted, { item, waiting }];
+    let excess = this.#posted.length + 1 - ITEMS_LIMIT;
     // 待っている質問を消すと、答えを受け取れなくなる
-    const oldest = posted.findIndex((other) => !other.waiting);
-    this.#posted =
-      posted.length > ITEMS_LIMIT && oldest !== -1
-        ? posted.toSpliced(oldest, 1)
-        : posted;
+    const kept = this.#posted.filter((other) => {
+      if (excess <= 0 || other.waiting) return true;
+      excess -= 1;
+      return false;
+    });
+    this.#posted = [...kept, { item, waiting }];
   }
 
   #find(itemId: string): Posted {

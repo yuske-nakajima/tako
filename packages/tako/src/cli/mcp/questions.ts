@@ -52,10 +52,11 @@ export class WaitingQuestions {
         ?.reject(new Error("The question was canceled."));
     };
     try {
-      const { connectionId } = await link.call("external.ask", {
-        questionId,
-        questions,
-      });
+      const { connectionId } = await link.call(
+        "external.ask",
+        { questionId, questions },
+        signal,
+      );
       const waiting = this.#waiting.get(questionId);
       if (waiting) waiting.connectionId = connectionId;
       // 受け取った応答を読む間に、切れていることがある

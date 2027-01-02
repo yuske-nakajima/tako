@@ -139,6 +139,8 @@ export class PluginMcp {
   readonly #logError: (error: unknown) => void;
   readonly #caller: PluginMcpCaller | null;
   #client: Promise<Client> | null = null;
+  /** つないでいる途中の、起動したプロセス。 */
+  #starting: StdioClientTransport | null = null;
   #tools: Promise<DeclaredTool[]> | null = null;
   #closed = false;
 
@@ -179,6 +181,7 @@ export class PluginMcp {
         this.#npxDirectory,
       );
       await mkdir(cwd, { recursive: true });
+      if (this.#closed) throw unavailable("The plugin was removed");
       const client = new Client({ name: "tako", version: "1" });
       const transport = new StdioClientTransport({
         command: config.command,
@@ -197,6 +200,7 @@ export class PluginMcp {
         this.#client = null;
         this.#tools = null;
       };
+      this.#starting = transport;
       try {
         await client.connect(transport, { timeout: REQUEST_TIMEOUT_MS });
       } catch (error) {
@@ -204,6 +208,8 @@ export class PluginMcp {
         throw unavailable(
           `プラグインの MCP につなげません: ${error instanceof Error ? error.message : String(error)}`,
         );
+      } finally {
+        this.#starting = null;
       }
       if (this.#closed) {
         await client.close();
@@ -300,6 +306,8 @@ export class PluginMcp {
     this.#client = null;
     this.#tools = null;
     if (!client) return;
+    // 起動に答えないプロセスを、つなぐ時間の上限まで待たない
+    await this.#starting?.close().catch(this.#logError);
     try {
       await (await client).close();
     } catch (error) {

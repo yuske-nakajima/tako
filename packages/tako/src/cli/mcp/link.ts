@@ -154,13 +154,18 @@ export class ServerLink {
     return { result, port, connectionId };
   }
 
-  /** つながっていなければつなぐ。 */
+  /**
+   * つながっていなければつなぐ。
+   * @param signal 呼ぶ側がやめた合図。つなぐ間に届いたら、送らない
+   */
   async call<M extends ConnectedMethod>(
     method: M,
     params: Omit<RpcParams<M>, "connectionId">,
+    signal?: AbortSignal,
   ) {
     for (let attempt = 1; ; attempt += 1) {
       const opened = await this.#ensure();
+      signal?.throwIfAborted();
       try {
         return await this.#request(opened, method, params);
       } catch (error) {
