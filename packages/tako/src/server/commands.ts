@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import { APP_VERSION } from "../meta.js";
 import {
+  type CallToolResult,
   callToolResultSchema,
   PROTOCOL_VERSION,
   RPC_ERROR,
@@ -15,9 +16,11 @@ import {
 import type { AgentSdk } from "./agent.js";
 import type { ChatManager } from "./chats.js";
 import { CommandError } from "./command-error.js";
+import type { ExternalBoard } from "./external-board.js";
+import type { ExternalClients } from "./external-clients.js";
 import type { PluginEventHub } from "./plugin-events.js";
 import { originKey, type PluginManager } from "./plugins.js";
-import type { PointingHub } from "./pointing.js";
+import { describeOutcome, type PointingHub } from "./pointing.js";
 import type { ScheduleManager } from "./schedules.js";
 import { DEFAULT_SETTING_SOURCES, type SessionManager } from "./sessions.js";
 import type { TerminalManager } from "./terminal.js";
@@ -37,6 +40,8 @@ export interface CommandContext {
   plugins: PluginManager;
   pointing: PointingHub;
   pluginEvents: PluginEventHub;
+  externals: ExternalClients;
+  externalBoard: ExternalBoard;
   sdk: AgentSdk;
   terminals: TerminalManager;
   /** 画面の /ws の接続が開いているか。 */
@@ -89,9 +94,20 @@ function requireTitle(title: string): string {
   return characters.slice(0, CONVERSATION_TITLE_LIMIT).join("");
 }
 
+function toolResult(value: unknown): CallToolResult {
+  const result = callToolResultSchema.safeParse(value);
+  if (!result.success)
+    throw new CommandError(
+      RPC_ERROR.internal,
+      "The plugin returned a result that is not a tool result",
+    );
+  return result.data;
+}
+
 /** すべての操作を、入力の検証を含めて受け持つ。通信の方式には依存しない。 */
 export function createCommands(context: CommandContext): Commands {
   const { sessions, chats, schedules, terminals, plugins } = context;
+  const { externals, externalBoard } = context;
   const expected = Buffer.from(context.pageToken);
   const requireToken = (token: string) => {
     const given = Buffer.from(token);
@@ -313,20 +329,13 @@ export function createCommands(context: CommandContext): Commands {
     "plugin.readAppResource": ({ plugin, uri }) =>
       plugins.readAppResource(plugin, uri),
     "plugin.callAppTool": async (params) => {
-      const result = callToolResultSchema.safeParse(
-        await plugins.callAppTool(
-          params.plugin,
-          params.tool,
-          params.arguments,
-          params.confirmed,
-        ),
+      const result = await plugins.callAppTool(
+        params.plugin,
+        params.tool,
+        params.arguments,
+        params.confirmed,
       );
-      if (!result.success)
-        throw new CommandError(
-          RPC_ERROR.internal,
-          "The plugin returned a result that is not a tool result",
-        );
-      return { result: result.data };
+      return { result: toolResult(result) };
     },
     "session.appMessage": ({ sessionId, plugin, tool, text }) => {
       sessions.sendFromApp(sessionId, { plugin, tool }, text);
@@ -357,6 +366,52 @@ export function createCommands(context: CommandContext): Commands {
     "plugin.remove": ({ name }) => plugins.remove(name),
     "plugin.removeData": async ({ name }) => {
       await plugins.removeData(name);
+      return { ok: true };
+    },
+    "external.open": ({ connectionId, ...client }) => {
+      externals.open(connectionId, client);
+      return { ok: true };
+    },
+    "external.tools": async ({ connectionId }) => ({
+      tools: await externals.tools(connectionId),
+    }),
+    "external.callTool": async (params) => ({
+      result: toolResult(
+        await externals.callTool(
+          params.connectionId,
+          params.plugin,
+          params.tool,
+          params.arguments,
+        ),
+      ),
+    }),
+    "external.show": ({ connectionId, view }) => ({
+      pages: externalBoard.show(externals.get(connectionId), view),
+    }),
+    "external.ask": ({ questions, ...waiting }) => {
+      const source = externals.get(waiting.connectionId);
+      externalBoard.ask(source, waiting, questions);
+      return { ok: true };
+    },
+    "external.cancel": ({ connectionId, questionId }) => {
+      externalBoard.cancel(connectionId, questionId);
+      return { ok: true };
+    },
+    "external.point": async ({ connectionId, ...request }) => {
+      const { sessionId } = externals.get(connectionId);
+      const outcome = await context.pointing.point(sessionId, request);
+      return {
+        result: outcome.result,
+        text: describeOutcome(request, outcome),
+      };
+    },
+    "external.list": () => ({ items: externalBoard.list() }),
+    "external.respond": ({ itemId, answers }) => {
+      externalBoard.respond(itemId, answers);
+      return { ok: true };
+    },
+    "external.dismiss": ({ itemId }) => {
+      externalBoard.dismiss(itemId);
       return { ok: true };
     },
     "permission.respond": ({ sessionId, requestId, decision }) => {

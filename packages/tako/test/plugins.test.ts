@@ -930,7 +930,12 @@ describe("MCP Apps のツール", () => {
       expect(
         await manager.callAppTool("minimal", "whoami", {}, false),
       ).toMatchObject({
-        content: [{ type: "text", text: "tako session: home/fallback" }],
+        content: [
+          {
+            type: "text",
+            text: expect.stringContaining("tako session: home/fallback,"),
+          },
+        ],
       });
     } finally {
       vi.unstubAllEnvs();

@@ -39,16 +39,21 @@ export function isDisconnected(error: unknown): boolean {
   return code === "ECONNRESET" || code === "EPIPE";
 }
 
-/** 記録したサーバーの操作を呼ぶ。 */
+/**
+ * 記録したサーバーの操作を呼ぶ。
+ * @param signal 時間が来る前に、待つのをやめる合図
+ */
 export function callServer<M extends RpcMethod>(
   port: number,
   method: M,
   params: RpcParams<M>,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<RpcResult<M>> {
+  const timeout = AbortSignal.timeout(timeoutMs);
   return rpcCall(method, params, {
     endpoint: `http://127.0.0.1:${port}/rpc`,
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     fetch: loopbackFetch,
   });
 }

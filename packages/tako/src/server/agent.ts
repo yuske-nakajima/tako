@@ -19,6 +19,7 @@ import {
   showViewSchema,
   TAKO_MCP_SERVER,
 } from "../shared/show-view.js";
+import { sessionEnvironment } from "./caller-env.js";
 import type { PointRequest } from "./pointing.js";
 
 /** SDK のメッセージ。形はサーバーの組み立てで確かめながら読む。 */
@@ -91,6 +92,8 @@ export interface AgentQueryOptions {
   plugins: string[];
   /** プラグインの MCP のツールが、どのセッションから呼ばれたかを見分けるのに使う。 */
   takoSessionId: string;
+  /** 定期実行の回。プラグインが、利用者だけが決める操作を断るのに使う。 */
+  scheduled: boolean;
   executable: string;
   canUseTool: (ask: PermissionAsk) => Promise<PermissionDecision>;
   /** ツールを実行する直前に、自動で許可したものも含めて呼ぶ。 */
@@ -414,9 +417,6 @@ function segmentStart(
   return { start: 0, erased };
 }
 
-/** セッションの claude に、tako のセッションの識別子を渡す環境変数。 */
-export const TAKO_SESSION_ENV = "TAKO_SESSION_ID";
-
 /** 一覧の中で、設定に任せることを表す値。tako は、モデルを渡さないことで表す。 */
 const DEFAULT_MODEL = "default";
 /** エージェントの定義で、会話のモデルに任せることを表す値。 */
@@ -503,7 +503,10 @@ export function createAgentSdk(): AgentSdk {
               type: "local" as const,
               path: directory,
             })),
-            env: { ...process.env, [TAKO_SESSION_ENV]: options.takoSessionId },
+            env: {
+              ...process.env,
+              ...sessionEnvironment(options.takoSessionId, options.scheduled),
+            },
             mcpServers: {
               [TAKO_MCP_SERVER]: module.createSdkMcpServer({
                 name: TAKO_MCP_SERVER,

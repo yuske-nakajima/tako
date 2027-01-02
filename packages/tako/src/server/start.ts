@@ -10,6 +10,8 @@ import { AppSandbox } from "./app-sandbox.js";
 import { ChatManager } from "./chats.js";
 import { createCommands } from "./commands.js";
 import { EventHub } from "./event-hub.js";
+import { ExternalBoard } from "./external-board.js";
+import { ExternalClients } from "./external-clients.js";
 import { hasBrokenConfig } from "./plugin-config.js";
 import { PluginEventHub } from "./plugin-events.js";
 import type { PluginProcessTimings } from "./plugin-process.js";
@@ -104,6 +106,7 @@ function claim(
 export async function startServer(options: StartOptions): Promise<StartResult> {
   const instanceId = randomUUID();
   const events = new EventHub();
+  const externalEvents = new EventHub();
   let takoPort: number | null = null;
   const pluginEvents = new PluginEventHub({
     takoInstanceId: instanceId,
@@ -123,6 +126,8 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     logError: (error) => console.error(error),
     onChange: () => {
       events.publish({ type: "plugins" });
+      externals.sweep();
+      externalEvents.publish({ type: "plugins" });
       pluginEvents.wake();
     },
     timings: options.pluginTimings,
@@ -148,6 +153,24 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
       describeOutcome(request, await pointing.point(sessionId, request)),
   });
   plugins.onAdd((plugin) => sessions.addPlugin(plugin));
+  const externals = new ExternalClients({
+    plugins,
+    isConnected: (connectionId) => externalEvents.has(connectionId),
+    isScheduled: (sessionId) => sessions.isScheduled(sessionId),
+    notify: (connectionId) =>
+      externalEvents.sendTo(connectionId, { type: "plugins" }),
+    logError: (error) => console.error(error),
+  });
+  const externalBoard = new ExternalBoard({
+    publish: () => events.publish({ type: "external" }),
+    answer: (connectionId, event) => externalEvents.sendTo(connectionId, event),
+  });
+  externalEvents.onDisconnect((connectionId) => {
+    externalBoard.cancel(connectionId);
+    void externals
+      .disconnect(connectionId)
+      .catch((error) => console.error(error));
+  });
   const terminals = new TerminalManager({
     send: (connectionId, event) => events.sendTo(connectionId, event),
   });
@@ -191,6 +214,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
   sessions.setScheduledSessions(() => schedules.scheduledSessions());
   const app = await createApp({
     events,
+    externals: externalEvents,
     pageToken,
     webRoot:
       options.webRoot ??
@@ -207,6 +231,8 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
       plugins,
       pointing,
       pluginEvents,
+      externals,
+      externalBoard,
       sdk,
       terminals,
       isConnected: (connectionId) => events.has(connectionId),
@@ -228,6 +254,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     await sessions.shutdown();
     // セッションの終了のイベントを、プラグインのサーバーを止める前に送る
     await pluginEvents.close();
+    await externals.closeAll();
     await plugins.stop();
     // 進んでいた追加と削除を、予定に書き終える
     await syncing;

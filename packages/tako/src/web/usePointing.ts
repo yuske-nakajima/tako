@@ -77,6 +77,7 @@ export function usePointing(options: {
           latest.current;
         // サーバーはすべての画面の答えを待つので、セッションを開いていない画面も答える
         if (
+          event.sessionId !== null &&
           event.sessionId !== sessionId &&
           event.sessionId !== chatSessionId
         ) {
@@ -127,7 +128,8 @@ export function usePointing(options: {
   // 答える前に、別のセッションか別のタブを開くか、サーバーが止まると、
   // 利用者に見えるところで示せなくなる
   const shown = pending
-    ? (options.sessionId === pending.sessionId ||
+    ? (pending.sessionId === null ||
+        options.sessionId === pending.sessionId ||
         options.chatSessionId === pending.sessionId) &&
       options.views.active === pending.view &&
       options.plugins?.find((plugin) => plugin.name === pending.plugin)

@@ -1,5 +1,6 @@
 import { APP_VERSION } from "../meta.js";
 import { type CliAction, HELP_TEXT, parseCliArgs } from "./args.js";
+import { runMcp } from "./mcp/index.js";
 import { runPlugin, terminalIo } from "./plugin.js";
 import { connectOrStart, stopServer } from "./server-control.js";
 
@@ -15,6 +16,9 @@ async function run(action: CliAction): Promise<void> {
     case "plugin-link":
     case "plugin-remove":
       await runPlugin(action, terminalIo());
+      return;
+    case "mcp":
+      await runMcp();
       return;
     case "help":
       console.log(HELP_TEXT);

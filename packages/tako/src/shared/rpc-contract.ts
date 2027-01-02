@@ -3,7 +3,15 @@ import {
   TAKO_REFERENCE_LIMIT,
 } from "@yuske-nakajima/tako-plugin-kit";
 import { z } from "zod";
+import {
+  answersSchema,
+  externalItemSchema,
+  externalQuestionsSchema,
+  externalToolSchema,
+  questionStateSchema,
+} from "./external.js";
 import { PLUGIN_NAME, TOOL_NAME } from "./plugin-tool.js";
+import { displayViewSchema } from "./show-view.js";
 
 /** CLI とサーバーの通信の版。互換性のない変更で上げる。 */
 export const PROTOCOL_VERSION = 1;
@@ -565,6 +573,7 @@ export const callToolResultSchema = z.looseObject({
   structuredContent: z.record(z.string(), z.unknown()).optional(),
   isError: z.boolean().optional(),
 });
+export type CallToolResult = z.infer<typeof callToolResultSchema>;
 
 /** 操作の名前、引数、結果。Web UI、CLI、サーバーが共有する唯一の定義。 */
 export const rpcMethods = {
@@ -1021,6 +1030,96 @@ export const rpcMethods = {
     params: z.strictObject({ name: z.string().min(1) }),
     result: ok,
   },
+  /**
+   * 外の Claude につないだ tako の MCP が、自分の接続を名乗る。connectionId は /ws?client=external の接続の識別子。
+   * sessionId は、tako のセッションの claude がその MCP を起動したときの、セッションの識別子。
+   */
+  "external.open": {
+    params: z.strictObject({
+      connectionId: z.string().min(1),
+      client: z.string().min(1).max(200),
+      /** つないだアプリのディレクトリー。絶対パス。 */
+      cwd: z.string().min(1).nullable(),
+      sessionId: z.string().min(1).nullable(),
+    }),
+    result: ok,
+  },
+  /** 全プラグインの、モデルに出しているツール。時間内に読めないプラグインは、読めてから plugins で知らせる。 */
+  "external.tools": {
+    params: z.strictObject({ connectionId: z.string().min(1) }),
+    result: z.object({ tools: z.array(externalToolSchema) }),
+  },
+  /** モデルに出しているツールを呼ぶ。実行してよいかの確認は、呼ぶ側の Claude が利用者に求める。 */
+  "external.callTool": {
+    params: z.strictObject({
+      connectionId: z.string().min(1),
+      plugin: z.string().min(1),
+      tool: z.string().min(1),
+      arguments: z.record(z.string(), z.unknown()),
+    }),
+    result: z.object({ result: callToolResultSchema }),
+  },
+  /** チャットの欄に出す。pages は、いま開いている画面の数。 */
+  "external.show": {
+    params: z.strictObject({
+      connectionId: z.string().min(1),
+      view: displayViewSchema,
+    }),
+    result: z.object({ pages: z.int() }),
+  },
+  /**
+   * チャットの欄で利用者に聞く。questionId は呼ぶ側が決め、答えは questionId を付けた answer で届く。
+   * 開いている画面がなければ conflict。
+   */
+  "external.ask": {
+    params: z.strictObject({
+      connectionId: z.string().min(1),
+      questionId: z.uuid(),
+      questions: externalQuestionsSchema,
+    }),
+    result: ok,
+  },
+  /** 答えを待つのをやめる。答えの済んだ質問には何もしない。 */
+  "external.cancel": {
+    params: z.strictObject({
+      connectionId: z.string().min(1),
+      questionId: z.uuid(),
+    }),
+    result: ok,
+  },
+  /** プラグインの画面の対象を指し示す。sessionId のない接続からは、開いているすべての画面に頼む。 */
+  "external.point": {
+    params: z.strictObject({
+      connectionId: z.string().min(1),
+      plugin: z.string().min(1),
+      target: z.string().min(1),
+      style: pointingStyleSchema.optional(),
+      message: z.string().max(500).optional(),
+    }),
+    result: z.object({
+      result: pointResultSchema,
+      /** Claude に返す文。 */
+      text: z.string(),
+    }),
+  },
+  /** 外の Claude がチャットの欄に出したもの。古い順。 */
+  "external.list": {
+    params: z.strictObject({}),
+    result: z.object({ items: z.array(externalItemSchema) }),
+  },
+  /** 画面が質問に答える。answers が null なら、答えないことを選んだ。答えの済んだ質問では conflict。 */
+  "external.respond": {
+    params: z.strictObject({
+      itemId: z.string().min(1),
+      answers: answersSchema.nullable(),
+    }),
+    result: ok,
+  },
+  /** チャットの欄から消す。待っている質問は、答えないことを選んだとみなす。 */
+  "external.dismiss": {
+    params: z.strictObject({ itemId: z.string().min(1) }),
+    result: ok,
+  },
   "permission.respond": {
     params: z.strictObject({
       sessionId: z.string().min(1),
@@ -1059,6 +1158,15 @@ export const serverEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("schedules") }),
   /** プラグインかそのサーバーの様子が変わった。画面は plugin.list で読み直す。 */
   z.object({ type: z.literal("plugins") }),
+  /** 外の Claude がチャットの欄に出したものが変わった。画面は external.list で読み直す。 */
+  z.object({ type: z.literal("external") }),
+  /** 外の Claude の質問が終わった。聞いた接続にだけ送る。 */
+  z.object({
+    type: z.literal("answer"),
+    questionId: z.string(),
+    state: questionStateSchema,
+    answers: answersSchema,
+  }),
   z.object({
     type: z.literal("session"),
     sessionId: z.string(),
@@ -1079,7 +1187,8 @@ export const serverEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("point"),
     requestId: z.string(),
-    sessionId: z.string(),
+    /** null は、どのセッションを開いているかによらず、すべての画面に頼む。 */
+    sessionId: z.string().nullable(),
     plugin: z.string(),
     target: z.string(),
     style: pointingStyleSchema,
