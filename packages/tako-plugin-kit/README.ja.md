@@ -147,7 +147,7 @@ const server = createServer((request, response) => {
 
 ## プラグインの画面
 
-宣言の `views` に書いたパスは、プラグインのサーバーのページです。tako は、それを右のペインの iframe で開きます。
+宣言の `views` に書いたパスは、プラグインのサーバーのページです。tako は、それぞれを画面の上端のタブに並べ、iframe で出します。
 ページでは `listenTakoInit()` で、tako からの `tako:init` を受け取ります。明暗、動きを減らす設定、`--tako-` の CSS 変数、tako で開いているセッションの識別子（`sessionId`。会話の画面で開いているもの、なければチャットの会話。どちらもなければ `null`）が届きます。宣言の `events` に `session` があるプラグインの `views` の画面には、そのセッションの作業ディレクトリー（`sessionCwd`）も届きます。わからなければ `null`、tako が調べている間と、渡さない版の tako では `undefined` です。`renderers` の画面には届きません。
 親の窓から tako のオリジン（`http://127.0.0.1:<port>` か `http://localhost:<port>`）で届いたものだけを受け、変数を `:root` に書き、受け取る準備ができたことを `tako:ready` で tako に知らせます。
 ポートまでは照合しないため、ほかのプラグインのページや、手元で動いているほかのサーバーのページが枠に入れて送ったものは受けます。
@@ -331,7 +331,7 @@ Claude は、tako の `mcp__tako__point` のツールで、プラグインの画
 }
 ```
 
-- tako は、プラグインの画面のペインが閉じていれば開きます。前に出している画面、なければ `views` の最初の画面を使います
+- tako は、プラグインの画面を前に出します。前に出している画面、なければタブ列で最初のもの、タブがなければ `views` の最初の画面を使います
 - tako は画面に、`navigate`、`highlight` の順に `tako:point` を送ります。宣言していないほうは飛ばします。`method` は、受け取る処理の名前です
 - tako は、`highlight.styles`（`highlight` がなければ `navigate.styles`）に宣言した見せ方だけを送ります。Claude がほかの見せ方を求めたときと、見せ方を省いたときは `pulse`、`pulse` を宣言していなければ最初の見せ方を送ります
 - ページでは `listenTakoPoint()` が、`method` の処理を、種類、対象、見せ方、説明を渡して呼びます。対象が見つかれば `true`、見つからなければ `false` を返します。答えは依頼が届いたオリジンにだけ返し、受け取る条件と `tako:ready` の知らせは `listenTakoInit()` と同じです
@@ -359,6 +359,7 @@ listenTakoPoint({
 
 `themes`、`typography`、`space`、`radius`、`motion` は、tako の画面が使う値です。
 `themeCss()` は、それらを `--tako-` で始まる CSS 変数にします。
+角丸の `--tako-radius-button` はボタンに使います。tako の画面では、ボタンのほかの部品の角を丸めません。
 色は OS の明暗の設定に従います。要素に `data-tako-theme="light"` か `"dark"` を付けると、その値に固定します。
 動きを減らす設定では、時間の変数が `0ms` になります。
 
@@ -373,8 +374,11 @@ document.head.append(style);
 ```css
 .card {
   background: var(--tako-color-surface);
-  border-radius: var(--tako-radius-md);
   transition: opacity var(--tako-duration-short) var(--tako-easing-standard);
+}
+
+.card button {
+  border-radius: var(--tako-radius-button);
 }
 ```
 

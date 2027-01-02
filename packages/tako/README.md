@@ -39,7 +39,9 @@ One server runs per user. If it is already running, `tako` prints its URL.
 
 In the browser, start a session with a directory, or continue a session from the list, including ones started in a terminal.
 To start one, choose **+ New session**, or press Option + N (Alt + N) outside a text box. The + button on a group's header starts one in that directory.
-Each screen has its own URL, such as `/sessions/<ID>` or `/schedules`, so reloading, the back button, new tabs, and shared links open the same screen. The URL also keeps the language (`?lang=`) and the session search (`?q=`).
+Each screen has its own URL, such as `/sessions/<ID>` or `/schedules`, so reloading, the back button, new tabs, and shared links open the same screen. The URL also keeps the selected tab (`?tab=`), the language (`?lang=`), and the session search (`?q=`).
+Sessions and conversations are in the **Sessions** tab at the left end of the tab row, with the list in the sidebar.
+The band at the bottom shows the connection, and holds **Scheduled runs**, **Plugins**, the language, and the button that switches between the light and dark themes. The theme follows your system until you switch it; the browser then remembers your choice.
 Drag the edge of the sidebar to change its width, and double-click the edge to reset it. The browser keeps the width.
 The button at the top of the sidebar, or ⌘B (Ctrl+B outside macOS), hides the sidebar and shows it again. The browser remembers your choice.
 The first message is optional. If you do not choose a permission mode, Claude Code starts in `permissions.defaultMode` from your settings, and the page shows the mode Claude Code reports, including modes tako does not offer, such as `bypassPermissions`.
@@ -61,7 +63,7 @@ When Claude asks you a question, choose from its options or write your own answe
 Type `/` to list the slash commands Claude Code offers, with descriptions. Arrow keys choose one and Tab or Enter fills it in.
 When a reply ends, the tool calls of that turn fold into one line; select it to open them.
 Select a diagram or image to enlarge it, and use the corner button of code and tool output to view it full screen.
-The page starts in English. Choose another language at the top of the sidebar; the browser remembers it.
+The page starts in English. Choose another language in the band at the bottom; the browser remembers it.
 
 A message that starts with `!` runs in your shell in the session's directory instead of going to Claude, as in the Claude Code CLI.
 Its output is sent to Claude with your next message.
@@ -85,7 +87,7 @@ The octopus button at the bottom right opens a chat beside any screen. The same 
 
 ### Scheduled runs
 
-Under **Scheduled runs**, add a prompt to run in a directory every N minutes, daily, or weekly, and choose the built-in tools and the permission mode it uses.
+Choose **Scheduled runs** in the band at the bottom to run a schedule now, or open its page to add a prompt to run in a directory every N minutes, daily, or weekly, and choose the built-in tools and the permission mode it uses.
 At each time, tako starts a session and records its last reply. tako does not answer permission requests: in auto mode Claude Code decides, and otherwise the run waits until you answer it in its session.
 tako must be running at the scheduled time. Runs missed while it was stopped are not run later.
 Plugins can add schedules too. They start turned off, daily at 09:00, with no directory. Choose **Change** to set the directory, the time, and the permission mode, and then turn them on. You cannot turn them on or run them until you choose a directory. They go away when you remove the plugin.
@@ -104,7 +106,7 @@ tako passes the plugins you add to every session it starts, and runs each plugin
 | `tako plugin list` | Show the plugins you added and the state of their servers |
 | `tako plugin remove <name>` | Remove a plugin. In a terminal, tako then asks whether to delete its data in `~/.tako/data/<name>/` too; otherwise the data stays |
 
-You can do the same on the **Plugins** page.
+You can do the same on the **Plugins** page, which opens from **Plugins** in the band at the bottom.
 tako keeps the list of plugins in `~/.tako/config.json`, and the plugins it fetched in `~/.tako/plugins/`.
 To fetch a private repository, tako uses your git credentials. It does not accept credentials in the URL.
 A plugin that runs from npm with `npx` is downloaded before it starts. Any other plugin is installed and built on your computer, with pnpm if it has a `pnpm-lock.yaml` and with npm otherwise.
@@ -114,8 +116,8 @@ If the commands, writing, events, drawn output, or scheduled runs in a plugin's 
 The views of a plugin that receives `session` events also get the working directory of the session open in tako, including sessions started in a terminal. tako does not ask again for plugins whose `session` events you already confirmed.
 If a plugin's server stops within 30 seconds of starting, tako starts it again up to 3 times and then stops it; `tako plugin list` shows why.
 
-The pages a plugin declares in `views` are listed under "Plugin views" in the sidebar. Choose one to open it in the pane on the right. You can open several as tabs, reorder them, and change the pane's width; the browser keeps the layout. In a narrow window, the pane goes below the conversation. The button at the top right of the pane hides the sidebar and the conversation and shows only the plugin's page. Press it again, or open a session, to bring the conversation back. A dot on the button means the hidden conversation is waiting for you. While you are working inside a plugin's page, ⌘B does not reach tako, so use the buttons.
-When you act on a view in the pane, it can send text to Claude in the open session, or in the chat when no session is open; the chat then opens. The conversation shows it as your message, labeled with the view it came from. A plugin can also keep a session of its own, such as one per document, and send text there. That session appears in the session list.
+The pages a plugin declares in `views` are tabs at the top of the window. The selected tab is filled with the plugin's color. Drag a tab, or focus it and press Alt + ← or →, to reorder it. When the tabs do not fit, scroll the row sideways. To hide a plugin's tabs, choose **Plugins** in the band at the bottom and turn the plugin off. The browser keeps the order, the hidden plugins, and the last tab you used. A mark on the **Sessions** tab means a conversation there is waiting for your answer or has finished.
+When you act on a view, it can send text to Claude in the open session, or in the chat when no session is open; the chat then opens. The conversation shows it as your message, labeled with the view it came from. A plugin can also keep a session of its own, such as one per document, and send text there. That session appears in the session list.
 If a session could not load a plugin, the conversation shows which one and why.
 
 When Claude calls a plugin tool that has an [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) view, tako shows the view below the call in the conversation, after you allow the call.
@@ -123,7 +125,7 @@ What you do in the view goes back to Claude as your message, labeled with the vi
 If the view asks to run a tool of a plugin that writes, tako asks you first. Your Claude Code permission settings do not apply to tools a view runs.
 tako keeps the data a view shows in `~/.tako/app-results.json`, so the view shows it again when you reopen the conversation.
 Output of tools and commands that a plugin declares in `renderers` is drawn by the plugin's view below that call in the conversation. The original output of a `!` command stays collapsed.
-Claude can point you at something in a plugin's view that declares `navigate` or `highlight`. tako opens the plugin's pane in the browser tab that has the session open in the main view or the chat, and the view highlights the target with an explanation.
+Claude can point you at something in a plugin's view that declares `navigate` or `highlight`. tako brings the plugin's tab to the front in the browser tab that has the session open in the main view or the chat, and the view highlights the target with an explanation.
 
 tako is not an official Anthropic product and is not affiliated with Anthropic.
 

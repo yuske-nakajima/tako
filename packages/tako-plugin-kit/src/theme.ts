@@ -89,7 +89,7 @@ export const typography = {
     mono: 'ui-monospace, "SF Mono", Menlo, Consolas, "Noto Sans Mono", monospace',
   },
   /** px。 */
-  size: { sm: 12, md: 14, lg: 16, xl: 20, xxl: 28 },
+  size: { xs: 11, sm: 12, md: 14, lg: 16, xl: 20, xxl: 28 },
   weight: { regular: 400, medium: 500, bold: 700 },
   lineHeight: { tight: 1.25, normal: 1.6 },
 } as const;
@@ -97,8 +97,14 @@ export const typography = {
 /** 余白。px。4 の倍数。 */
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
 
-/** 角丸。px。 */
-export const radius = { sm: 4, md: 8, lg: 12, full: 9999 } as const;
+/** 角丸。px。button はボタンの角に使う。 */
+export const radius = {
+  sm: 4,
+  button: 6,
+  md: 8,
+  lg: 12,
+  full: 9999,
+} as const;
 
 /** 動き。時間は ms。 */
 export const motion = {
@@ -108,6 +114,8 @@ export const motion = {
     standard: [0.2, 0, 0, 1],
     enter: [0, 0, 0, 1],
     exit: [0.3, 0, 1, 1],
+    /** 行き過ぎてから戻る。小さい部品が収まる動きに使う。 */
+    spring: [0.3, 1.5, 0.5, 1],
   },
   /** 動きを減らす設定のときの時間。0 は止めることを表す。 */
   reducedDuration: { short: 0, medium: 0, long: 0, loop: 0 },

@@ -78,6 +78,66 @@ export function playWaiting(mark: Element, reduced: boolean): Stop {
   return () => animation.revert();
 }
 
+/** アイコンの線を、端から描き直す。 */
+export function playDraw(icon: Element, reduced: boolean): Stop {
+  if (reduced) return noop;
+  const lines = icon.querySelectorAll("path, rect, circle, ellipse");
+  // 止めたときに描き終えた形へ戻るよう、描き終えた状態で作る
+  const animation = animate(svg.createDrawable(Array.from(lines), 0, 1), {
+    draw: ["0 0", "0 1"],
+    duration: duration("long"),
+    ease: ease("standard"),
+  });
+  return () => animation.revert();
+}
+
+/** 実行している間、時計の長い針と短い針が回り続ける。 */
+export function playClock(clock: Element, reduced: boolean): Stop {
+  if (reduced) return noop;
+  const turn = (hand: string, time: number) =>
+    animate(clock.querySelectorAll(hand), {
+      rotate: 360,
+      duration: time,
+      ease: "linear",
+      loop: true,
+    });
+  const animations = [
+    turn(".clock-minute", duration("loop") / 2),
+    turn(".clock-hour", duration("loop") * 2),
+  ];
+  return () => {
+    for (const animation of animations) animation.revert();
+  };
+}
+
+/** 滑っている途中の要素の止め方。 */
+const sliding = new WeakMap<Element, Stop>();
+
+/** 滑っている途中なら、元の位置に戻して止める。 */
+export function stopSlide(element: Element): void {
+  sliding.get(element)?.();
+  sliding.delete(element);
+}
+
+/** ずれた位置から元の位置へ、横に滑って戻る。 */
+export function playSlide(
+  element: Element,
+  from: number,
+  reduced: boolean,
+): Stop {
+  // 途中の位置を元の位置として覚えさせない
+  stopSlide(element);
+  if (reduced || from === 0) return noop;
+  const animation = animate(element, {
+    translateX: [from, 0],
+    duration: duration("short"),
+    ease: ease("standard"),
+    onComplete: () => stopSlide(element),
+  });
+  sliding.set(element, () => animation.revert());
+  return () => stopSlide(element);
+}
+
 /** 注目させたいときに、一度だけ弾む。 */
 export function playHighlight(mark: Element, reduced: boolean): Stop {
   if (reduced) return noop;

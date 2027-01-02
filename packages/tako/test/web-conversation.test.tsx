@@ -14,17 +14,12 @@ import type {
   PermissionRequest,
   SessionSummary,
 } from "../src/shared/rpc-contract.js";
+import { LanguagePart } from "../src/web/BandParts.js";
 import { BranchList, branchTree } from "../src/web/BranchList.js";
 import { Composer } from "../src/web/Composer.js";
 import { workspaceText } from "../src/web/Conversation.js";
 import { ToolCard } from "../src/web/EntryView.js";
-import {
-  I18nProvider,
-  LANGUAGES,
-  LanguageSelect,
-  translator,
-  useT,
-} from "../src/web/i18n.js";
+import { I18nProvider, LANGUAGES, translator, useT } from "../src/web/i18n.js";
 import { PermissionPrompt } from "../src/web/PermissionPrompt.js";
 import { useRecentlyClosed } from "../src/web/recent.js";
 import { groupSessions, SessionList } from "../src/web/SessionList.js";
@@ -732,14 +727,13 @@ describe("画面の言語", () => {
     vi.spyOn(navigator, "language", "get").mockReturnValue("ja-JP");
     const { unmount } = render(
       <I18nProvider>
-        <LanguageSelect />
+        <LanguagePart />
         <Label />
       </I18nProvider>,
     );
     expect(screen.getByText("Scheduled runs")).toBeDefined();
-    fireEvent.change(screen.getByLabelText("Language"), {
-      target: { value: "ja" },
-    });
+    fireEvent.click(screen.getByRole("button", { name: "Language" }));
+    fireEvent.click(screen.getByRole("button", { name: "日本語" }));
     expect(screen.getByText("定期実行")).toBeDefined();
     expect(document.documentElement.lang).toBe("ja");
     expect(window.location.search).toBe("?lang=ja");

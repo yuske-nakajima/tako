@@ -6,7 +6,11 @@ import path from "node:path";
 const ROOT = path.resolve(import.meta.dirname, "../..");
 
 /** tako の画面のビルドが、パッケージの外から取り込むファイルとディレクトリー。 */
-const BUNDLED = ["packages/tako-plugin-kit/src", "design/symbol/symbol.svg"];
+const BUNDLED = [
+  "packages/tako-plugin-kit/src",
+  "design/plugin-icons",
+  "design/symbol/symbol.svg",
+];
 
 const RECORD = "packages/tako/bundled-sources.json";
 

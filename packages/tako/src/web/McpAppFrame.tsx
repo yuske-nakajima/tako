@@ -15,9 +15,9 @@ import { pluginToolOf } from "../shared/plugin-tool.js";
 import { rpcCall } from "../shared/rpc-client.js";
 import type { AppTool, Entry } from "../shared/rpc-contract.js";
 import { useT } from "./i18n.js";
-import { useMediaQuery } from "./PluginDock.js";
 import { useConfirming } from "./panes.js";
 import { onServerEvent } from "./server-events.js";
+import { useTheme } from "./theme.js";
 
 type ToolEntry = Extract<Entry, { kind: "tool" }>;
 
@@ -191,8 +191,7 @@ function AppView({
   const t = useT();
   const frame = useRef<HTMLIFrameElement>(null);
   const bridge = useRef<AppBridge | null>(null);
-  const dark = useMediaQuery("(prefers-color-scheme: dark)");
-  const theme: ThemeName = dark ? "dark" : "light";
+  const theme = useTheme();
   const locale = document.documentElement.lang || navigator.language;
   const [resource, setResource] = useState<Resource | null>(null);
   const [failure, setFailure] = useState<string | null>(null);

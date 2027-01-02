@@ -65,5 +65,7 @@ it("接続の状態を表示し、切れたらつなぎ直す", async () => {
   await act(() => vi.advanceTimersByTimeAsync(2_000));
   expect(FakeSocket.count).toBe(2);
   await open();
+  expect(status.textContent).toBe("Connected again");
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
   expect(status.textContent).toBe("Connected to tako v1.2.3");
 });

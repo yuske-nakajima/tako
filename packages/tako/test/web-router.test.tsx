@@ -124,7 +124,10 @@ describe("ペインの画面の場所", () => {
       expect(paneLocation(name)).toBe(name.repeat(1300));
   });
 
-  it("まとめて戻っても、積んでいない画面の場所は変えず、開かない", async () => {
+  const selected = () =>
+    screen.getByRole("tab", { selected: true }).textContent?.trim();
+
+  it("まとめて戻っても、積んでいない画面の場所は変えず、出していたタブを変えない", async () => {
     render(<App />);
     await screen.findByLabelText("Search sessions");
     act(() => {
@@ -136,33 +139,34 @@ describe("ペインの画面の場所", () => {
     await goBack(2);
     expect(window.location.pathname).toBe("/");
     expect(paneLocation(KEY)).toBe("b");
-    expect(screen.queryByRole("tab")).toBeNull();
+    expect(selected()).toBe("Sessions");
     act(() => {
       updatePaneLocation(KEY, "c");
       updatePaneLocation(KEY, "d");
     });
     await goBack(2);
     expect(paneLocation(KEY)).toBe("b");
-    expect(screen.getAllByRole("tab")).toHaveLength(1);
   });
 
-  it("戻ると、履歴を積んだ画面だけを動かし、前に出す", async () => {
+  it("戻ると、履歴を積んだ画面だけを動かし、そのときのタブを前に出す", async () => {
     render(<App />);
-    await screen.findByLabelText("Search sessions");
+    await screen.findByRole("tab", { name: "Notes" });
     act(() => {
       updatePaneLocation("aaa/list", "x", { replace: true });
-      updatePaneLocation(KEY, "a", { replace: true });
-      updatePaneLocation(KEY, "b");
+      updateLocation({ params: { tab: "notes/" } });
+      updatePaneLocation("notes/", "a", { replace: true });
+      updatePaneLocation("notes/", "b");
+      updateLocation({ params: { tab: null } });
       updatePaneLocation("aaa/list", "y", { replace: true });
     });
-    await goBack();
-    expect(paneLocation(KEY)).toBe("a");
+    expect(selected()).toBe("Sessions");
+    await goBack(2);
+    expect(selected()).toBe("Notes");
+    expect(paneLocation("notes/")).toBe("a");
     expect(paneLocation("aaa/list")).toBe("y");
-    expect(screen.getAllByRole("tab")).toHaveLength(1);
-    expect(screen.getByRole("tab").textContent).not.toContain("aaa");
   });
 
-  it("ペインの中を戻ると、閉じた画面を開き、検索の文字を残す", async () => {
+  it("画面の中を戻っても、検索の文字を残す", async () => {
     render(<App />);
     const search = (await screen.findByLabelText(
       "Search sessions",
@@ -172,15 +176,13 @@ describe("ペインの画面の場所", () => {
       updatePaneLocation(KEY, "b");
     });
     fireEvent.change(search, { target: { value: "tako" } });
-    expect(screen.queryByRole("tab")).toBeNull();
     await goBack();
     expect(paneLocation(KEY)).toBe("a");
-    expect(screen.getAllByRole("tab")).toHaveLength(1);
     expect(search.value).toBe("tako");
     expect(new URLSearchParams(window.location.search).get("q")).toBe("tako");
   });
 
-  it("tako の画面を戻ったときは、ペインの場所を変えず、開かない", async () => {
+  it("tako の画面を戻ったときは、画面の場所を変えない", async () => {
     render(<App />);
     await screen.findByLabelText("Search sessions");
     act(() => {
@@ -191,7 +193,6 @@ describe("ペインの画面の場所", () => {
     await goBack();
     expect(window.location.pathname).toBe("/");
     expect(paneLocation(KEY)).toBe("b");
-    expect(screen.queryByRole("tab")).toBeNull();
   });
 });
 
@@ -227,11 +228,11 @@ describe("画面が頼んだセッションを開く", () => {
     });
     window.history.replaceState(null, "", "/sessions/s1");
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: /Notes/ }));
     const draft = (await screen.findByLabelText(
       /Message/,
     )) as HTMLTextAreaElement;
     fireEvent.change(draft, { target: { value: "half written" } });
+    fireEvent.click(await screen.findByRole("tab", { name: "Notes" }));
     const frame = await waitFor(() => {
       const found = document.querySelector("iframe");
       if (!found) throw new Error("no pane");
@@ -259,11 +260,13 @@ describe("画面が頼んだセッションを開く", () => {
       server.emit({ type: "sessions" });
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
+    fireEvent.click(screen.getByRole("tab", { name: "Notes" }));
     await open("s1");
     await waitFor(() => expect(resumed).toEqual(["s1"]));
     expect(draft.isConnected).toBe(true);
     expect(draft.value).toBe("half written");
 
+    fireEvent.click(screen.getByRole("tab", { name: "Notes" }));
     await open("s2");
     await waitFor(() => expect(window.location.pathname).toBe("/sessions/s2"));
     expect(resumed).toEqual(["s1", "s2"]);

@@ -1,0 +1,332 @@
+/* ---- 最下段の帯 ---- */
+
+.status-band {
+  position: relative;
+  z-index: 30;
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  box-sizing: border-box;
+  height: var(--band-height);
+  font-size: var(--tako-font-size-xs);
+  line-height: 1;
+  color: var(--tako-color-text-muted);
+  background: var(--tako-color-surface);
+  border-top: 1px solid var(--tako-color-border);
+}
+
+.band-connection {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-inline: 10px;
+}
+
+.band-connection b {
+  font-weight: var(--tako-font-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.band-connection .tako-mark {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  transition:
+    color var(--tako-duration-medium),
+    opacity var(--tako-duration-medium),
+    transform var(--tako-duration-long) var(--tako-easing-spring);
+}
+
+.band-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: var(--tako-color-text-muted);
+  border-radius: var(--tako-radius-full);
+  transition: background var(--tako-duration-medium);
+}
+
+.band-connection:is([data-state="connected"], [data-state="back"]) .band-dot {
+  background: var(--tako-color-success);
+}
+
+.band-connection[data-state="disconnected"] .band-dot {
+  background: var(--tako-color-danger);
+  animation: status-pulse var(--tako-duration-loop) infinite;
+}
+
+.band-connection[data-state="disconnected"] .tako-mark {
+  color: var(--tako-color-text-muted);
+  opacity: 0.6;
+  transform: translateY(3px) rotate(-14deg);
+}
+
+/* つながっている間は読み上げにだけ残す。幅を変えて出し入れする */
+.band-connection p {
+  max-width: 0;
+  overflow: hidden;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0;
+  transition:
+    max-width var(--tako-duration-long) var(--tako-easing-standard),
+    opacity var(--tako-duration-medium);
+}
+
+.band-connection:not([data-state="connected"]) p {
+  max-width: 32em;
+  opacity: 1;
+}
+
+.band-tools {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+
+.band-part {
+  display: flex;
+}
+
+.band-tools .band-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 10px;
+  color: inherit;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  transition:
+    color var(--tako-duration-short),
+    background var(--tako-duration-short);
+}
+
+.band-tools .band-cell:is(:hover, [aria-expanded="true"], [aria-current]) {
+  color: var(--tako-color-text);
+  background: color-mix(in srgb, var(--tako-color-text) 9%, transparent);
+}
+
+.band-tools .band-cell:active {
+  transform: none;
+}
+
+.band-tools .band-cell:focus-visible {
+  outline-offset: -2px;
+}
+
+.band-cell .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.band-cell:active .icon {
+  transform: scale(0.82);
+}
+
+/* 帯のアイコンの動き */
+.clock-minute,
+.clock-hour,
+.icon-globe .meridian,
+.icon-sky svg > * {
+  transform-origin: 12px 12px;
+}
+
+.icon-plugins .piece {
+  transform: translate(1.5px, -1.5px) rotate(45deg) scale(0.9);
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform var(--tako-duration-medium) var(--tako-easing-spring);
+}
+
+.band-cell:is(:hover, [aria-expanded="true"]) .piece {
+  transform: none;
+}
+
+.icon-globe .meridian {
+  vector-effect: non-scaling-stroke;
+  transition: transform var(--tako-duration-long) var(--tako-easing-standard);
+}
+
+.band-cell:is(:hover, [aria-expanded="true"]) .meridian {
+  transform: scaleX(-1);
+}
+
+.icon-sky {
+  overflow: hidden;
+}
+
+.icon-sky svg > * {
+  transition:
+    transform var(--tako-duration-long) var(--tako-easing-spring),
+    opacity var(--tako-duration-medium);
+}
+
+.icon-sky[data-sky="sun"] .moon,
+.icon-sky[data-sky="moon"] .sun {
+  opacity: 0;
+  transform: translateY(20px) rotate(-60deg);
+}
+
+/* ---- 帯から開く小窓 ---- */
+
+.band-popover {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  box-sizing: border-box;
+  width: min(320px, 100vw);
+  max-height: 70dvh;
+  overflow: auto;
+  font-size: var(--tako-font-size-sm);
+  line-height: var(--tako-line-height-normal);
+  color: var(--tako-color-text);
+  background: var(--tako-color-background);
+  border: 1px solid var(--tako-color-border);
+  border-bottom: 0;
+  box-shadow: var(--tako-shadow-overlay);
+  animation: band-rise var(--tako-duration-medium) var(--tako-easing-standard);
+}
+
+/* 開いたときに焦点を受けるだけなので、枠を出さない */
+div.band-popover:focus-visible {
+  outline: none;
+}
+
+@keyframes band-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+.band-popover h2 {
+  padding: 10px 14px 6px;
+  font-size: var(--tako-font-size-sm);
+}
+
+.band-popover > p:not(:empty) {
+  padding: 8px 14px;
+}
+
+.band-popover ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.band-popover li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--tako-color-border);
+}
+
+.band-popover li > span:not(.icon) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.band-popover small {
+  display: block;
+  font-size: var(--tako-font-size-xs);
+  color: var(--tako-color-text-muted);
+}
+
+.band-popover .band-choice,
+.band-popover .band-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 9px 14px;
+  font-weight: var(--tako-font-weight-regular);
+  color: inherit;
+  text-align: start;
+  text-decoration: none;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--tako-color-border);
+  border-radius: 0;
+}
+
+.band-popover .band-link {
+  color: var(--tako-color-brand);
+}
+
+.band-popover :is(.band-choice, .band-link):hover {
+  background: var(--tako-color-surface);
+}
+
+.band-popover :is(.band-choice, .band-link):focus-visible {
+  outline-offset: -2px;
+}
+
+.band-popover .band-choice .icon {
+  color: var(--tako-color-brand);
+}
+
+/* ---- 入と切を切り替える部品 ---- */
+
+button.switch {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 18px;
+  padding: 0;
+  background: var(--tako-color-text-muted);
+  border: 0;
+  border-radius: var(--tako-radius-full);
+}
+
+button.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  background: var(--tako-color-background);
+  border-radius: var(--tako-radius-full);
+  transition:
+    transform var(--tako-duration-medium) var(--tako-easing-spring),
+    width var(--tako-duration-short);
+}
+
+button.switch:hover:not(:disabled) {
+  background: var(--tako-color-text);
+}
+
+button.switch[aria-checked="true"],
+button.switch[aria-checked="true"]:hover:not(:disabled) {
+  background: var(--tako-color-brand);
+}
+
+button.switch[aria-checked="true"]::after {
+  transform: translateX(12px);
+}
+
+button.switch:active:not(:disabled) {
+  transform: none;
+}
+
+button.switch:active:not(:disabled)::after {
+  width: 18px;
+}
+
+button.switch[aria-checked="true"]:active:not(:disabled)::after {
+  transform: translateX(8px);
+}
+
+@media (max-width: 767px) {
+  .band-name {
+    display: none;
+  }
+}

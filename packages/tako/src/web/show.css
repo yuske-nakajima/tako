@@ -13,8 +13,9 @@
   --show-series-8: #ec4647;
 }
 
+/* 帯で選んだ明暗を、OS の設定より優先する */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-tako-theme]) {
     --show-series-1: #338ced;
     --show-series-2: #e76624;
     --show-series-3: #00a888;
@@ -52,7 +53,6 @@
   max-height: 32rem;
   overflow: auto;
   border: 1px solid var(--tako-color-border);
-  border-radius: var(--tako-radius-md);
 }
 
 .show-view table {
@@ -112,7 +112,6 @@
   padding-inline: var(--tako-space-xs);
   color: var(--tako-color-on-brand);
   background: var(--tako-color-brand);
-  border-radius: var(--tako-radius-sm);
 }
 
 .show-actions {
@@ -142,7 +141,6 @@
   width: 10px;
   height: 10px;
   margin-right: var(--tako-space-xs);
-  border-radius: 2px;
 }
 
 .show-plot {
@@ -191,7 +189,6 @@
   pointer-events: none;
   background: var(--tako-color-surface);
   border: 1px solid var(--tako-color-border);
-  border-radius: var(--tako-radius-md);
   box-shadow: var(--tako-shadow-overlay);
 }
 
@@ -244,7 +241,6 @@
     var(--tako-color-background)
   );
   border-left: 3px solid var(--tako-color-brand);
-  border-radius: var(--tako-radius-sm);
 }
 
 .show-timetable li small {

@@ -147,7 +147,7 @@ const server = createServer((request, response) => {
 
 ## Plugin views
 
-The paths a plugin declares in `views` are pages of its server. tako opens them in an iframe in the pane on the right.
+The paths a plugin declares in `views` are pages of its server. tako shows each of them in an iframe, as a tab at the top of the window.
 On each page, `listenTakoInit()` receives `tako:init` from tako: the light or dark theme, the reduce motion setting, the `--tako-` CSS variables, and the ID of the session open in tako (`sessionId`): the one in the main view, or the chat's when none is open there, and `null` without either. The `views` of a plugin that declares `session` in `events` also receive the session's working directory (`sessionCwd`): `null` when unknown, and `undefined` while tako is looking it up or from a tako that does not send it. Pages in `renderers` do not receive it.
 It accepts messages only from the parent window with tako's origin (`http://127.0.0.1:<port>` or `http://localhost:<port>`), writes the variables to `:root`, and tells tako it is ready with `tako:ready`.
 It does not compare the port, so a page of another plugin or of another local server that frames yours can still send it `tako:init`.
@@ -331,7 +331,7 @@ Claude can point the user at something in a plugin's view with tako's `mcp__tako
 }
 ```
 
-- tako opens the plugin's view in the pane if it is closed. It uses the view already in front, then the first view in `views`
+- tako brings the plugin's view to the front. It uses the view already in front, then the plugin's first tab, then the first view in `views`
 - tako sends `tako:point` to the view for `navigate` and then for `highlight`, skipping the one you do not declare. `method` is the name of the handler that receives it
 - tako sends only styles you declare in `highlight.styles` (`navigate.styles` without `highlight`). When Claude asks for another style, or for none, tako sends `pulse`, or your first style when you do not declare `pulse`
 - On the page, `listenTakoPoint()` calls the handler for the `method` with the kind, the target, the style, and the explanation. Return `true` when you found the target and `false` when you did not. It answers to the origin the request came from, and accepts requests and sends `tako:ready` the same way as `listenTakoInit()`
@@ -359,6 +359,7 @@ listenTakoPoint({
 
 `themes`, `typography`, `space`, `radius`, and `motion` hold the values tako uses for its screens.
 `themeCss()` turns them into CSS variables that start with `--tako-`.
+Use `--tako-radius-button` for buttons. On tako's screens, only buttons have rounded corners.
 The colors follow the light or dark setting of the OS. Set `data-tako-theme="light"` or `"dark"` on an element to fix them.
 With the reduce motion setting, the duration variables become `0ms`.
 
@@ -373,8 +374,11 @@ document.head.append(style);
 ```css
 .card {
   background: var(--tako-color-surface);
-  border-radius: var(--tako-radius-md);
   transition: opacity var(--tako-duration-short) var(--tako-easing-standard);
+}
+
+.card button {
+  border-radius: var(--tako-radius-button);
 }
 ```
 

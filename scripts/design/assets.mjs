@@ -10,7 +10,14 @@ export const REPOSITORY = path.resolve(import.meta.dirname, "../..");
 export const RASTER_RECORD = "design/exports.json";
 
 const WEB_PUBLIC = "packages/tako/src/web/public";
-export const PLUGIN_ICONS = ["markdown", "todo", "git-graph", "db"];
+export const PLUGIN_ICONS = [
+  "markdown",
+  "todo",
+  "git-graph",
+  "db",
+  "terminal",
+  "editor",
+];
 
 const { light, dark } = themes;
 

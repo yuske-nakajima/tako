@@ -144,25 +144,3 @@ export function useI18n(): I18n {
 export function useT(): Translate {
   return useContext(I18nContext).t;
 }
-
-/** 言語を選ぶ欄。 */
-export function LanguageSelect() {
-  const { language, setLanguage, t } = useI18n();
-  return (
-    <label className="language-select">
-      <span>{t("language.label")}</span>
-      <select
-        value={language}
-        onChange={(event) => {
-          if (isLanguage(event.target.value)) setLanguage(event.target.value);
-        }}
-      >
-        {(Object.keys(LANGUAGES) as Language[]).map((key) => (
-          <option key={key} value={key}>
-            {LANGUAGES[key].label}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}

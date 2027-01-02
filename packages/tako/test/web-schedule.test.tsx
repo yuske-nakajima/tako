@@ -106,7 +106,10 @@ describe("定期実行の画面", () => {
     server.use(appHandlers({ executable: "/usr/local/bin/claude", state: {} }));
     render(<App />);
     fireEvent.click(
-      await screen.findByRole("link", { name: "Scheduled runs" }),
+      await screen.findByRole("button", { name: "Scheduled runs" }),
+    );
+    fireEvent.click(
+      screen.getByRole("link", { name: "Add or edit scheduled runs" }),
     );
     expect(window.location.pathname).toBe("/schedules");
     expect(await screen.findByText("Morning dependency check")).toBeDefined();

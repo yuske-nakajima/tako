@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { TAKO_POINT_RESULT } from "@yuske-nakajima/tako-plugin-kit";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PluginSummary } from "../src/shared/rpc-contract.js";
-import {
-  PluginDock,
-  POINT_STEP_TIMEOUT_MS,
-  useDockLayout,
-} from "../src/web/PluginDock.js";
+import { POINT_STEP_TIMEOUT_MS } from "../src/web/PluginFrame.js";
+import { PluginPanels } from "../src/web/PluginPanels.js";
+import { viewKey } from "../src/web/plugins.js";
 import { dispatchServerEvent } from "../src/web/server-events.js";
 import { pointView, usePointing } from "../src/web/usePointing.js";
+import { useTabs } from "../src/web/useTabs.js";
 
 const ORIGIN = "http://127.0.0.1:4100";
 
@@ -45,24 +45,30 @@ function Harness({
   sessionId?: string;
   chatSessionId?: string | null;
 }) {
-  const [layout, actions] = useDockLayout();
+  const [active, setActive] = useState<string | null>(null);
+  const tabs = useTabs(plugins, active);
   const pointing = usePointing({
     sessionId,
     chatSessionId,
     plugins,
-    layout,
-    actions,
+    views: { open: tabs.tabs, active },
+    show: (view) => setActive(viewKey(view)),
   });
   return (
-    <PluginDock
-      plugins={plugins}
-      layout={layout}
-      actions={actions}
-      sessionId={sessionId}
-      space={800}
-      point={pointing.pending}
-      onPointed={pointing.finish}
-    />
+    <>
+      <output>{active}</output>
+      <button type="button" onClick={() => setActive(null)}>
+        leave
+      </button>
+      <PluginPanels
+        plugins={plugins}
+        panels={tabs.panels}
+        active={active}
+        sessionId={sessionId}
+        point={pointing.pending}
+        onPointed={pointing.finish}
+      />
+    </>
   );
 }
 
@@ -135,9 +141,9 @@ function reply(source: Window, id: string, found: boolean | null) {
 }
 
 describe("pointView", () => {
-  it("開いている画面のうち前に出しているもの、なければ宣言の最初の画面を選ぶ", () => {
+  it("前に出している画面、なければタブ列で最初の画面、タブがなければ宣言の最初の画面を選ぶ", () => {
     const notes = plugin();
-    expect(pointView(notes, { open: [], active: null, width: 400 })).toEqual({
+    expect(pointView(notes, { open: [], active: null })).toEqual({
       plugin: "notes",
       path: "/list",
     });
@@ -148,24 +154,29 @@ describe("pointView", () => {
           { plugin: "notes", path: "/edit" },
         ],
         active: "notes/edit",
-        width: 400,
       }),
     ).toEqual({ plugin: "notes", path: "/edit" });
     expect(
-      pointView(plugin({ views: [] }), { open: [], active: null, width: 400 }),
+      pointView(notes, {
+        open: [
+          { plugin: "notes", path: "/edit" },
+          { plugin: "notes", path: "/list" },
+        ],
+        active: null,
+      }),
+    ).toEqual({ plugin: "notes", path: "/edit" });
+    expect(
+      pointView(plugin({ views: [] }), { open: [], active: null }),
     ).toBeNull();
   });
 });
 
 describe("指し示し", () => {
-  it("閉じているペインを開き、navigate と highlight の順に画面へ頼んで、shown と答える", async () => {
+  it("裏にある画面を前に出し、navigate と highlight の順に画面へ頼んで、shown と答える", async () => {
     render(<Harness plugins={[plugin()]} />);
-    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("");
     act(() => dispatchServerEvent(pointEvent()));
-    expect(screen.getByRole("tab", { name: "List" })).toHaveProperty(
-      "ariaSelected",
-      "true",
-    );
+    expect(screen.getByRole("status").textContent).toBe("notes/list");
     const { element, window: child } = frame();
     const post = vi.spyOn(child, "postMessage");
     act(() => {
@@ -275,11 +286,11 @@ describe("指し示し", () => {
     expect(document.querySelector("iframe")).toBeNull();
   });
 
-  it("答える前にペインを閉じたら、unavailable と答える", async () => {
+  it("答える前に別のタブを開いたら、unavailable と答える", async () => {
     render(<Harness plugins={[plugin()]} />);
     act(() => dispatchServerEvent(pointEvent()));
     act(() => {
-      screen.getByRole("button", { name: "Close List" }).click();
+      screen.getByRole("button", { name: "leave" }).click();
     });
     await vi.waitFor(() =>
       expect(answers).toEqual([
