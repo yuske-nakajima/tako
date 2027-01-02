@@ -5,17 +5,12 @@ import type {
   PointAnswerResult,
   ServerEvent,
 } from "../shared/rpc-contract.js";
-import {
-  type DockActions,
-  type DockLayout,
-  type PluginViewRef,
-  viewKey,
-} from "./PluginDock.js";
+import { type PluginViewRef, type ShownViews, viewKey } from "./plugins.js";
 import { currentConnectionId, onServerEvent } from "./server-events.js";
 
 export type PointEvent = Extract<ServerEvent, { type: "point" }>;
 
-/** ペインに出した画面へ渡す、指し示しの依頼。 */
+/** 前に出した画面へ渡す、指し示しの依頼。 */
 export interface PendingPoint extends PointEvent {
   /** 依頼を渡す画面の鍵。 */
   view: string;
@@ -35,16 +30,16 @@ function answer(requestId: string, outcome: PointAnswer): void {
   );
 }
 
-/** プラグインの開いている画面のうち前に出しているもの、なければ宣言の最初の画面。 */
+/** プラグインの画面のうち前に出しているもの、なければタブ列で最初のもの、タブがなければ宣言の最初の画面。 */
 export function pointView(
   plugin: PluginSummary,
-  layout: DockLayout,
+  shown: ShownViews,
 ): PluginViewRef | null {
   const declared = new Set(plugin.views.map((view) => view.path));
-  const open = layout.open.filter(
+  const open = shown.open.filter(
     (view) => view.plugin === plugin.name && declared.has(view.path),
   );
-  const active = open.find((view) => viewKey(view) === layout.active);
+  const active = open.find((view) => viewKey(view) === shown.active);
   const first = plugin.views[0];
   return (
     active ??
@@ -54,16 +49,17 @@ export function pointView(
 }
 
 /**
- * 開いているセッションへの指し示しを受け、プラグインのペインを開いて、その画面へ依頼を渡す。
- * ペインを出せないときは、画面へ渡さずに unavailable で答える。どの依頼にも 1 度だけ答える。
+ * 開いているセッションへの指し示しを受け、プラグインの画面を前に出して、その画面へ依頼を渡す。
+ * 前に出せないときは、画面へ渡さずに unavailable で答える。どの依頼にも 1 度だけ答える。
  */
 export function usePointing(options: {
   sessionId: string | null;
   /** チャットの欄の会話。 */
   chatSessionId?: string | null;
   plugins: PluginSummary[] | null;
-  layout: DockLayout;
-  actions: DockActions;
+  views: ShownViews;
+  /** 画面を前に出す。 */
+  show: (view: PluginViewRef) => void;
 }): {
   pending: PendingPoint | null;
   finish: (requestId: string, outcome: PointAnswer) => void;
@@ -77,7 +73,7 @@ export function usePointing(options: {
     () =>
       onServerEvent((event) => {
         if (event.type !== "point") return;
-        const { sessionId, chatSessionId, plugins, layout, actions } =
+        const { sessionId, chatSessionId, plugins, views, show } =
           latest.current;
         // サーバーはすべての画面の答えを待つので、セッションを開いていない画面も答える
         if (
@@ -102,7 +98,7 @@ export function usePointing(options: {
           });
           return;
         }
-        const view = pointView(plugin, layout);
+        const view = pointView(plugin, views);
         if (!view) {
           answer(event.requestId, {
             result: "unavailable",
@@ -110,7 +106,7 @@ export function usePointing(options: {
           });
           return;
         }
-        actions.show(view);
+        show(view);
         // 前の依頼は、新しい依頼に場所を譲ったことを答えて終える
         if (current.current)
           answer(current.current.requestId, {
@@ -128,12 +124,12 @@ export function usePointing(options: {
     current.current = null;
     setPending(null);
   }, []);
-  // 答える前に、別のセッションか別のタブを開くか、ペインを閉じられるか、サーバーが止まると、
+  // 答える前に、別のセッションか別のタブを開くか、サーバーが止まると、
   // 利用者に見えるところで示せなくなる
   const shown = pending
     ? (options.sessionId === pending.sessionId ||
         options.chatSessionId === pending.sessionId) &&
-      options.layout.active === pending.view &&
+      options.views.active === pending.view &&
       options.plugins?.find((plugin) => plugin.name === pending.plugin)
         ?.origin != null
     : true;

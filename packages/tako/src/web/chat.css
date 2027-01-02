@@ -3,7 +3,7 @@
 .chat-button {
   position: fixed;
   right: var(--tako-space-lg);
-  bottom: var(--tako-space-lg);
+  bottom: calc(28px + var(--tako-space-lg));
   z-index: 20;
   display: grid;
   place-items: center;
@@ -25,9 +25,14 @@
 }
 
 .chat-button .tako-mark {
+  transition: transform var(--tako-duration-medium) var(--tako-easing-spring);
   width: 1.75rem;
   height: 1.75rem;
   color: inherit;
+}
+
+.chat-button:hover .tako-mark {
+  transform: translateY(-3px);
 }
 
 .chat-badge {
@@ -45,15 +50,16 @@
 }
 
 /* 右下のボタンが、会話の画面の送信のボタンに重ならないようにする */
-.app.chat-closed:not(.with-dock) .composer-actions {
+.app[data-chat="closed"] .composer-actions {
   padding-right: 3.5rem;
 }
 
 .chat-panel {
   position: fixed;
-  top: 0;
+  /* タブ列と最下段の帯の間に収める */
+  top: 40px;
   right: 0;
-  bottom: 0;
+  bottom: 28px;
   z-index: 20;
   box-sizing: border-box;
   display: flex;
@@ -73,7 +79,8 @@ aside.chat-panel:focus-visible {
 }
 
 .chat-panel[data-overlay] {
-  left: 0;
+  inset: 0;
+  z-index: 40;
   border-left: 0;
 }
 
@@ -243,8 +250,8 @@ aside.chat-panel:focus-visible {
   margin: 0;
   padding: 2px 2px 2px var(--tako-space-sm);
   font-size: var(--tako-font-size-sm);
-  border: 1px solid var(--tako-color-brand);
-  border-radius: var(--tako-radius-md);
+  border: 1px solid var(--tako-color-border);
+  border-left: 3px solid var(--tako-color-brand);
 }
 
 .reference-plugin {
@@ -266,7 +273,6 @@ aside.chat-panel:focus-visible {
   padding: var(--tako-space-xs) var(--tako-space-sm);
   font-size: var(--tako-font-size-sm);
   border: 1px solid var(--tako-color-border);
-  border-radius: var(--tako-radius-md);
 }
 
 .reference-card > summary {
@@ -285,4 +291,28 @@ aside.chat-panel:focus-visible {
   overflow: auto;
   font-family: var(--tako-font-mono);
   white-space: pre-wrap;
+}
+
+/* 欄の端に重ね、境目の線の上でつかめるようにする */
+.chat-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  z-index: 5;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.chat-resizer:hover,
+.chat-resizer:active,
+.chat-resizer:focus-visible {
+  background: linear-gradient(
+    to right,
+    transparent 3px,
+    var(--tako-color-brand) 3px 5px,
+    transparent 5px
+  );
+  outline: none;
 }

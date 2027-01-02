@@ -1,7 +1,7 @@
 import type { TakoViewing } from "@yuske-nakajima/tako-plugin-kit";
 import { useCallback, useState } from "react";
 import type { Reference } from "../shared/rpc-contract.js";
-import { type DockLayout, viewOf } from "./PluginDock.js";
+import { viewOf } from "./plugins.js";
 
 interface ViewState {
   viewing: TakoViewing | null;
@@ -21,7 +21,7 @@ const signature = (viewing: TakoViewing | null) =>
   viewing?.selection ? JSON.stringify(viewing.selection) : null;
 
 /** 画面が知らせた、見ているディレクトリーと選んだ内容。前に出している画面のものだけを使う。 */
-export function useViewing(layout: DockLayout): {
+export function useViewing(front: string | null): {
   cwd: string | null;
   attached: AttachedSelection | null;
   /** 画面が知らせた内容。null は、画面が読み込み直したか閉じた。 */
@@ -65,7 +65,6 @@ export function useViewing(layout: DockLayout): {
     [],
   );
 
-  const front = layout.active;
   const state = front === null ? undefined : views[front];
   const selection = state?.viewing?.selection;
   return {

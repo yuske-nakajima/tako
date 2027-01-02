@@ -216,10 +216,10 @@ it("外した札は、画面を読み込み直しても、別の場所を選ぶ�
 it("前に出した画面の札に替え、戻るとまた出す", async () => {
   start();
   await post("graph", viewing(REPO, "a.ts"));
-  await post("files", viewing(OTHER, "b.ts"));
   expect(chip("a.ts")).not.toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: "files" }));
   expect(chip("a.ts")).toBeNull();
+  await post("files", viewing(OTHER, "b.ts"));
   expect(chip("b.ts")).not.toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: "graph" }));
   expect(chip("a.ts")).not.toBeNull();
@@ -261,7 +261,9 @@ it("別のリポジトリを見ると切り替えるボタンを出し、押す�
   await screen.findByPlaceholderText("Message Claude");
   await post("graph", viewing(REPO, null));
   await waitFor(() => expect(paramsOf("chat.repository")).toHaveLength(1));
-  expect(screen.queryByRole("button", { name: /^Switch to/ })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /^Switch to .* chat$/ }),
+  ).toBeNull();
   await post("graph", viewing(OTHER, null));
   const button = await screen.findByRole("button", {
     name: "Switch to the other chat",

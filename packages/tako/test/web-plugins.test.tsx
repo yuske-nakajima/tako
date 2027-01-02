@@ -90,7 +90,10 @@ describe("プラグインの画面", () => {
     await waitFor(() => expect(paramsOf("plugin.discard")).toHaveLength(1));
     await submit("charts");
     await screen.findByRole("button", { name: "Cancel" });
-    fireEvent.click(screen.getByRole("link", { name: "Scheduled runs" }));
+    fireEvent.click(screen.getByRole("button", { name: "Scheduled runs" }));
+    fireEvent.click(
+      screen.getByRole("link", { name: "Add or edit scheduled runs" }),
+    );
     await waitFor(() => expect(paramsOf("plugin.discard")).toHaveLength(2));
   });
 

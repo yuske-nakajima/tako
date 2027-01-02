@@ -103,7 +103,7 @@ export function ChatPanel({
           shown={(next) => Math.min(next, widthLimit)}
           edge="left"
           label={t("chat.resize")}
-          className="dock-resizer"
+          className="chat-resizer"
         />
       )}
       <ChatHead

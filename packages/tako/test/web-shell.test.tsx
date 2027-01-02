@@ -24,6 +24,7 @@ import {
   TerminalPanel,
   type TerminalView,
 } from "../src/web/TerminalPanel.js";
+import { chooseTheme } from "../src/web/theme.js";
 
 const TOKEN = ["page", "token", "for", "tests"].join("-");
 
@@ -184,6 +185,7 @@ class FakeView implements TerminalView {
   readonly rows = 24;
   written: string[] = [];
   disposed = false;
+  themed = 0;
   #data: ((data: string) => void) | null = null;
 
   write(data: string) {
@@ -193,6 +195,9 @@ class FakeView implements TerminalView {
     this.#data = listener;
   }
   fit() {}
+  applyTheme() {
+    this.themed += 1;
+  }
   onResize() {}
   focus() {}
   dispose() {
@@ -262,6 +267,28 @@ describe("ターミナル", () => {
       expect(calls.map((call) => call.method)).toContain("terminal.close"),
     );
     expect(view.disposed).toBe(true);
+  });
+
+  it("明暗が変わったら、ターミナルの色を読み直す", async () => {
+    const view = new FakeView();
+    server.use({
+      "terminal.open": () => ({ terminalId: "t1" }),
+      "terminal.close": () => ({ ok: true }),
+    });
+    render(
+      <TerminalPanel
+        sessionId="s1"
+        onClose={() => {}}
+        createView={async () => view}
+      />,
+    );
+    await waitFor(() =>
+      expect(calls.map((call) => call.method)).toContain("terminal.open"),
+    );
+    const before = view.themed;
+    act(() => chooseTheme("dark"));
+    await waitFor(() => expect(view.themed).toBe(before + 1));
+    delete document.documentElement.dataset.takoTheme;
   });
 
   it("シェルが終わったことを示す", async () => {

@@ -39,7 +39,6 @@
   justify-content: space-between;
   gap: var(--tako-space-sm);
   padding: var(--tako-space-sm) var(--tako-space-md);
-  border-radius: var(--tako-radius-md);
   color: var(--tako-color-text);
   text-decoration: none;
 }
@@ -82,7 +81,6 @@
   gap: var(--tako-space-md);
   padding: var(--tako-space-lg);
   border: 1px solid var(--tako-color-border);
-  border-radius: var(--tako-radius-lg);
 }
 
 /* 枠線は影で描き、中身を置く幅と高さを減らさない */
@@ -90,7 +88,6 @@
   max-width: 100%;
   border: 0;
   box-shadow: 0 0 0 1px var(--tako-color-border);
-  border-radius: var(--tako-radius-md);
 }
 
 .catalog-args {
@@ -146,4 +143,72 @@ html:has(> .catalog-frame-body) {
   position: relative;
   height: 32rem;
   transform: translateZ(0);
+}
+
+/* ---- 小さい部品の見本 ---- */
+
+.catalog-band {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: 20rem;
+}
+
+.catalog-stack {
+  display: grid;
+  gap: var(--tako-space-md);
+  max-width: 24rem;
+}
+
+.catalog-icons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tako-space-md);
+}
+
+.catalog-icons button {
+  display: flex;
+  align-items: center;
+  gap: var(--tako-space-sm);
+}
+
+.catalog-tokens {
+  display: grid;
+  gap: var(--tako-space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.catalog-tokens li {
+  display: flex;
+  align-items: center;
+  gap: var(--tako-space-md);
+}
+
+.catalog-swatch {
+  width: 2.5rem;
+  height: 1.5rem;
+  background: var(--tako-color-surface);
+  border: 1px solid var(--tako-color-border);
+}
+
+.catalog-bar {
+  height: 1rem;
+  background: var(--tako-color-brand);
+}
+
+.catalog-motion span {
+  width: 1rem;
+  height: 1rem;
+  margin-right: 12rem;
+  background: var(--tako-color-brand);
+  animation: catalog-slide var(--tako-duration-loop) infinite alternate;
+}
+
+@keyframes catalog-slide {
+  to {
+    transform: translateX(12rem);
+  }
 }

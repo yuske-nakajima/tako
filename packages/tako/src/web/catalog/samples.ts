@@ -272,9 +272,12 @@ export function sampleSchedules(): Schedule[] {
 export function appHandlers({
   executable,
   state,
+  plugins = ["notes"],
 }: {
   executable: string | null;
   state: Partial<SessionState>;
+  /** 入っているプラグインの名前。 */
+  plugins?: string[];
 }): Handlers {
   const snapshot = sampleSnapshot(state);
   return {
@@ -317,7 +320,7 @@ export function appHandlers({
     "session.stopTask": () => ({ ok: true as const }),
     "schedule.list": () => ({ schedules: sampleSchedules() }),
     "plugin.list": () => ({
-      plugins: [samplePlugin()],
+      plugins: plugins.map((name) => samplePlugin(name)),
     }),
     "plugin.appTool": () => ({ tool: null }),
     "schedule.update": () => ({ ok: true as const }),
@@ -325,9 +328,9 @@ export function appHandlers({
   };
 }
 
-export function samplePlugin(): PluginSummary {
+export function samplePlugin(name = "notes"): PluginSummary {
   return {
-    name: "notes",
+    name,
     source: { kind: "link" },
     path: `${SAMPLE_CWD}/notes-plugin`,
     command: ["node", "server.mjs"],
@@ -337,7 +340,7 @@ export function samplePlugin(): PluginSummary {
     events: [],
     server: "starting",
     problem: null,
-    views: [{ path: "/", title: "Notes" }],
+    views: [{ path: "/", title: `${name[0]?.toUpperCase()}${name.slice(1)}` }],
     origin: null,
     renderers: [],
     schedules: [],

@@ -52,7 +52,6 @@
   max-height: 32rem;
   overflow: auto;
   border: 1px solid var(--tako-color-border);
-  border-radius: var(--tako-radius-md);
 }
 
 .show-view table {
@@ -112,7 +111,6 @@
   padding-inline: var(--tako-space-xs);
   color: var(--tako-color-on-brand);
   background: var(--tako-color-brand);
-  border-radius: var(--tako-radius-sm);
 }
 
 .show-actions {
@@ -142,7 +140,6 @@
   width: 10px;
   height: 10px;
   margin-right: var(--tako-space-xs);
-  border-radius: 2px;
 }
 
 .show-plot {
@@ -191,7 +188,6 @@
   pointer-events: none;
   background: var(--tako-color-surface);
   border: 1px solid var(--tako-color-border);
-  border-radius: var(--tako-radius-md);
   box-shadow: var(--tako-shadow-overlay);
 }
 
@@ -244,7 +240,6 @@
     var(--tako-color-background)
   );
   border-left: 3px solid var(--tako-color-brand);
-  border-radius: var(--tako-radius-sm);
 }
 
 .show-timetable li small {

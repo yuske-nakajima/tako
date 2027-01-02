@@ -59,6 +59,14 @@ describe("themeCss", () => {
     );
   });
 
+  it("最も小さい文字、ボタンの角、弾む曲線を変数にする", () => {
+    expect(css).toContain("--tako-font-size-xs: 11px;");
+    expect(css).toContain("--tako-radius-button: 6px;");
+    expect(css).toContain(
+      "--tako-easing-spring: cubic-bezier(0.3, 1.5, 0.5, 1);",
+    );
+  });
+
   it("動きを減らす設定で、時間の変数を 0 にする", () => {
     const reduced = css.slice(css.indexOf("prefers-reduced-motion"));
     expect(reduced).toContain("--tako-duration-long: 0ms;");

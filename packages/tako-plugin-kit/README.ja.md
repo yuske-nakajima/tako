@@ -359,6 +359,7 @@ listenTakoPoint({
 
 `themes`、`typography`、`space`、`radius`、`motion` は、tako の画面が使う値です。
 `themeCss()` は、それらを `--tako-` で始まる CSS 変数にします。
+角丸の `--tako-radius-button` はボタンに使います。tako の画面では、ボタンのほかの部品の角を丸めません。
 色は OS の明暗の設定に従います。要素に `data-tako-theme="light"` か `"dark"` を付けると、その値に固定します。
 動きを減らす設定では、時間の変数が `0ms` になります。
 
@@ -373,8 +374,11 @@ document.head.append(style);
 ```css
 .card {
   background: var(--tako-color-surface);
-  border-radius: var(--tako-radius-md);
   transition: opacity var(--tako-duration-short) var(--tako-easing-standard);
+}
+
+.card button {
+  border-radius: var(--tako-radius-button);
 }
 ```
 

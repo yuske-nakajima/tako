@@ -14,8 +14,15 @@ vi.mock("animejs", async (importOriginal) => ({
   svg: { createDrawable },
 }));
 
-const { playHighlight, playStartup, playWaiting, prefersReducedMotion } =
-  await import("../src/web/motion.js");
+const {
+  playClock,
+  playDraw,
+  playHighlight,
+  playSlide,
+  playStartup,
+  playWaiting,
+  prefersReducedMotion,
+} = await import("../src/web/motion.js");
 
 function mark(): Element {
   const container = document.createElement("div");
@@ -24,7 +31,15 @@ function mark(): Element {
   return container.firstElementChild as Element;
 }
 
-const plays = { playStartup, playWaiting, playHighlight };
+const plays = {
+  playStartup,
+  playWaiting,
+  playHighlight,
+  playDraw,
+  playClock,
+  playSlide: (element: Element, reduced: boolean) =>
+    playSlide(element, 40, reduced),
+};
 
 beforeEach(() => {
   animate.mockClear();
@@ -57,6 +72,11 @@ describe.each(Object.entries(plays))("%s", (_name, play) => {
 it("起動の動きの足は描き終えた状態で作り、止めたときに足が消えない", () => {
   playStartup(mark(), false);
   expect(createDrawable).toHaveBeenCalledWith(expect.any(Array), 0, 1);
+});
+
+it("ずれていないときは滑らせない", () => {
+  playSlide(mark(), 0, false)();
+  expect(animate).not.toHaveBeenCalled();
 });
 
 it("OS の動きを減らす設定を読む", () => {

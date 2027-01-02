@@ -8,6 +8,7 @@ import {
   onServerEvent,
 } from "./server-events.js";
 import { callWithPageToken } from "./shell-auth.js";
+import { useTheme } from "./theme.js";
 
 type TerminalEvent = Extract<ServerEvent, { type: "terminal" }>;
 
@@ -20,6 +21,8 @@ export interface TerminalView {
   /** 囲みの大きさに合わせる。変わったら onResize を呼ぶ。 */
   fit(): void;
   onResize(listener: (size: { cols: number; rows: number }) => void): void;
+  /** 画面に出ている明暗の色に合わせる。 */
+  applyTheme(): void;
   focus(): void;
   dispose(): void;
 }
@@ -36,13 +39,14 @@ export const createXtermView: CreateTerminalView = async (element) => {
     import("@xterm/xterm/css/xterm.css"),
   ]);
   const style = getComputedStyle(element);
+  const colors = () => ({
+    background: style.getPropertyValue("--tako-color-surface") || undefined,
+    foreground: style.getPropertyValue("--tako-color-text") || undefined,
+  });
   const terminal = new Terminal({
     cursorBlink: true,
     fontFamily: style.getPropertyValue("--tako-font-mono") || "monospace",
-    theme: {
-      background: style.getPropertyValue("--tako-color-surface") || undefined,
-      foreground: style.getPropertyValue("--tako-color-text") || undefined,
-    },
+    theme: colors(),
   });
   const fit = new FitAddon();
   terminal.loadAddon(fit);
@@ -63,6 +67,9 @@ export const createXtermView: CreateTerminalView = async (element) => {
     onResize: (listener) => {
       terminal.onResize(listener);
     },
+    applyTheme: () => {
+      terminal.options.theme = colors();
+    },
     focus: () => terminal.focus(),
     dispose: () => terminal.dispose(),
   };
@@ -82,7 +89,9 @@ export function TerminalPanel({
   createView?: CreateTerminalView;
 }) {
   const t = useT();
+  const theme = useTheme();
   const container = useRef<HTMLDivElement>(null);
+  const shown = useRef<TerminalView | null>(null);
   const [status, setStatus] = useState<"opening" | "open" | "exited">(
     "opening",
   );
@@ -151,6 +160,7 @@ export function TerminalPanel({
           return;
         }
         view = created;
+        shown.current = created;
         const connectionId = currentConnectionId();
         if (!connectionId) throw new Error("Not connected to tako");
         ownConnection = connectionId;
@@ -202,8 +212,13 @@ export function TerminalPanel({
       if (terminalId)
         callWithPageToken("terminal.close", { terminalId }).catch(() => {});
       view?.dispose();
+      shown.current = null;
     };
   }, [sessionId, createView]);
+
+  useEffect(() => {
+    if (theme) shown.current?.applyTheme();
+  }, [theme]);
 
   return (
     <section className="terminal-panel" aria-label={t("terminal.title")}>

@@ -3,7 +3,6 @@ import {
   TAKO_RENDER,
   TAKO_SIZE,
   type TakoRenderMessage,
-  type ThemeName,
   takoInitMessage,
 } from "@yuske-nakajima/tako-plugin-kit";
 import {
@@ -21,7 +20,8 @@ import {
 } from "../shared/plugin-renderer.js";
 import type { Entry, PluginSummary } from "../shared/rpc-contract.js";
 import { useT } from "./i18n.js";
-import { useMediaQuery } from "./PluginDock.js";
+import { useReducedMotion } from "./media.js";
+import { useTheme } from "./theme.js";
 
 /** 読み込んだプラグインの一覧。会話の中で、出力を描くプラグインを選ぶのに使う。 */
 export const PluginsContext = createContext<PluginSummary[] | null>(null);
@@ -98,9 +98,8 @@ export function RendererFrame({
   const t = useT();
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number>(HEIGHT.initial);
-  const dark = useMediaQuery("(prefers-color-scheme: dark)");
-  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const theme: ThemeName = dark ? "dark" : "light";
+  const theme = useTheme();
+  const reducedMotion = useReducedMotion();
   const message = useMemo(() => renderMessage(entry), [entry]);
   const { origin } = target;
   const send = useCallback(() => {

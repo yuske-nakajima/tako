@@ -213,7 +213,6 @@ export function showTakoHighlight(
       color: "var(--tako-color-text, #0f1d26)",
       background: "var(--tako-color-surface, #f1f7fa)",
       border: "1px solid var(--tako-color-brand, #0a6aa1)",
-      borderRadius: "var(--tako-radius-md, 8px)",
       boxShadow: "var(--tako-shadow-overlay, none)",
     });
     overlay.append(bubble);
@@ -232,7 +231,6 @@ export function showTakoHighlight(
     });
     outline.setAttribute("width", String(width));
     outline.setAttribute("height", String(height));
-    outline.setAttribute("rx", String(Math.min(8, width / 2, height / 2)));
     if (bubble) {
       const below = rect.bottom + RING_GAP * 2;
       const room = window.innerHeight - below;

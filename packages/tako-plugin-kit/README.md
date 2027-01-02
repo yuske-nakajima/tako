@@ -359,6 +359,7 @@ listenTakoPoint({
 
 `themes`, `typography`, `space`, `radius`, and `motion` hold the values tako uses for its screens.
 `themeCss()` turns them into CSS variables that start with `--tako-`.
+Use `--tako-radius-button` for buttons. On tako's screens, only buttons have rounded corners.
 The colors follow the light or dark setting of the OS. Set `data-tako-theme="light"` or `"dark"` on an element to fix them.
 With the reduce motion setting, the duration variables become `0ms`.
 
@@ -373,8 +374,11 @@ document.head.append(style);
 ```css
 .card {
   background: var(--tako-color-surface);
-  border-radius: var(--tako-radius-md);
   transition: opacity var(--tako-duration-short) var(--tako-easing-standard);
+}
+
+.card button {
+  border-radius: var(--tako-radius-button);
 }
 ```
 
