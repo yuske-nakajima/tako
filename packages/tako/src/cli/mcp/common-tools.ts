@@ -23,6 +23,14 @@ interface CommonTool {
   run: (input: unknown, context: CommonToolContext) => Promise<CallToolResult>;
 }
 
+/** 質問を出せる画面がないときの案内。 */
+function askElsewhere(reason: string, link: ServerLink): CallToolResult {
+  const open = link.current
+    ? `, or ask the user to open ${urlOf(link.current.port)}`
+    : "";
+  return text(`${reason} Ask in your own conversation${open}.`, true);
+}
+
 export function text(value: string, isError = false): CallToolResult {
   return {
     content: [{ type: "text", text: value }],
@@ -96,14 +104,11 @@ const ask = commonTool(
       answer = await waiting.ask(link, questions, signal);
     } catch (error) {
       if (!(error instanceof RpcClientError)) throw error;
-      const open = link.current
-        ? `, or ask the user to open ${urlOf(link.current.port)}`
-        : "";
-      return text(
-        `${error.message} Ask in your own conversation${open}.`,
-        true,
-      );
+      return askElsewhere(error.message, link);
     }
+    // 聞いた側がやめた質問は、答えを待たずに終わっている
+    if (answer.state === "canceled")
+      return askElsewhere("The user closed tako before answering.", link);
     return text(
       answer.state === "answered"
         ? JSON.stringify(answer.answers)

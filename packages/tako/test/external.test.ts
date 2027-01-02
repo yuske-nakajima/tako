@@ -66,6 +66,7 @@ beforeEach(async () => {
     webRoot: directory,
     sdk: createFakeSdk(),
     pluginTimings: TIMINGS,
+    pageGraceMs: 300,
   });
   port = server.record.port;
   call = caller(port);
@@ -257,6 +258,29 @@ it("画面がなければ質問を断り、図は次に開いたときのため�
   });
   const { items } = await call("external.list", {});
   expect(items.map(({ content }) => content)).toEqual([{ kind: "view", view }]);
+});
+
+it("最後の画面が閉じて戻らなければ、待っている質問を終わらせる", async () => {
+  const page = await connect(port);
+  const asker = await open();
+  await call("external.ask", {
+    connectionId: asker.id,
+    questionId: randomUUID(),
+    questions: QUESTIONS,
+  });
+  const state = async () => (await call("external.list", {})).items[0]?.content;
+  // 読み込み直した画面では、続けて答えられる
+  await page.close();
+  const reloaded = await connect(port);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(await state()).toMatchObject({ state: "waiting" });
+  await reloaded.close();
+  await vi.waitFor(() =>
+    expect(asker.events).toContainEqual(
+      expect.objectContaining({ type: "answer", state: "canceled" }),
+    ),
+  );
+  expect(await state()).toMatchObject({ state: "canceled" });
 });
 
 it("古いものから消し、待っている質問は残す", async () => {

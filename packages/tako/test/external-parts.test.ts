@@ -21,6 +21,7 @@ it("待っている質問だけで上限に達していても、出した図を�
   const board = new ExternalBoard({
     publish: () => ["page"],
     answer: () => {},
+    watched: () => true,
   });
   const ids = Array.from({ length: 32 }, () => randomUUID());
   for (const questionId of ids)

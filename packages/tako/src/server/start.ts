@@ -44,6 +44,8 @@ export interface StartOptions {
   sdk?: AgentSdk;
   /** プラグインのサーバーの起動を待つ時間など。テストで縮める。 */
   pluginTimings?: PluginProcessTimings;
+  /** 最後の画面が閉じてから、外の Claude の質問を終わらせるまでの時間。テストで縮める。 */
+  pageGraceMs?: number;
   /** 停止の操作でサーバーを閉じたあとに呼ぶ。 */
   onShutdown?: () => void;
 }
@@ -164,6 +166,8 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
   const externalBoard = new ExternalBoard({
     publish: () => events.publish({ type: "external" }),
     answer: (connectionId, event) => externalEvents.sendTo(connectionId, event),
+    watched: () => events.connected,
+    pageGraceMs: options.pageGraceMs,
   });
   externalEvents.onDisconnect((connectionId) => {
     externalBoard.cancel(connectionId);
@@ -177,6 +181,7 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
   events.onDisconnect((connectionId) => {
     terminals.closeForConnection(connectionId);
     pointing.disconnect(connectionId);
+    externalBoard.pageClosed();
   });
   const pageToken = randomBytes(32).toString("base64url");
   const sandbox = new AppSandbox(() => takoPort);

@@ -5,6 +5,8 @@ import { CommandError } from "./command-error.js";
 
 /** 残す件数。越えた分は、古いものから消す。 */
 const ITEMS_LIMIT = 30;
+/** 最後の画面が閉じてから、質問を終わらせるまでの時間。読み込み直しとつなぎ直しを待つ。 */
+const PAGE_GRACE_MS = 10_000;
 
 type Content = ExternalItem["content"];
 type View = Extract<Content, { kind: "view" }>["view"];
@@ -26,6 +28,9 @@ interface Posted {
 export class ExternalBoard {
   readonly #publish: () => string[];
   readonly #answer: (connectionId: string, event: ServerEvent) => void;
+  readonly #watched: () => boolean;
+  readonly #pageGraceMs: number;
+  #leaving: ReturnType<typeof setTimeout> | undefined;
   #posted: Posted[] = [];
 
   constructor(options: {
@@ -33,9 +38,14 @@ export class ExternalBoard {
     publish: () => string[];
     /** 聞いた接続に、質問の終わりを送る。 */
     answer: (connectionId: string, event: ServerEvent) => void;
+    /** 画面が 1 つでも開いているか。 */
+    watched: () => boolean;
+    pageGraceMs?: number;
   }) {
     this.#publish = options.publish;
     this.#answer = options.answer;
+    this.#watched = options.watched;
+    this.#pageGraceMs = options.pageGraceMs ?? PAGE_GRACE_MS;
   }
 
   list(): ExternalItem[] {
@@ -120,10 +130,27 @@ export class ExternalBoard {
 
   /** 聞いた側が、答えを待つのをやめる。questionId を省くと、その接続のすべての質問。 */
   cancel(connectionId: string, questionId?: string): void {
-    const canceled = this.#posted.filter(
-      ({ waiting }) =>
-        waiting?.connectionId === connectionId &&
+    this.#cancelWhere(
+      (waiting) =>
+        waiting.connectionId === connectionId &&
         (questionId === undefined || waiting.questionId === questionId),
+    );
+  }
+
+  /** 画面が閉じた。1 つも残らず、戻っても来なければ、誰も見ていない質問を終わらせる。 */
+  pageClosed(): void {
+    if (this.#watched()) return;
+    clearTimeout(this.#leaving);
+    this.#leaving = setTimeout(() => {
+      if (!this.#watched()) this.#cancelWhere(() => true);
+    }, this.#pageGraceMs).unref();
+  }
+
+  #cancelWhere(
+    matches: (waiting: NonNullable<Posted["waiting"]>) => boolean,
+  ): void {
+    const canceled = this.#posted.filter(
+      ({ waiting }) => waiting && matches(waiting),
     );
     for (const posted of canceled) this.#settle(posted, "canceled");
     if (canceled.length > 0) this.#publish();

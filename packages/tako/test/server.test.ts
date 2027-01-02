@@ -122,6 +122,7 @@ beforeEach(async () => {
       externalBoard: new ExternalBoard({
         publish: () => events.publish({ type: "external" }),
         answer: () => {},
+        watched: () => false,
       }),
       sdk,
       terminals: new TerminalManager({

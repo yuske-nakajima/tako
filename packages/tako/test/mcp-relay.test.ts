@@ -30,6 +30,7 @@ async function start(): Promise<void> {
     webRoot: directory,
     sdk: createFakeSdk(),
     pluginTimings: TIMINGS,
+    pageGraceMs: 50,
   });
   call = caller(server.record.port);
 }
@@ -162,6 +163,19 @@ it("質問の答えを、ツールの結果として返す", async () => {
 
 it("画面がなければ、質問を待たせずに誤りで返す", async () => {
   expect(await use("ask", QUESTIONS)).toMatchObject({
+    isError: true,
+    text: expect.stringContaining("http://127.0.0.1:"),
+  });
+});
+
+it("答える前に画面が閉じたら、待たせずに誤りで返す", async () => {
+  const page = await connect(server.record.port);
+  const asking = use("ask", QUESTIONS);
+  await vi.waitFor(async () =>
+    expect((await call("external.list", {})).items).toHaveLength(1),
+  );
+  await page.close();
+  expect(await asking).toMatchObject({
     isError: true,
     text: expect.stringContaining("http://127.0.0.1:"),
   });
