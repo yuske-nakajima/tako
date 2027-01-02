@@ -28,7 +28,7 @@ Claude Code のプラグインに、tako 用の宣言を並べます。tako の�
 | `contract` | `1` | 必須。宣言の形式の版 |
 | `access` | `"read"` か `"write"` | 必須。`write` では、画面から書き込みのツールを呼ぶ前に、tako が利用者に確かめる |
 | `server` | `{ command, args? }` | サーバーを起動するコマンド。shell は通さない |
-| `views` | `{ path, title }[]` | 右のペインに出すページ。`path` は `/` から始める |
+| `views` | `{ path, title }[]` | 画面の上端のタブに出すページ。`path` は `/` から始める |
 | `navigate`、`highlight` | `{ method, styles }` | 指し示しを受ける処理の名前と、対応する見せ方（`pulse`、`trace`、`zoom`） |
 | `renderers` | `{ tool, command?, path }[]` | ツールとコマンドの出力を描くページ。`command` は `tool` が `Bash` のときだけ書ける |
 | `events` | 種類の配列 | 受け取るセッションのイベント（`session`、`turn`、`tool`、`tool-input`、`message`）。`server` が要る。`session` を書くと、`views` の画面にも開いているセッションの作業ディレクトリーを渡す |
