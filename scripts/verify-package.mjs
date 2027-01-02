@@ -184,6 +184,39 @@ await runtime.listen(createServer((request, response) => {
   );
   console.log("--stop でサーバーが止まりました");
 
+  await writeFile(
+    path.join(consumer, "mcp.mjs"),
+    `import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+const client = new Client({ name: "verify", version: "1" });
+await client.connect(
+  new StdioClientTransport({
+    command: process.argv[2],
+    args: ["mcp"],
+    env: process.env,
+    stderr: "inherit",
+  }),
+);
+const { tools } = await client.listTools();
+console.log(tools.map(({ name }) => name).join(" "));
+await client.close();
+`,
+  );
+  const { stdout: tools } = await run(process.execPath, ["mcp.mjs", bin], {
+    cwd: consumer,
+    env: takoEnvironment,
+    timeout: 60_000,
+  });
+  assert(
+    tools.trim() === "show ask point",
+    `tako mcp のツールが違います: ${tools}`,
+  );
+  assert(
+    (await tako("--stop")).includes("止めました"),
+    "tako mcp がサーバーを起動していません",
+  );
+  console.log("tako mcp が、止まっていたサーバーを起動してツールを返しました");
+
   const releaseDirectory = process.env.TAKO_RELEASE_DIRECTORY;
   if (releaseDirectory) {
     await mkdir(releaseDirectory, { recursive: true });
