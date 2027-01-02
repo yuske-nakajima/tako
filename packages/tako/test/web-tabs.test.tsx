@@ -228,6 +228,22 @@ describe("タブ列", () => {
   });
 });
 
+it("ほかのブラウザーのタブで変えた並び順と出す設定を、タブを選んでも書き戻さない", () => {
+  const saved = () =>
+    JSON.parse(window.localStorage.getItem("tako.tabs") ?? "{}");
+  render(<Harness plugins={[plugin()]} />);
+  const other = { order: ["notes/edit", "notes/list"], hidden: ["db"] };
+  window.localStorage.setItem(
+    "tako.tabs",
+    JSON.stringify({ ...other, active: null }),
+  );
+  fireEvent.click(tab("List"));
+  expect(saved()).toEqual({ ...other, active: "notes/list" });
+  fireEvent.click(screen.getByRole("button", { name: "hide notes" }));
+  expect(saved().hidden).toEqual(["db", "notes"]);
+  expect(saved().order).toEqual(other.order);
+});
+
 describe("プラグインの画面の中身", () => {
   it("一覧を読めるまでは、画面がないと言わずに読み込み中と出す", () => {
     const { rerender } = render(

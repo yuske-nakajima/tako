@@ -200,6 +200,19 @@ it("定期実行の画面からタブを選ぶと、前に開いていた会話�
   expect(window.location.pathname).toBe("/sessions/s1");
 });
 
+it("定期実行の画面で開いた新しいセッションのダイアログを、後ろでタブが移っても残す", async () => {
+  window.history.replaceState(null, "", "/schedules");
+  render(<App />);
+  await screen.findByRole("tab", { name: "Notes" });
+  fireEvent.keyDown(window, { code: "KeyN", altKey: true });
+  const prompt = await screen.findByLabelText(/message/i);
+  fireEvent.change(prompt, { target: { value: "書きかけ" } });
+  press("k");
+  expect(window.location.pathname).toBe("/");
+  expect(prompt.isConnected).toBe(true);
+  expect(prompt).toHaveProperty("value", "書きかけ");
+});
+
 it("帯の小窓でプラグインのタブを隠すと、会話の画面に戻る", async () => {
   openNotes();
   render(<App />);

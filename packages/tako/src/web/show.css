@@ -13,8 +13,9 @@
   --show-series-8: #ec4647;
 }
 
+/* 帯で選んだ明暗を、OS の設定より優先する */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-tako-theme]) {
     --show-series-1: #338ced;
     --show-series-2: #e76624;
     --show-series-3: #00a888;

@@ -149,7 +149,13 @@ function TakoApp({
       updateLocation(
         {
           ...(outside ? { page: conversation.current } : {}),
-          params: { tab: key },
+          params: {
+            tab: key,
+            // ダイアログの後ろでタブが移っても、書きかけの文を残す
+            ...(replace
+              ? { new: new URLSearchParams(window.location.search).get("new") }
+              : {}),
+          },
         },
         { replace },
       );

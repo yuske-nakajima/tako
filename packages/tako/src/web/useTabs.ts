@@ -72,6 +72,19 @@ function readTabs(): TabSettings {
   }
 }
 
+/** 変えた項目だけを保存する。ほかのブラウザーのタブで変えた項目は残す。 */
+function saveTabs(change: (saved: TabSettings) => Partial<TabSettings>): void {
+  const saved = readTabs();
+  try {
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...saved, ...change(saved) }),
+    );
+  } catch {
+    // 保存できなくても、この画面では変えた並びを使う
+  }
+}
+
 /**
  * 場所を指定せずに開いたとき、最後に前に出していたタブを URL に書く。
  * @returns 書いた画面の鍵。書かなければ null
@@ -138,19 +151,16 @@ export function useTabs(
   active: string | null | undefined,
 ) {
   const [settings, setSettings] = useState(readTabs);
+  const update = useCallback(
+    (change: (current: TabSettings) => Partial<TabSettings>) => {
+      saveTabs(change);
+      setSettings((current) => ({ ...current, ...change(current) }));
+    },
+    [],
+  );
   useEffect(() => {
-    if (active !== undefined)
-      setSettings((current) =>
-        current.active === active ? current : { ...current, active },
-      );
+    if (active !== undefined) saveTabs(() => ({ active }));
   }, [active]);
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
-    } catch {
-      // 保存できなくても、この画面では変えた並びを使う
-    }
-  }, [settings]);
   const front = active ?? null;
   const tabs = useMemo(
     () => tabsOf(plugins ?? [], settings, front),
@@ -161,22 +171,21 @@ export function useTabs(
   if (front !== null && !opened.includes(front)) setOpened([...opened, front]);
   const move = useCallback(
     (next: string[]) =>
-      setSettings((current) => ({
-        ...current,
+      update(({ order }) => ({
         order: reorder(
-          orderedTabs(plugins ?? [], current.order).map(({ key }) => key),
+          orderedTabs(plugins ?? [], order).map(({ key }) => key),
           next,
         ),
       })),
-    [plugins],
+    [plugins, update],
   );
   const setShown = useCallback(
     (plugin: string, shown: boolean) =>
-      setSettings((current) => {
-        const hidden = current.hidden.filter((name) => name !== plugin);
-        return { ...current, hidden: shown ? hidden : [...hidden, plugin] };
+      update(({ hidden }) => {
+        const others = hidden.filter((name) => name !== plugin);
+        return { hidden: shown ? others : [...others, plugin] };
       }),
-    [],
+    [update],
   );
   return {
     tabs,
