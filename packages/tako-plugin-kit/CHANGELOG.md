@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.0](https://github.com/yuske-nakajima/tako/compare/tako-plugin-kit-v0.10.0...tako-plugin-kit-v0.11.0) (2027-01-02)
+
+
+### Features
+
+* **tako:** プラグインの画面を上端のタブ列に並べ、最下段に帯を置く ([#68](https://github.com/yuske-nakajima/tako/issues/68)) ([2af1e34](https://github.com/yuske-nakajima/tako/commit/2af1e340529ae9747cd288e73736f65e179fe99a))
+* **tako:** 全プラグインに共通のチャットと生成 UI を足す ([#66](https://github.com/yuske-nakajima/tako/issues/66)) ([7ac3906](https://github.com/yuske-nakajima/tako/commit/7ac3906207e81dfe7112afefd5765834b0355b79))
+
 ## [0.10.0](https://github.com/yuske-nakajima/tako/compare/tako-plugin-kit-v0.9.0...tako-plugin-kit-v0.10.0) (2026-12-30)
 
 
