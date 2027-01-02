@@ -8,6 +8,7 @@ it.each([
   [["--stop"], { kind: "stop" }],
   [["-h"], { kind: "help" }],
   [["--version"], { kind: "version" }],
+  [["mcp"], { kind: "mcp" }],
 ])("%j を解釈する", (args, expected) => {
   expect(parseCliArgs(args)).toEqual(expected);
 });
@@ -22,6 +23,7 @@ it.each([
   [["--stop", "--port", "1"]],
   [["--unknown"]],
   [["extra"]],
+  [["mcp", "extra"]],
 ])("%j を拒否する", (args) => {
   expect(() => parseCliArgs(args)).toThrow();
 });

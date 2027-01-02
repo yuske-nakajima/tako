@@ -149,7 +149,7 @@ for await (const line of createInterface({ input: process.stdin })) {
           content: [
             {
               type: "text",
-              text: `tako session: ${process.env.TAKO_SESSION_ID ?? "none"}`,
+              text: `tako session: ${process.env.TAKO_SESSION_ID ?? "none"}, scheduled: ${process.env.TAKO_SCHEDULED ?? "none"}, project: ${process.env.CLAUDE_PROJECT_DIR ?? "none"}`,
             },
           ],
         });

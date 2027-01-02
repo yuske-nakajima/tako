@@ -1,6 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance } from "fastify";
+import { EXTERNAL_CLIENT } from "../shared/external.js";
 import { RPC_BODY_LIMIT } from "../shared/rpc-contract.js";
 import { denialReason } from "./access-guard.js";
 import type { Commands } from "./commands.js";
@@ -11,6 +12,8 @@ import { registerStaticRoutes } from "./static-routes.js";
 export interface AppOptions {
   commands: Commands;
   events: EventHub;
+  /** 外の Claude につないだ tako の MCP の接続。画面として数えないよう、events と分ける。 */
+  externals: EventHub;
   /** ビルドした画面のディレクトリー。 */
   webRoot: string;
   /** 画面に埋め込む、起動ごとのトークン。 */
@@ -68,8 +71,10 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     },
   });
   // 画面は、この接続でイベントを受け取り、切れたことでサーバーの停止を知る
-  app.get("/ws", { websocket: true }, (socket) => {
-    const remove = options.events.add(socket);
+  app.get("/ws", { websocket: true }, (socket, request) => {
+    const { client } = request.query as { client?: unknown };
+    const hub = client === EXTERNAL_CLIENT ? options.externals : options.events;
+    const remove = hub.add(socket);
     socket.on("close", remove);
     socket.on("error", () => socket.terminate());
   });

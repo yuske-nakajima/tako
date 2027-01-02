@@ -47,8 +47,10 @@
     "@anthropic-ai/claude-agent-sdk": "catalog:",
     "@fastify/websocket": "catalog:",
     "@modelcontextprotocol/client": "catalog:",
+    "@modelcontextprotocol/server": "catalog:",
     "@yuske-nakajima/tako-plugin-kit": "workspace:*",
     "fastify": "catalog:",
+    "ws": "catalog:",
     "zod": "catalog:"
   },
   "optionalDependencies": {
@@ -73,7 +75,6 @@
     "react-dom": "catalog:",
     "react-markdown": "catalog:",
     "remark-gfm": "catalog:",
-    "vite": "catalog:",
-    "ws": "catalog:"
+    "vite": "catalog:"
   }
 }

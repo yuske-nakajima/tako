@@ -82,6 +82,7 @@ function open(
     tools: null,
     plugins: ["/srv/plugins/sample"],
     takoSessionId: "session-1",
+    scheduled: false,
     executable: "/usr/local/bin/claude",
     ...(resume ? { resume } : {}),
     canUseTool: async () => ({ behavior: "allow" }),
@@ -240,7 +241,10 @@ describe("createAgentSdk", () => {
     expect(options.plugins).toEqual([
       { type: "local", path: "/srv/plugins/sample" },
     ]);
-    expect(options.env).toMatchObject({ TAKO_SESSION_ID: "session-1" });
+    expect(options.env).toMatchObject({
+      TAKO_SESSION_ID: "session-1",
+      TAKO_SCHEDULED: "0",
+    });
     expect((options.env as Record<string, unknown>).PATH).toBe(
       process.env.PATH,
     );

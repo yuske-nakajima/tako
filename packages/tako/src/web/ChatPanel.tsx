@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import type { ExternalItem } from "../shared/external.js";
 import type { Chat } from "../shared/rpc-contract.js";
 import { ChatConversation } from "./ChatConversation.js";
 import { ChatHead } from "./ChatHead.js";
 import { ChatList } from "./ChatList.js";
 import { ChatStart } from "./ChatStart.js";
+import { ExternalFeed } from "./ExternalFeed.js";
 import { useT } from "./i18n.js";
 import { ReferenceChip } from "./ReferenceCard.js";
 import { EdgeResizer } from "./SidebarResizer.js";
@@ -20,6 +22,7 @@ import type { AttachedSelection } from "./useViewing.js";
 export function ChatPanel({
   layout,
   restored,
+  external,
   actions,
   overlay,
   narrow,
@@ -36,6 +39,8 @@ export function ChatPanel({
   layout: ChatLayout;
   /** ページを読み込んだときから開いていた。利用者が開いたのではないので、焦点を移さない。 */
   restored: boolean;
+  /** 外の Claude が出したもの。古い順。 */
+  external: readonly ExternalItem[];
   actions: ChatActions;
   /** ほかの画面に重ねている。 */
   overlay: boolean;
@@ -59,13 +64,21 @@ export function ChatPanel({
   const t = useT();
   const panel = useRef<HTMLElement>(null);
   const [listing, setListing] = useState(false);
-  const { open, sessionId } = layout;
-  const wasOpen = useRef(restored);
+  const { open, quiet, sessionId } = layout;
+  const active = open && !quiet;
+  // 1 度使い始めた会話は、欄を閉じても、書きかけの文と一緒に残す
+  const used = useRef(false);
+  if (active) used.current = true;
+  const wasActive = useRef(restored);
   useEffect(() => {
-    if (open && !wasOpen.current)
-      (panel.current?.querySelector("textarea") ?? panel.current)?.focus();
-    wasOpen.current = open;
-  }, [open]);
+    if (active && !wasActive.current)
+      // 外の Claude の質問にも入力欄があるので、会話の欄の中から探す
+      (
+        panel.current?.querySelector<HTMLElement>(".chat-body textarea") ??
+        panel.current
+      )?.focus();
+    wasActive.current = active;
+  }, [active]);
 
   const current = chats?.find((chat) => chat.id === sessionId);
   const viewed = useRepository(viewedCwd, connection);
@@ -115,6 +128,7 @@ export function ChatPanel({
         onToggleList={() => setListing((shown) => !shown)}
         onNew={() => navigate(null)}
       />
+      <ExternalFeed items={external} />
       {elsewhere && !listing && (
         <p className="chat-switch">
           <button
@@ -148,6 +162,16 @@ export function ChatPanel({
               navigate(started);
             }}
           />
+        ) : !used.current ? (
+          <p className="chat-held">
+            <button
+              type="button"
+              className="small"
+              onClick={() => actions.setOpen(true)}
+            >
+              {t("chat.continue")}
+            </button>
+          </p>
         ) : (
           <ChatConversation
             key={sessionId}

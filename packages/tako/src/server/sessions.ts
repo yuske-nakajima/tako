@@ -367,6 +367,8 @@ export interface SessionActivity {
 export interface ScheduledSessions {
   /** 定期実行の画面から開ける回のセッション。過去の一覧に並べない。 */
   listed: ReadonlySet<string>;
+  /** 回のセッション。予定の記録から外れたものも含み、枝は含まない。 */
+  runs: ReadonlySet<string>;
   /** 回のセッションとその枝の、使えるツール。開き直したときに絞る。 */
   tools: ReadonlyMap<string, string[] | null>;
 }
@@ -405,6 +407,7 @@ export class SessionManager {
   >();
   #scheduled: () => ScheduledSessions = () => ({
     listed: new Set(),
+    runs: new Set(),
     tools: new Map(),
   });
   readonly #forkListeners = new Set<
@@ -569,6 +572,9 @@ export class SessionManager {
     session.addedPlugins = [];
     session.launchErrors = [];
     session.addErrors = [];
+    if (this.#scheduled().runs.has(session.id))
+      this.#scheduledRuns.add(session.id);
+    const scheduled = this.#scheduledRuns.has(session.id);
     const query = this.#options.sdk.query(this.#input(session, inbox), {
       cwd: session.cwd,
       permissionMode: session.permissionMode,
@@ -577,6 +583,7 @@ export class SessionManager {
       tools: session.tools,
       plugins: plugins.map((plugin) => plugin.path),
       takoSessionId: session.id,
+      scheduled,
       executable,
       ...mode,
       canUseTool: (ask) => this.#ask(session, ask),
@@ -590,12 +597,10 @@ export class SessionManager {
         Promise.resolve("Could not point: pointing is not available."),
     });
     session.query = query;
-    if (this.#scheduled().listed.has(session.id))
-      this.#scheduledRuns.add(session.id);
     session.events.start(event, {
       cwd: session.cwd,
       forkOf: this.#forkSources.get(session.id) ?? null,
-      scheduled: this.#scheduledRuns.has(session.id),
+      scheduled,
     });
     void this.#consume(session, query);
   }
@@ -1059,6 +1064,13 @@ export class SessionManager {
   /** 定期実行の回のセッションを、過去の一覧から外し、開き直したときのツールを決める。 */
   setScheduledSessions(scheduled: () => ScheduledSessions): void {
     this.#scheduled = scheduled;
+  }
+
+  /** 定期実行の回か。知らないセッションは null。 */
+  isScheduled(sessionId: string): boolean | null {
+    return this.#sessions.has(sessionId)
+      ? this.#scheduledRuns.has(sessionId)
+      : null;
   }
 
   /** 枝を作ったことを知らせる。 */

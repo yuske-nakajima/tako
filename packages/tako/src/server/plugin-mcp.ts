@@ -2,7 +2,9 @@ import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import type { ExternalTool } from "../shared/external.js";
 import { RPC_ERROR } from "../shared/rpc-contract.js";
+import { type PluginMcpCaller, pluginEnvironment } from "./caller-env.js";
 import { CommandError } from "./command-error.js";
 import { placeCommand } from "./plugin-source.js";
 
@@ -53,19 +55,21 @@ function expand(value: string, variables: Record<string, string | undefined>) {
   );
 }
 
-/** プラグインの MCP のサーバーに渡す環境変数。Claude Code と同じく tako の環境を引き継ぐ。 */
-function baseEnvironment(directory: string): Record<string, string> {
-  const environment: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env))
-    if (value !== undefined) environment[key] = value;
-  environment.CLAUDE_PLUGIN_ROOT = directory;
-  return environment;
+/** tools/list が返したツール。 */
+export type ToolDefinition = ExternalTool["definition"];
+
+interface DeclaredTool {
+  definition: ToolDefinition;
+  app: AppTool;
+  /** モデルから呼べる。 */
+  model: boolean;
 }
 
 /** `.mcp.json` の `tako-<name>` を読む。stdio のサーバーだけを使う。 */
 async function readMcpConfig(
   directory: string,
   name: string,
+  variables: Record<string, string>,
 ): Promise<StdioConfig | null> {
   let parsed: unknown;
   try {
@@ -82,7 +86,6 @@ async function readMcpConfig(
   const args = Array.isArray(server.args)
     ? server.args.filter((arg): arg is string => typeof arg === "string")
     : [];
-  const variables = baseEnvironment(directory);
   const env: Record<string, string> = {};
   if (isRecord(server.env))
     for (const [key, value] of Object.entries(server.env))
@@ -99,7 +102,7 @@ export function normalizeToolName(name: string): string {
   return name.replace(/[^a-zA-Z0-9_-]/g, "_");
 }
 
-function appToolOf(tool: Record<string, unknown>): AppTool {
+function declaredTool(tool: ToolDefinition): DeclaredTool {
   const meta = isRecord(tool._meta) ? tool._meta : {};
   const ui = isRecord(meta.ui) ? meta.ui : {};
   const legacy = meta["ui/resourceUri"];
@@ -115,9 +118,13 @@ function appToolOf(tool: Record<string, unknown>): AppTool {
     : ["model", "app"];
   const annotations = isRecord(tool.annotations) ? tool.annotations : {};
   return {
-    resourceUri: uri?.startsWith("ui://") ? uri : null,
-    app: visibility.includes("app"),
-    readOnly: annotations.readOnlyHint === true,
+    definition: tool,
+    app: {
+      resourceUri: uri?.startsWith("ui://") ? uri : null,
+      app: visibility.includes("app"),
+      readOnly: annotations.readOnlyHint === true,
+    },
+    model: visibility.includes("model"),
   };
 }
 
@@ -130,8 +137,11 @@ export class PluginMcp {
   readonly #directory: string;
   readonly #npxDirectory: string;
   readonly #logError: (error: unknown) => void;
+  readonly #caller: PluginMcpCaller | null;
   #client: Promise<Client> | null = null;
-  #tools: Promise<Map<string, AppTool>> | null = null;
+  /** つないでいる途中の、起動したプロセス。 */
+  #starting: StdioClientTransport | null = null;
+  #tools: Promise<DeclaredTool[]> | null = null;
   #closed = false;
 
   constructor(options: {
@@ -140,18 +150,26 @@ export class PluginMcp {
     /** npx を動かす場所。 */
     npxDirectory: string;
     logError: (error: unknown) => void;
+    /** 省くと、特定の呼び出し元を持たない。 */
+    caller?: PluginMcpCaller;
   }) {
     this.#name = options.name;
     this.#directory = options.directory;
     this.#npxDirectory = options.npxDirectory;
     this.#logError = options.logError;
+    this.#caller = options.caller ?? null;
   }
 
   #connect(): Promise<Client> {
     if (this.#closed) throw unavailable("The plugin was removed");
     if (this.#client) return this.#client;
     const connecting = (async () => {
-      const config = await readMcpConfig(this.#directory, this.#name);
+      const environment = pluginEnvironment(this.#directory, this.#caller);
+      const config = await readMcpConfig(
+        this.#directory,
+        this.#name,
+        environment,
+      );
       if (!config)
         throw unavailable(
           `.mcp.json に stdio の tako-${this.#name} がありません`,
@@ -163,13 +181,14 @@ export class PluginMcp {
         this.#npxDirectory,
       );
       await mkdir(cwd, { recursive: true });
+      if (this.#closed) throw unavailable("The plugin was removed");
       const client = new Client({ name: "tako", version: "1" });
       const transport = new StdioClientTransport({
         command: config.command,
         args,
         cwd,
         env: {
-          ...baseEnvironment(this.#directory),
+          ...environment,
           ...config.env,
           CLAUDE_PLUGIN_ROOT: this.#directory,
         },
@@ -181,6 +200,7 @@ export class PluginMcp {
         this.#client = null;
         this.#tools = null;
       };
+      this.#starting = transport;
       try {
         await client.connect(transport, { timeout: REQUEST_TIMEOUT_MS });
       } catch (error) {
@@ -188,6 +208,8 @@ export class PluginMcp {
         throw unavailable(
           `プラグインの MCP につなげません: ${error instanceof Error ? error.message : String(error)}`,
         );
+      } finally {
+        this.#starting = null;
       }
       if (this.#closed) {
         await client.close();
@@ -203,34 +225,45 @@ export class PluginMcp {
     return connecting;
   }
 
-  /** ツールの MCP Apps の宣言。tools/list を 1 度だけ読み、つなぎ直したら読み直す。 */
-  async tool(name: string): Promise<AppTool | null> {
+  /** tools/list を 1 度だけ読み、つなぎ直したら読み直す。 */
+  async #declared(): Promise<DeclaredTool[]> {
     this.#tools ??= this.#connect().then(async (client) => {
-      const tools = new Map<string, AppTool>();
+      const tools: DeclaredTool[] = [];
       let cursor: string | undefined;
       do {
         const page = await client.listTools(cursor ? { cursor } : undefined, {
           timeout: REQUEST_TIMEOUT_MS,
         });
-        for (const tool of page.tools) {
-          const declared = appToolOf(
-            tool as unknown as Record<string, unknown>,
-          );
-          tools.set(tool.name, declared);
-          // Claude Code の名前で引けるようにする。実の名前と重なるときは実の名前を優先する
-          const normalized = normalizeToolName(tool.name);
-          if (!tools.has(normalized)) tools.set(normalized, declared);
-        }
+        for (const tool of page.tools)
+          tools.push(declaredTool(tool as unknown as ToolDefinition));
         cursor = page.nextCursor;
       } while (cursor);
       return tools;
     });
     try {
-      return (await this.#tools).get(name) ?? null;
+      return await this.#tools;
     } catch (error) {
       this.#tools = null;
       throw error;
     }
+  }
+
+  /** ツールの MCP Apps の宣言。Claude Code の名前でも引き、実の名前と重なるときは実の名前を優先する。 */
+  async tool(name: string): Promise<AppTool | null> {
+    const tools = await this.#declared();
+    const found =
+      tools.find(({ definition }) => definition.name === name) ??
+      tools.find(
+        ({ definition }) => normalizeToolName(definition.name) === name,
+      );
+    return found?.app ?? null;
+  }
+
+  /** モデルから呼べるツール。 */
+  async modelTools(): Promise<ToolDefinition[]> {
+    return (await this.#declared()).flatMap(({ definition, model }) =>
+      model ? [definition] : [],
+    );
   }
 
   /** 画面の HTML と、リソースが宣言した CSP と権限。 */
@@ -257,9 +290,14 @@ export class PluginMcp {
     return { html, csp: ui.csp ?? null, permissions: ui.permissions ?? null };
   }
 
-  async callTool(name: string, input: Record<string, unknown>) {
+  /** @param options 省くと、MCP のクライアントの既定の時間まで待つ */
+  async callTool(
+    name: string,
+    input: Record<string, unknown>,
+    options?: { timeout: number; signal: AbortSignal },
+  ) {
     const client = await this.#connect();
-    return client.callTool({ name, arguments: input });
+    return client.callTool({ name, arguments: input }, options);
   }
 
   async close(): Promise<void> {
@@ -268,6 +306,8 @@ export class PluginMcp {
     this.#client = null;
     this.#tools = null;
     if (!client) return;
+    // 起動に答えないプロセスを、つなぐ時間の上限まで待たない
+    await this.#starting?.close().catch(this.#logError);
     try {
       await (await client).close();
     } catch (error) {

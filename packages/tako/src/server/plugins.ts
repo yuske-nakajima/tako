@@ -25,6 +25,7 @@ import {
   RPC_ERROR,
   type StagedPlugin,
 } from "../shared/rpc-contract.js";
+import type { PluginMcpCaller } from "./caller-env.js";
 import { CommandError } from "./command-error.js";
 import {
   type ConfiguredPlugin,
@@ -487,8 +488,13 @@ export class PluginManager {
   }
 
   /** Claude Code が起動するものとそろえるため、データの場所は渡さない。 */
-  #mcp(name: string, disclosure: PluginDisclosure): PluginMcp {
+  #mcp(
+    name: string,
+    disclosure: PluginDisclosure,
+    caller?: PluginMcpCaller,
+  ): PluginMcp {
     return new PluginMcp({
+      ...(caller ? { caller } : {}),
       name,
       directory: disclosure.path,
       npxDirectory: this.#options.runDirectory,
@@ -547,6 +553,24 @@ export class PluginManager {
         plugin.problem ?? "The plugin is not loaded",
       );
     return plugin.mcp;
+  }
+
+  /** 読み込めたプラグインの MCP。入れ替えると別のものになる。 */
+  mcps(): Map<string, PluginMcp> {
+    return new Map(
+      [...this.#plugins].flatMap(([name, { mcp }]) =>
+        mcp ? [[name, mcp] as const] : [],
+      ),
+    );
+  }
+
+  /** 呼び出し元ごとのプロセスを起動する MCP。使い終えたら、呼んだ側が閉じる。 */
+  mcpFor(name: string, caller: PluginMcpCaller): PluginMcp {
+    this.#usable(name);
+    const disclosure = this.#plugins.get(name)?.disclosure;
+    if (!disclosure)
+      throw new CommandError(RPC_ERROR.conflict, "The plugin is not loaded");
+    return this.#mcp(name, disclosure, caller);
   }
 
   /** ツールの MCP Apps の宣言。確認が要るかは、プラグインが書き込みを持つかで決める。 */

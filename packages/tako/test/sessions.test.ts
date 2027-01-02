@@ -362,6 +362,7 @@ describe("ツールと許可の確認", () => {
     ];
     manager.setScheduledSessions(() => ({
       listed: new Set(["run-1"]),
+      runs: new Set(["run-1"]),
       tools: new Map([["run-1", ["Read"]]]),
     }));
     expect((await manager.list()).past.map((item) => item.id)).toEqual([
@@ -1894,6 +1895,7 @@ describe("名前、状態、コマンド", () => {
     await manager.star("run-1", true);
     manager.setScheduledSessions(() => ({
       listed: new Set(["run-1"]),
+      runs: new Set(["run-1"]),
       tools: new Map(),
     }));
     sdk.sessions = sdk.sessions.filter((item) => item.sessionId !== "gone-1");
@@ -3024,6 +3026,21 @@ describe("プラグインに渡すイベント", () => {
     expect(pluginEvents.at(-1)).toMatchObject({
       sessionId: run,
       event: "started",
+      scheduled: true,
+    });
+    // tako を起動し直したあとは、予定から外れた回も記録で見分ける
+    sdk.sessions = [
+      { sessionId: "old-run", summary: "run", lastModified: 0, cwd: directory },
+    ];
+    manager.setScheduledSessions(() => ({
+      listed: new Set(),
+      runs: new Set(["old-run"]),
+      tools: new Map(),
+    }));
+    await manager.resume("old-run");
+    expect(pluginEvents.at(-1)).toMatchObject({
+      sessionId: "old-run",
+      event: "resumed",
       scheduled: true,
     });
     // 予定の記録から外れた回を開き直しても、印を付ける

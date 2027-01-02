@@ -12,6 +12,8 @@ import { createApp } from "../src/server/app.js";
 import { ChatManager } from "../src/server/chats.js";
 import { type Commands, createCommands } from "../src/server/commands.js";
 import { EventHub } from "../src/server/event-hub.js";
+import { ExternalBoard } from "../src/server/external-board.js";
+import { ExternalClients } from "../src/server/external-clients.js";
 import { PluginEventHub } from "../src/server/plugin-events.js";
 import { PluginManager } from "../src/server/plugins.js";
 import { PointingHub } from "../src/server/pointing.js";
@@ -41,6 +43,7 @@ async function start(commands: Commands): Promise<void> {
   app = await createApp({
     commands,
     events,
+    externals: new EventHub(),
     webRoot: directory,
     pageToken: PAGE_TOKEN,
     logError,
@@ -108,6 +111,18 @@ beforeEach(async () => {
         takoInstanceId: INSTANCE_ID,
         takoUrl: () => `http://127.0.0.1:${port}`,
         receivers: () => plugins.eventReceivers(),
+      }),
+      externals: new ExternalClients({
+        plugins,
+        isConnected: () => false,
+        isScheduled: () => null,
+        notify: () => {},
+        logError,
+      }),
+      externalBoard: new ExternalBoard({
+        publish: () => events.publish({ type: "external" }),
+        answer: () => {},
+        watched: () => false,
       }),
       sdk,
       terminals: new TerminalManager({

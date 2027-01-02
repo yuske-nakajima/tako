@@ -41,8 +41,12 @@ export interface PointingHubOptions {
 /** 画面がペインを開き、プラグインの画面が対象を探して答えるまでを待つ。 */
 const DEFAULT_TIMEOUT_MS = 15_000;
 
-const NOT_OPEN =
-  "No tako page has this session open. The user may not have it open in a browser.";
+/** 依頼を受ける画面がないときの理由。 */
+function notOpen(sessionId: string | null): string {
+  return sessionId === null
+    ? "No tako page is open in a browser."
+    : "No tako page has this session open. The user may not have it open in a browser.";
+}
 
 /** プラグインが宣言した見せ方だけを送る。 */
 function pickStyle(
@@ -59,6 +63,7 @@ function unavailable(reason: string): PointOutcome {
 }
 
 interface Waiting {
+  sessionId: string | null;
   resolve: (outcome: PointOutcome) => void;
   /** 依頼を送り、まだ答えていない接続。 */
   waiting: Set<string>;
@@ -79,7 +84,11 @@ export class PointingHub {
     this.#options = options;
   }
 
-  point(sessionId: string, request: PointRequest): Promise<PointOutcome> {
+  /** @param sessionId null は、開いているすべての画面に頼む */
+  point(
+    sessionId: string | null,
+    request: PointRequest,
+  ): Promise<PointOutcome> {
     const plugin = this.#options.plugin(request.plugin);
     if (!plugin)
       return Promise.resolve(
@@ -127,6 +136,7 @@ export class PointingHub {
         );
       }, this.#options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
       const waiting: Waiting = {
+        sessionId,
         resolve: (outcome) => {
           clearTimeout(timer);
           resolve(outcome);
@@ -138,7 +148,7 @@ export class PointingHub {
       // 送っている間に画面が答えても数え違えないよう、送った先を先に受けてから待つ
       for (const id of this.#options.publish(event)) waiting.waiting.add(id);
       if (waiting.waiting.size === 0)
-        this.#settle(requestId, unavailable(NOT_OPEN));
+        this.#settle(requestId, unavailable(notOpen(sessionId)));
     });
   }
 
@@ -165,7 +175,10 @@ export class PointingHub {
   #drop(requestId: string, waiting: Waiting, connectionId: string): void {
     waiting.waiting.delete(connectionId);
     if (waiting.waiting.size === 0)
-      this.#settle(requestId, unavailable(waiting.unavailable ?? NOT_OPEN));
+      this.#settle(
+        requestId,
+        unavailable(waiting.unavailable ?? notOpen(waiting.sessionId)),
+      );
   }
 
   #settle(requestId: string, outcome: PointOutcome): void {

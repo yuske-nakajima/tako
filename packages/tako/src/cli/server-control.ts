@@ -39,7 +39,10 @@ async function findRunning(): Promise<{
 }
 
 /** サーバーを端末から切り離して起動し、待ち受けを始めるまで待つ。 */
-function spawnServer(port: number | null): Promise<RuntimeRecord> {
+function spawnServer(
+  port: number | null,
+  environment: NodeJS.ProcessEnv,
+): Promise<RuntimeRecord> {
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
@@ -54,7 +57,7 @@ function spawnServer(port: number | null): Promise<RuntimeRecord> {
         // 起動元のディレクトリーを使い続けると、その場所の削除やディスクの取り出しを妨げる
         cwd: os.homedir(),
         // 相対パスの指定を、起動元の場所を基準に決めてから渡す
-        env: { ...process.env, TAKO_RUNTIME_FILE: runtimeFilePath() },
+        env: { ...environment, TAKO_RUNTIME_FILE: runtimeFilePath() },
       },
     );
     const timer = setTimeout(() => {
@@ -86,14 +89,19 @@ function spawnServer(port: number | null): Promise<RuntimeRecord> {
 /**
  * 動いているサーバーを返し、なければ起動する。
  * @param port - 待ち受けるポート。null のときは既定のポートか、空いているポート
+ * @param environment - 起動するサーバーに渡す環境変数
  * @throws 起動できないときと、動いているサーバーの通信の版が違うとき
  */
 export async function connectOrStart(
   port: number | null,
+  environment: NodeJS.ProcessEnv = process.env,
 ): Promise<{ record: RuntimeRecord; version: string }> {
   const running = await findRunning();
   if (!running)
-    return { record: await spawnServer(port), version: APP_VERSION };
+    return {
+      record: await spawnServer(port, environment),
+      version: APP_VERSION,
+    };
   if (running.health.protocolVersion !== PROTOCOL_VERSION)
     throw new Error(
       "別の版の tako サーバーが動いています。`tako --stop` で止めてからやり直してください",

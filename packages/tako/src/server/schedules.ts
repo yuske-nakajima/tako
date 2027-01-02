@@ -87,6 +87,8 @@ const fileSchema = z.object({
   sessionTools: z
     .array(z.tuple([z.string(), z.array(z.string()).nullable()]))
     .default([]),
+  /** sessionTools のうち、回ではなく、利用者が回から作った枝。v0.13.0 までの記録にはない。 */
+  sessionForks: z.array(z.string()).optional(),
 });
 type StoreFile = z.infer<typeof fileSchema>;
 
@@ -150,6 +152,8 @@ export class ScheduleManager {
   readonly #launches = new Map<string, number>();
   /** 回のセッションと、始めたときの使えるツール。古い順。 */
   readonly #sessionTools = new Map<string, string[] | null>();
+  /** #sessionTools のうち、回ではなく枝のもの。 */
+  readonly #sessionForks = new Set<string>();
 
   private constructor(options: ScheduleManagerOptions) {
     this.#options = options;
@@ -173,6 +177,14 @@ export class ScheduleManager {
     const stored = await manager.#read();
     for (const [sessionId, tools] of stored.sessionTools)
       manager.#sessionTools.set(sessionId, tools);
+    const listed = new Set(
+      stored.schedules.flatMap(({ runs }) => runs.map((run) => run.sessionId)),
+    );
+    // 枝の記録がなければ、予定に残る回のほかは枝とみなす。利用者の会話を、回として断らせない
+    const forks =
+      stored.sessionForks ??
+      [...manager.#sessionTools.keys()].filter((id) => !listed.has(id));
+    for (const sessionId of forks) manager.#sessionForks.add(sessionId);
     // 記録に残る回は、ツールの記録がなければ予定のツールで補う
     for (const schedule of stored.schedules)
       for (const run of schedule.runs)
@@ -212,6 +224,7 @@ export class ScheduleManager {
       schedules: [],
       undecidedSchedules: [],
       sessionTools: [],
+      sessionForks: [],
     };
     let text: string;
     try {
@@ -251,6 +264,7 @@ export class ScheduleManager {
         schedules: schedules.filter(({ cwd }) => cwd !== null),
         undecidedSchedules: schedules.filter(({ cwd }) => cwd === null),
         sessionTools: [...this.#sessionTools],
+        sessionForks: [...this.#sessionForks],
       } satisfies StoreFile).catch((error) => this.#options.logError(error));
     });
     return this.#saving;
@@ -285,7 +299,6 @@ export class ScheduleManager {
     return [...this.#schedules.values()];
   }
 
-  /** 記録に残る回のセッションと、その予定の使えるツール。 */
   /**
    * 記録に残る回のセッションと、回とその枝の使えるツール。
    * ツールは予定を消しても残し、開き直したときに絞り続ける。
@@ -295,12 +308,18 @@ export class ScheduleManager {
     for (const schedule of this.#schedules.values())
       for (const run of schedule.runs)
         if (run.sessionId) listed.add(run.sessionId);
-    return { listed, tools: new Map(this.#sessionTools) };
+    const runs = new Set(
+      [...this.#sessionTools.keys()].filter(
+        (id) => !this.#sessionForks.has(id),
+      ),
+    );
+    return { listed, runs, tools: new Map(this.#sessionTools) };
   }
 
   /** 回のセッションの枝も、回のツールに絞る。 */
   #forked(sourceId: string, forkId: string): void {
     if (!this.#sessionTools.has(sourceId)) return;
+    this.#sessionForks.add(forkId);
     this.#rememberSession(forkId, this.#sessionTools.get(sourceId) ?? null);
     void this.#save();
   }
@@ -314,6 +333,7 @@ export class ScheduleManager {
       if (this.#sessionTools.size <= SCHEDULE_SESSION_LIMIT) break;
       if (listed.has(oldest)) continue;
       this.#sessionTools.delete(oldest);
+      this.#sessionForks.delete(oldest);
     }
   }
 

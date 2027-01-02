@@ -40,6 +40,7 @@ import { StatusBand } from "./StatusBand.js";
 import { SESSIONS_TAB, TabBar } from "./TabBar.js";
 import { useAgent } from "./useAgent.js";
 import { chatPlace, useChatLayout, useChats } from "./useChat.js";
+import { useExternalFeed } from "./useExternal.js";
 import { useFilter } from "./useFilter.js";
 import { useNewSession } from "./useNewSession.js";
 import { usePointing } from "./usePointing.js";
@@ -266,6 +267,12 @@ function TakoApp({
   const viewing = useViewing(activeView);
   const chatRoom = chatPlace(chat, useWindowWidth());
   const covered = chat.open && chatRoom.overlay;
+  const external = useExternalFeed({
+    connection,
+    open: chat.open,
+    overlay: chatRoom.overlay,
+    openQuietly: chatActions.openQuietly,
+  });
   // 見えていない会話へ、送ったことがわからないまま文を届けない
   const openLinked = useCallback(async () => {
     if (selected !== null || chat.sessionId === null) return;
@@ -297,12 +304,13 @@ function TakoApp({
     [],
   );
   const inChat = new Set(chats?.map(({ id }) => id));
-  // 待っているチャットの会話は、閉じていればチャットのボタンに、開いていればその会話だけが欄に出る
+  // 待っているチャットの会話は、閉じていればチャットのボタンに、利用者が開いた欄ならその会話だけが欄に出る
   const waiting =
     confirmations > 0 ||
     lists.open.some(
       ({ id, waiting }) =>
-        waiting && !(chat.open ? id === chat.sessionId : inChat.has(id)),
+        waiting &&
+        !(chat.open ? !chat.quiet && id === chat.sessionId : inChat.has(id)),
     );
   const finished = [...unread].some((id) => !inChat.has(id));
   const sessionsMark = waiting ? "waiting" : finished ? "done" : null;
@@ -501,7 +509,11 @@ function TakoApp({
         )}
         {!chat.open && (
           <ChatButton
-            waiting={chats?.filter(({ waiting }) => waiting).length ?? 0}
+            waiting={
+              external.waiting +
+              (chats?.filter(({ waiting }) => waiting).length ?? 0)
+            }
+            unseen={external.unseen}
             focus={chatOpened.current}
             onOpen={() => chatActions.setOpen(true)}
           />
@@ -510,6 +522,7 @@ function TakoApp({
           <ChatPanel
             layout={chat}
             restored={chatRestored.current}
+            external={external.items}
             actions={chatActions}
             overlay={chatRoom.overlay}
             narrow={chatRoom.narrow}

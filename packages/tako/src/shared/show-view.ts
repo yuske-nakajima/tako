@@ -117,41 +117,50 @@ const actionsSchema = z.object({
     .max(6),
 });
 
+function checkShape(
+  view: z.infer<typeof displaySchema> | z.infer<typeof actionsSchema>,
+  context: z.core.$RefinementCtx,
+): void {
+  const fail = (message: string) =>
+    context.addIssue({ code: "custom", message });
+  if (
+    view.kind === "chart" &&
+    view.series.some(({ values }) => values.length !== view.labels.length)
+  )
+    fail("Each series needs one value per label.");
+  if (
+    view.kind === "table" &&
+    view.rows.some((row) => row.length !== view.columns.length)
+  )
+    fail("Each row needs one cell per column.");
+  if (
+    view.kind === "comparison" &&
+    view.criteria.some(({ values }) => values.length !== view.options.length)
+  )
+    fail("Each criterion needs one value per option.");
+  if (view.kind === "timetable") {
+    if (view.items.some(({ column }) => column >= view.columns.length))
+      fail("An item points at a column that does not exist.");
+    // HH:MM は桁がそろっているので、文字の順が時刻の順になる
+    if (view.items.some(({ start, end }) => start >= end))
+      fail("An item must end after it starts.");
+  }
+}
+
+const displaySchema = z.discriminatedUnion("kind", [
+  chartSchema,
+  tableSchema,
+  comparisonSchema,
+  timetableSchema,
+]);
+/** 見せるだけの内容。次の指示のボタンは、送る先の会話が tako にないと使えないので含めない。 */
+export const displayViewSchema = displaySchema.superRefine(checkShape);
+
 /** ツール show の入力。会話の記録に残るので、画面は入力だけから描き直せる。 */
 export const showViewSchema = z
-  .discriminatedUnion("kind", [
-    chartSchema,
-    tableSchema,
-    comparisonSchema,
-    timetableSchema,
-    actionsSchema,
-  ])
-  .superRefine((view, context) => {
-    const fail = (message: string) =>
-      context.addIssue({ code: "custom", message });
-    if (
-      view.kind === "chart" &&
-      view.series.some(({ values }) => values.length !== view.labels.length)
-    )
-      fail("Each series needs one value per label.");
-    if (
-      view.kind === "table" &&
-      view.rows.some((row) => row.length !== view.columns.length)
-    )
-      fail("Each row needs one cell per column.");
-    if (
-      view.kind === "comparison" &&
-      view.criteria.some(({ values }) => values.length !== view.options.length)
-    )
-      fail("Each criterion needs one value per option.");
-    if (view.kind === "timetable") {
-      if (view.items.some(({ column }) => column >= view.columns.length))
-        fail("An item points at a column that does not exist.");
-      // HH:MM は桁がそろっているので、文字の順が時刻の順になる
-      if (view.items.some(({ start, end }) => start >= end))
-        fail("An item must end after it starts.");
-    }
-  });
+  .discriminatedUnion("kind", [...displaySchema.options, actionsSchema])
+  .superRefine(checkShape);
+export type DisplayView = z.infer<typeof displayViewSchema>;
 export type ShowView = z.infer<typeof showViewSchema>;
 
 /** ツール show の呼び出しの入力を読む。ほかのツールと、形が違うものは null。 */

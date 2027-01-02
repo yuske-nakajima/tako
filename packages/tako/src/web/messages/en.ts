@@ -323,7 +323,9 @@ export const en = {
 
   "chat.title": "Chat",
   "chat.open": "Open chat",
+  "chat.continue": "Continue the chat",
   "chat.openWaiting": "Open chat ({count} waiting for your answer)",
+  "chat.openUnseen": "Open chat (something new to see)",
   "chat.close": "Close chat",
   "chat.maximize": "Expand chat to the whole window",
   "chat.restore": "Restore chat width",
@@ -350,6 +352,10 @@ export const en = {
   "chat.stopped": "This chat is stopped. Resume it to send messages.",
   "chat.directoryGone":
     "{cwd} no longer exists, so you cannot continue this chat. You can still read it.",
+  "external.title": "From Claude outside tako",
+  "external.dismiss": "Dismiss",
+  "external.declined": "You chose not to answer.",
+  "external.canceled": "Claude stopped waiting for the answer.",
   "show.chart": "Chart",
   "show.table": "Table",
   "show.comparison": "Comparison",

@@ -15,6 +15,7 @@ const BLOCKED_PORTS = new Set([
 
 export const HELP_TEXT = `Usage: tako [options]
        tako plugin <add|update|list|link|remove> [...]
+       tako mcp
 
 Claude のセッションに、生成 UI をプラグインで足すローカルのホストアプリ。
 サーバーを裏で起動し、ブラウザーで開く URL を表示します。
@@ -37,12 +38,17 @@ Plugins:
   tako plugin list                 入れたプラグインと、サーバーの様子を表示する
   tako plugin link <path> [--yes]  手元のディレクトリーのプラグインを追加する
                                    (--yes は、示す内容を確かめずに追加する)
-  tako plugin remove <name>        プラグインを外す。データを消すかは別に確かめる`;
+  tako plugin remove <name>        プラグインを外す。データを消すかは別に確かめる
+
+MCP:
+  tako mcp                         標準入出力の MCP サーバーとして動く。Claude Code など
+                                   に入れると、全プラグインのツールを使える`;
 
 export type CliAction =
   | { kind: "help" }
   | { kind: "version" }
   | { kind: "stop" }
+  | { kind: "mcp" }
   /** port は、指定がないときに null。 */
   | { kind: "start"; port: number | null }
   | { kind: "plugin-list" }
@@ -115,6 +121,10 @@ export function parseCliArgs(
   cwd: string = process.cwd(),
 ): CliAction {
   if (args[0] === "plugin") return parsePluginArgs(args.slice(1), cwd);
+  if (args[0] === "mcp") {
+    parseArgs({ args: args.slice(1), options: {} });
+    return { kind: "mcp" };
+  }
   const { values } = parseArgs({
     args,
     options: {
