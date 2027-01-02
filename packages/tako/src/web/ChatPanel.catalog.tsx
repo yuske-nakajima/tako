@@ -45,9 +45,12 @@ export default defineCatalog<{
           setOpen: noop,
           toggleMaximized: noop,
           resize: noop,
+          uncover: noop,
         }}
         overlay={false}
+        narrow={false}
         width={400}
+        widthLimit={400}
         chats={chats}
         connection={1}
         canStart

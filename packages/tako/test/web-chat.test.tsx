@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { TAKO_READY, TAKO_VIEWING } from "@yuske-nakajima/tako-plugin-kit";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -20,8 +21,13 @@ import { SHOW_TOOL } from "../src/shared/show-view.js";
 import { App } from "../src/web/App.js";
 import { installFakeServer } from "../src/web/catalog/fakeServer.js";
 import type { CallRecord } from "../src/web/catalog/messages.js";
-import { appHandlers, samplePlugin } from "../src/web/catalog/samples.js";
-import { chatPlace, parseChatLayout } from "../src/web/useChat.js";
+import {
+  appHandlers,
+  samplePlugin,
+  sampleQuestion,
+} from "../src/web/catalog/samples.js";
+import { dispatchServerEvent } from "../src/web/server-events.js";
+import { CHAT_WIDTH, chatPlace, parseChatLayout } from "../src/web/useChat.js";
 
 const ORIGIN = "http://127.0.0.1:4100";
 const REPO = "/srv/projects/graph";
@@ -336,6 +342,36 @@ it("会話が先に進んだあとのボタンは押せず、最後のボタン�
   );
 });
 
+it("Claude の質問に、チャットの中で答える", async () => {
+  start({
+    chats: [chat("s1", REPO, true)],
+    state: { permissions: [sampleQuestion()] },
+    layout: { open: true, sessionId: "s1" },
+  });
+  const panel = within(
+    await screen.findByRole("complementary", { name: "Chat" }),
+  );
+  fireEvent.click(await panel.findByRole("radio", { name: /Temporal/ }));
+  fireEvent.click(panel.getByRole("checkbox", { name: /ISO 8601/ }));
+  fireEvent.click(panel.getByRole("button", { name: "Answer" }));
+  await waitFor(() =>
+    expect(paramsOf("permission.respond")).toMatchObject([
+      {
+        sessionId: "s1",
+        decision: {
+          behavior: "allow",
+          updatedInput: {
+            answers: {
+              "Which date library should I use?": "Temporal",
+              "Which formats should the parser accept?": "ISO 8601",
+            },
+          },
+        },
+      },
+    ]),
+  );
+});
+
 it("返答の途中は、ボタンを押せない", async () => {
   start({
     chats: [chat("s1", REPO)],
@@ -345,6 +381,50 @@ it("返答の途中は、ボタンを押せない", async () => {
   });
   const button = await screen.findByRole("button", { name: "Go t1" });
   expect((button as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("指し示しが届くと、全体に広げたチャットを元の幅に戻す", async () => {
+  start({
+    chats: [chat("s1", REPO)],
+    layout: { open: true, maximized: true, sessionId: "s1" },
+  });
+  await screen.findByRole("button", { name: "Restore chat width" });
+  await screen.findByTitle("graph");
+  act(() =>
+    dispatchServerEvent(
+      JSON.stringify({
+        type: "point",
+        requestId: "r1",
+        sessionId: "s1",
+        plugin: "graph",
+        target: "1",
+        style: "pulse",
+        message: null,
+        navigate: null,
+        highlight: "graph.highlight",
+      }),
+    ),
+  );
+  expect(
+    await screen.findByRole("button", {
+      name: "Expand chat to the whole window",
+    }),
+  ).toBeDefined();
+});
+
+it("境目の矢印キーで、窓に収まる幅まで広げ、狭くもできる", async () => {
+  start({ chats: [chat("s1", REPO)], layout: { open: true, sessionId: "s1" } });
+  const edge = await screen.findByRole("separator", {
+    name: "Resize chat",
+  });
+  const now = () => Number(edge.getAttribute("aria-valuenow"));
+  const initial = now();
+  fireEvent.keyDown(edge, { key: "ArrowLeft" });
+  expect(now()).toBeGreaterThan(initial);
+  for (let i = 0; i < 100; i++) fireEvent.keyDown(edge, { key: "ArrowLeft" });
+  expect(now()).toBe(chatPlace(parseChatLayout(null), window.innerWidth).limit);
+  for (let i = 0; i < 100; i++) fireEvent.keyDown(edge, { key: "ArrowRight" });
+  expect(now()).toBe(CHAT_WIDTH.min);
 });
 
 it("狭い窓では重ね、広い窓では会話の画面に幅を残す", () => {

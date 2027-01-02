@@ -350,6 +350,12 @@ function TakoApp() {
   const fullWidth = useWindowWidth();
   const chatRoom = chatPlace(chat, fullWidth);
   const windowWidth = fullWidth - chatRoom.column;
+  const covered = chat.open && chatRoom.overlay;
+  const pointed = pointing.pending !== null;
+  useEffect(() => {
+    // Claude が指し示した場所を、チャットの下に隠したままにしない
+    if (pointed && covered) chatActions.uncover(chatRoom.narrow);
+  }, [pointed, covered, chatRoom.narrow, chatActions]);
   const sidebarHidden = hiddenPanes.sidebar;
   const expanded = hiddenPanes.main && docked;
   // 隠した会話は読まれていないので、終わったら一覧に印を付ける
@@ -488,7 +494,7 @@ function TakoApp() {
       <div
         className={appClass}
         // 全体に重ねたチャットの下の画面は、見えないので操作させない
-        inert={chat.open && chatRoom.overlay}
+        inert={covered}
         style={
           {
             "--sidebar-width": `${sidebarWidth}px`,
@@ -672,7 +678,9 @@ function TakoApp() {
             layout={chat}
             actions={chatActions}
             overlay={chatRoom.overlay}
+            narrow={chatRoom.narrow}
             width={chatRoom.width}
+            widthLimit={chatRoom.limit}
             chats={chats}
             connection={connection}
             canStart={canStart}

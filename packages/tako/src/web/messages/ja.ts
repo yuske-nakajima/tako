@@ -323,6 +323,9 @@ export const ja: Dictionary = {
   "chat.openWaiting": "チャットを開く（{count} 件が答えを待っています）",
   "chat.close": "チャットを閉じる",
   "chat.maximize": "チャットを全体に広げる",
+  "chat.restore": "チャットを元の幅に戻す",
+  "chat.denyHint":
+    "Claude が答えを待っています。いま送る発言は、確認を拒否して理由として Claude に伝わります。",
   "chat.resize": "チャットの幅を変える",
   "chat.list": "会話の一覧",
   "chat.new": "新しい会話",

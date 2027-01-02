@@ -21,6 +21,12 @@ export function shownView(entry: Entry): ShowView | null {
   return view;
 }
 
+/** 数だけの列か。見出しを数と同じ側にそろえる。 */
+function isNumeric(rows: Kind<"table">["rows"], column: number): boolean {
+  const cells = rows.map((row) => row[column]).filter((cell) => cell != null);
+  return cells.length > 0 && cells.every((cell) => typeof cell === "number");
+}
+
 function Table({ view }: { view: Kind<"table"> }) {
   const t = useT();
   return (
@@ -29,7 +35,11 @@ function Table({ view }: { view: Kind<"table"> }) {
         <thead>
           <tr>
             {view.columns.map((column, index) => (
-              <th key={`${index}:${column}`} scope="col">
+              <th
+                key={`${index}:${column}`}
+                scope="col"
+                data-number={isNumeric(view.rows, index) || undefined}
+              >
                 {column}
               </th>
             ))}

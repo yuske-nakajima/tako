@@ -68,6 +68,23 @@ Its output is sent to Claude with your next message.
 For commands that need input, such as `vim` or `ssh`, open a terminal from the message box.
 The terminal needs [node-pty](https://github.com/microsoft/node-pty), an optional dependency. If it cannot be installed on your system, tako runs without the terminal.
 
+Claude can show a line or bar chart, a table, a comparison, a timetable, or buttons for next steps in the conversation, without a plugin. Point at a chart, or focus it and press the arrow keys, to read its values. A button sends its text as your message, and works until the conversation moves on.
+
+### Chat
+
+The octopus button at the bottom right opens a chat beside any screen. The same conversation continues while you move between plugin views.
+
+- A new chat runs in the directory of the view you are looking at. Before you send the first message, you can choose a recent directory, enter a path, or choose **No repository**; tako then uses `~/.tako/chat`. A chat cannot run in your home directory
+- When the view is in another repository than the chat, a button to switch appears. The chat does not change until you press it
+- What you select in a view that supports it appears as a chip above the message box. tako sends it to Claude only with your next message. Remove the chip to leave it out
+- While the chat is closed, the octopus button shows how many chats are waiting for your answer
+- **Chats** lists the chats you started here by repository, with git worktrees under their repository. They also appear in the session list
+- Drag the edge of the chat, or focus it and press the arrow keys, to change its width, or expand the chat to the whole window. In a narrow window it always covers the other screens. The browser keeps the layout
+- `!` commands and the terminal are available only in the main conversation view
+- If the directory of a chat is gone, you can read the chat but not continue it
+
+### Scheduled runs
+
 Under **Scheduled runs**, add a prompt to run in a directory every N minutes, daily, or weekly, and choose the built-in tools and the permission mode it uses.
 At each time, tako starts a session and records its last reply. tako does not answer permission requests: in auto mode Claude Code decides, and otherwise the run waits until you answer it in its session.
 tako must be running at the scheduled time. Runs missed while it was stopped are not run later.
@@ -98,7 +115,7 @@ The views of a plugin that receives `session` events also get the working direct
 If a plugin's server stops within 30 seconds of starting, tako starts it again up to 3 times and then stops it; `tako plugin list` shows why.
 
 The pages a plugin declares in `views` are listed under "Plugin views" in the sidebar. Choose one to open it in the pane on the right. You can open several as tabs, reorder them, and change the pane's width; the browser keeps the layout. In a narrow window, the pane goes below the conversation. The button at the top right of the pane hides the sidebar and the conversation and shows only the plugin's page. Press it again, or open a session, to bring the conversation back. A dot on the button means the hidden conversation is waiting for you. While you are working inside a plugin's page, ⌘B does not reach tako, so use the buttons.
-When you act on a view in the pane, it can send text to Claude in the open session. The conversation shows it as your message, labeled with the view it came from. A plugin can also keep a session of its own, such as one per document, and send text there. That session appears in the session list.
+When you act on a view in the pane, it can send text to Claude in the open session, or in the chat when no session is open. The conversation shows it as your message, labeled with the view it came from. A plugin can also keep a session of its own, such as one per document, and send text there. That session appears in the session list.
 If a session could not load a plugin, the conversation shows which one and why.
 
 When Claude calls a plugin tool that has an [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) view, tako shows the view below the call in the conversation, after you allow the call.
@@ -106,7 +123,7 @@ What you do in the view goes back to Claude as your message, labeled with the vi
 If the view asks to run a tool of a plugin that writes, tako asks you first. Your Claude Code permission settings do not apply to tools a view runs.
 tako keeps the data a view shows in `~/.tako/app-results.json`, so the view shows it again when you reopen the conversation.
 Output of tools and commands that a plugin declares in `renderers` is drawn by the plugin's view below that call in the conversation. The original output of a `!` command stays collapsed.
-Claude can point you at something in a plugin's view that declares `navigate` or `highlight`. tako opens the plugin's pane in the browser tab that has the session open, and the view highlights the target with an explanation.
+Claude can point you at something in a plugin's view that declares `navigate` or `highlight`. tako opens the plugin's pane in the browser tab that has the session open in the main view or the chat, and the view highlights the target with an explanation.
 
 tako is not an official Anthropic product and is not affiliated with Anthropic.
 

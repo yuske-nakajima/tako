@@ -44,15 +44,29 @@ export function parseChatLayout(text: string | null): ChatLayout {
   }
 }
 
-/** 欄の見える幅。overlay なら、ほかの画面を狭めずに全体に重ねる。 */
+/** 欄の見える幅。overlay なら、ほかの画面を狭めずに全体に重ねる。narrow は、並べて出せない狭い窓。limit は、この窓で広げられる幅。 */
 export function chatPlace(
   layout: ChatLayout,
   windowWidth: number,
-): { overlay: boolean; width: number; column: number } {
+): {
+  overlay: boolean;
+  narrow: boolean;
+  width: number;
+  limit: number;
+  column: number;
+} {
   const room = windowWidth - MAIN_MIN;
-  const overlay = layout.maximized || room < CHAT_WIDTH.min;
-  const width = Math.min(layout.width, Math.max(room, CHAT_WIDTH.min));
-  return { overlay, width, column: layout.open && !overlay ? width : 0 };
+  const narrow = room < CHAT_WIDTH.min;
+  const overlay = layout.maximized || narrow;
+  const limit = Math.max(room, CHAT_WIDTH.min);
+  const width = Math.min(layout.width, limit);
+  return {
+    overlay,
+    narrow,
+    width,
+    limit,
+    column: layout.open && !overlay ? width : 0,
+  };
 }
 
 export interface ChatActions {
@@ -61,6 +75,8 @@ export interface ChatActions {
   setOpen: (open: boolean) => void;
   toggleMaximized: () => void;
   resize: (width: number) => void;
+  /** 全体に重ねた欄を退けて、下の画面を見せる。 */
+  uncover: (narrow: boolean) => void;
 }
 
 /** チャットの欄の様子。ブラウザーに保存し、開き直しても同じ様子で開く。 */
@@ -86,6 +102,8 @@ export function useChatLayout(): [ChatLayout, ChatActions] {
     toggleMaximized: () =>
       setLayout((current) => ({ ...current, maximized: !current.maximized })),
     resize: (width) => update({ width: clampWidth(width) }),
+    uncover: (narrow) =>
+      update({ maximized: false, ...(narrow ? { open: false } : {}) }),
   }));
   return [layout, actions];
 }

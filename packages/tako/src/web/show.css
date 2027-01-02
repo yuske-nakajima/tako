@@ -81,6 +81,7 @@
   border-bottom: 0;
 }
 
+.show-view th[data-number],
 .show-view td[data-number] {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -204,7 +205,7 @@
 .show-timetable {
   display: grid;
   gap: var(--tako-space-sm) var(--tako-space-xs);
-  padding: var(--tako-space-sm);
+  padding: var(--tako-space-sm) var(--tako-space-sm) var(--tako-space-lg);
   font-size: var(--tako-font-size-sm);
 }
 

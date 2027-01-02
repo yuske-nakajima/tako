@@ -4,6 +4,7 @@ import { ChatConversation } from "./ChatConversation.js";
 import { ChatList } from "./ChatList.js";
 import { ChatStart } from "./ChatStart.js";
 import { useT } from "./i18n.js";
+import { ExpandIcon } from "./panes.js";
 import { ReferenceChip } from "./ReferenceCard.js";
 import { EdgeResizer } from "./SidebarResizer.js";
 import { TakoMark } from "./TakoMark.js";
@@ -59,7 +60,9 @@ export function ChatPanel({
   layout,
   actions,
   overlay,
+  narrow,
   width,
+  widthLimit,
   chats,
   connection,
   canStart,
@@ -72,8 +75,12 @@ export function ChatPanel({
   actions: ChatActions;
   /** ほかの画面に重ねている。 */
   overlay: boolean;
+  /** 並べて出せない狭い窓。広げるボタンを出さない。 */
+  narrow: boolean;
   /** 重ねていないときの、見える幅。 */
   width: number;
+  /** この窓で広げられる幅。 */
+  widthLimit: number;
   /** まだ読めていなければ null。 */
   chats: Chat[] | null;
   connection: number | null;
@@ -120,6 +127,8 @@ export function ChatPanel({
       ? t("chat.new")
       : current?.title || t("chat.title");
 
+  const expandLabel = t(layout.maximized ? "chat.restore" : "chat.maximize");
+
   return (
     <aside
       ref={panel}
@@ -135,7 +144,7 @@ export function ChatPanel({
           width={layout.width}
           onResize={actions.resize}
           limits={CHAT_WIDTH}
-          shown={(next) => Math.min(next, Math.max(width, layout.width))}
+          shown={(next) => Math.min(next, widthLimit)}
           edge="left"
           label={t("chat.resize")}
           className="dock-resizer"
@@ -168,16 +177,18 @@ export function ChatPanel({
         >
           {t("chat.newShort")}
         </button>
-        <button
-          type="button"
-          className="small chat-maximize"
-          aria-pressed={layout.maximized}
-          aria-label={t("chat.maximize")}
-          title={t("chat.maximize")}
-          onClick={actions.toggleMaximized}
-        >
-          ⤢
-        </button>
+        {!narrow && (
+          <button
+            type="button"
+            className="pane-button"
+            aria-pressed={layout.maximized}
+            aria-label={expandLabel}
+            title={expandLabel}
+            onClick={actions.toggleMaximized}
+          >
+            <ExpandIcon expanded={layout.maximized} />
+          </button>
+        )}
         <button
           type="button"
           className="small"

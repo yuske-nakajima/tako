@@ -202,7 +202,7 @@ export function ShowChart({ view }: { view: Chart }) {
               <tr>
                 <td />
                 {series.map(({ name }, index) => (
-                  <th key={`${index}:${name}`} scope="col">
+                  <th key={`${index}:${name}`} scope="col" data-number>
                     {name}
                   </th>
                 ))}

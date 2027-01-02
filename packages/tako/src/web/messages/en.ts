@@ -321,6 +321,9 @@ export const en = {
   "chat.openWaiting": "Open chat ({count} waiting for your answer)",
   "chat.close": "Close chat",
   "chat.maximize": "Expand chat to the whole window",
+  "chat.restore": "Restore chat width",
+  "chat.denyHint":
+    "Claude is waiting for your answer. A message sent now denies the request and tells Claude why.",
   "chat.resize": "Resize chat",
   "chat.list": "Chats",
   "chat.new": "New chat",

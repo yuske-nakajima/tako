@@ -178,6 +178,19 @@ export function SidebarToggle({
   );
 }
 
+/** 広げるか、元に戻すかを示す矢印。 */
+export function ExpandIcon({ expanded }: { expanded: boolean }) {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      {expanded ? (
+        <path d="M14 2 9.5 6.5M9.5 3v3.5H13M2 14l4.5-4.5M6.5 13V9.5H3" />
+      ) : (
+        <path d="M9.5 6.5 14 2M10.5 2H14v3.5M6.5 9.5 2 14M5.5 14H2v-3.5" />
+      )}
+    </svg>
+  );
+}
+
 /** プラグインのペインを窓いっぱいに広げ、元に戻すボタン。 */
 export function ExpandToggle({
   expanded,
@@ -208,13 +221,7 @@ export function ExpandToggle({
       data-alert={alerting || undefined}
       onClick={onToggle}
     >
-      <svg viewBox="0 0 16 16" aria-hidden="true">
-        {expanded ? (
-          <path d="M14 2 9.5 6.5M9.5 3v3.5H13M2 14l4.5-4.5M6.5 13V9.5H3" />
-        ) : (
-          <path d="M9.5 6.5 14 2M10.5 2H14v3.5M6.5 9.5 2 14M5.5 14H2v-3.5" />
-        )}
-      </svg>
+      <ExpandIcon expanded={expanded} />
     </button>
   );
 }

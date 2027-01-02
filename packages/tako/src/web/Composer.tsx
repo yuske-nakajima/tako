@@ -210,7 +210,7 @@ export function Composer({
       )}
       {!stopped && waiting > 0 && (
         <p className="composer-hint" role="status">
-          {t("composer.denyHint")}
+          {t(shell ? "composer.denyHint" : "chat.denyHint")}
         </p>
       )}
       {images.length > 0 && (

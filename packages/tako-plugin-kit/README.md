@@ -148,7 +148,7 @@ const server = createServer((request, response) => {
 ## Plugin views
 
 The paths a plugin declares in `views` are pages of its server. tako opens them in an iframe in the pane on the right.
-On each page, `listenTakoInit()` receives `tako:init` from tako: the light or dark theme, the reduce motion setting, the `--tako-` CSS variables, and the ID of the session open in tako (`sessionId`, `null` when none is open). The `views` of a plugin that declares `session` in `events` also receive the session's working directory (`sessionCwd`): `null` when unknown, and `undefined` while tako is looking it up or from a tako that does not send it. Pages in `renderers` do not receive it.
+On each page, `listenTakoInit()` receives `tako:init` from tako: the light or dark theme, the reduce motion setting, the `--tako-` CSS variables, and the ID of the session open in tako (`sessionId`): the one in the main view, or the chat's when none is open there, and `null` without either. The `views` of a plugin that declares `session` in `events` also receive the session's working directory (`sessionCwd`): `null` when unknown, and `undefined` while tako is looking it up or from a tako that does not send it. Pages in `renderers` do not receive it.
 It accepts messages only from the parent window with tako's origin (`http://127.0.0.1:<port>` or `http://localhost:<port>`), writes the variables to `:root`, and tells tako it is ready with `tako:ready`.
 It does not compare the port, so a page of another plugin or of another local server that frames yours can still send it `tako:init`.
 Every plugin server listens on `127.0.0.1`, and cookies are not separated by port, so all plugin pages see the same cookies. The port changes at every start, so `localStorage` and other storage for the page's origin are lost when the server restarts, and another plugin that later gets the same port can read them. Keep secrets and data you want to keep on the server, in the data directory, instead.
@@ -162,7 +162,7 @@ listenTakoInit(({ sessionId }) => {
 });
 ```
 
-`sendTakoMessage()` sends text to Claude in the session open in tako, as the user's message. Call `listenTakoInit()` first: the text goes only to the tako that sent `tako:init`.
+`sendTakoMessage()` sends text to Claude in the session of `sessionId`, as the user's message. Call `listenTakoInit()` first: the text goes only to the tako that sent `tako:init`.
 
 - It works only for a few seconds after the user acts on the page, so call it from a click or submit handler
 - The text reaches Claude after `<tako-app plugin="<name>">`, and the conversation shows which plugin it came from. While Claude waits for the user to allow a tool, tako holds the text until the user answers
@@ -200,6 +200,36 @@ form.addEventListener("submit", async (event) => {
   if (sessionId === null) showNotSent();
   else openButton.onclick = () => openTakoSession(sessionId);
 });
+```
+
+`reportTakoViewing()` tells tako which directory the page shows and what the user selected in it. tako starts new chats in that directory, and shows the selection as a chip above the chat's message box. Claude gets the selection only when the user sends a message with the chip. Call `listenTakoInit()` or `listenTakoLocation()` too, and call `reportTakoViewing()` with the whole state each time it changes.
+
+- `cwd` is an absolute path, or `null`. `selection` is `null` when nothing is selected
+- `label` is the name on the chip, up to 200 characters. `attributes` say where the selection is, such as the commit, file, and lines: up to 20, each value up to 1,000 characters. Names use `a-z`, `0-9`, and `-`, start with a letter, and cannot be `plugin`. If the label or any attribute breaks these rules, tako ignores the whole selection
+- `text` is cut at 20,000 characters, and the cut is marked. `TAKO_REFERENCE_LIMIT` has these limits
+- `copyTakoReference()` copies a selection in the same form that tako gives Claude, so that the user can paste it into any Claude session. Call it from a click handler. `formatTakoReference()` returns the text, and `splitTakoReference()` reads it back. `copyTakoReference()` and `formatTakoReference()` throw when the plugin name or an attribute breaks the rules
+- A version of tako without the chat ignores `reportTakoViewing()`. Copying still works
+
+```ts
+import {
+  copyTakoReference,
+  reportTakoViewing,
+} from "@yuske-nakajima/tako-plugin-kit";
+
+const attributes = { file: "notes/today.md", lines: "3-5" };
+reportTakoViewing({
+  cwd: "/srv/projects/example",
+  selection: { label: "today.md 3-5", attributes, text: selectedText },
+});
+copyButton.addEventListener("click", () =>
+  copyTakoReference({ plugin: "notes", attributes, text: selectedText }),
+);
+```
+
+```text
+<tako plugin="notes" file="notes/today.md" lines="3-5">
+The selected text
+</tako>
 ```
 
 A page can open links the user clicks in a new tab.
@@ -306,7 +336,7 @@ Claude can point the user at something in a plugin's view with tako's `mcp__tako
 - tako sends only styles you declare in `highlight.styles` (`navigate.styles` without `highlight`). When Claude asks for another style, or for none, tako sends `pulse`, or your first style when you do not declare `pulse`
 - On the page, `listenTakoPoint()` calls the handler for the `method` with the kind, the target, the style, and the explanation. Return `true` when you found the target and `false` when you did not. It answers to the origin the request came from, and accepts requests and sends `tako:ready` the same way as `listenTakoInit()`
 - `showTakoHighlight()` draws a glowing frame around an element, with the explanation in a bubble, scrolls it into view, and removes both after 4 seconds. `pulse` blinks, `trace` draws the outline, and `zoom` grows in. With reduce motion on, it shows them without moving
-- Claude gets back whether the target was shown, was not found, or the view could not be shown: when no tako page has the session open, when the plugin's server is not running, or when the view does not answer within 6 seconds for each step
+- Claude gets back whether the target was shown, was not found, or the view could not be shown: when no tako page has the session open in the main view or the chat, when the plugin's server is not running, or when the view does not answer within 6 seconds for each step
 
 ```ts
 import {
