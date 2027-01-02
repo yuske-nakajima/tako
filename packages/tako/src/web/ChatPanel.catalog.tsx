@@ -38,10 +38,14 @@ export default defineCatalog<{
     "The chat shared by every plugin. It opens from the octopus button at the bottom right.",
   render: ({ open, sessionId, viewedCwd, selected }) => (
     <div className="catalog-viewport">
-      {!open && <ChatButton waiting={1} focus={false} onOpen={noop} />}
+      {!open && (
+        <ChatButton waiting={1} unseen={false} focus={false} onOpen={noop} />
+      )}
       <ChatPanel
         layout={{ open, maximized: false, width: 400, sessionId }}
         restored
+        quiet={false}
+        external={[]}
         actions={{
           select: noop,
           setOpen: noop,

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import type { ExternalItem } from "../shared/external.js";
 import type { Chat } from "../shared/rpc-contract.js";
 import { ChatConversation } from "./ChatConversation.js";
 import { ChatHead } from "./ChatHead.js";
 import { ChatList } from "./ChatList.js";
 import { ChatStart } from "./ChatStart.js";
+import { ExternalFeed } from "./ExternalFeed.js";
 import { useT } from "./i18n.js";
 import { ReferenceChip } from "./ReferenceCard.js";
 import { EdgeResizer } from "./SidebarResizer.js";
@@ -20,6 +22,8 @@ import type { AttachedSelection } from "./useViewing.js";
 export function ChatPanel({
   layout,
   restored,
+  quiet,
+  external,
   actions,
   overlay,
   narrow,
@@ -36,6 +40,10 @@ export function ChatPanel({
   layout: ChatLayout;
   /** ページを読み込んだときから開いていた。利用者が開いたのではないので、焦点を移さない。 */
   restored: boolean;
+  /** 外の Claude が出したものを見せるために開いた。焦点を移さない。 */
+  quiet: boolean;
+  /** 外の Claude が出したもの。古い順。 */
+  external: readonly ExternalItem[];
   actions: ChatActions;
   /** ほかの画面に重ねている。 */
   overlay: boolean;
@@ -62,10 +70,10 @@ export function ChatPanel({
   const { open, sessionId } = layout;
   const wasOpen = useRef(restored);
   useEffect(() => {
-    if (open && !wasOpen.current)
+    if (open && !wasOpen.current && !quiet)
       (panel.current?.querySelector("textarea") ?? panel.current)?.focus();
     wasOpen.current = open;
-  }, [open]);
+  }, [open, quiet]);
 
   const current = chats?.find((chat) => chat.id === sessionId);
   const viewed = useRepository(viewedCwd, connection);
@@ -115,6 +123,7 @@ export function ChatPanel({
         onToggleList={() => setListing((shown) => !shown)}
         onNew={() => navigate(null)}
       />
+      <ExternalFeed items={external} />
       {elsewhere && !listing && (
         <p className="chat-switch">
           <button

@@ -40,6 +40,7 @@ import { StatusBand } from "./StatusBand.js";
 import { SESSIONS_TAB, TabBar } from "./TabBar.js";
 import { useAgent } from "./useAgent.js";
 import { chatPlace, useChatLayout, useChats } from "./useChat.js";
+import { useExternalFeed } from "./useExternal.js";
 import { useFilter } from "./useFilter.js";
 import { useNewSession } from "./useNewSession.js";
 import { usePointing } from "./usePointing.js";
@@ -266,6 +267,12 @@ function TakoApp({
   const viewing = useViewing(activeView);
   const chatRoom = chatPlace(chat, useWindowWidth());
   const covered = chat.open && chatRoom.overlay;
+  const external = useExternalFeed({
+    connection,
+    open: chat.open,
+    overlay: chatRoom.overlay,
+    setOpen: chatActions.setOpen,
+  });
   // 見えていない会話へ、送ったことがわからないまま文を届けない
   const openLinked = useCallback(async () => {
     if (selected !== null || chat.sessionId === null) return;
@@ -501,7 +508,11 @@ function TakoApp({
         )}
         {!chat.open && (
           <ChatButton
-            waiting={chats?.filter(({ waiting }) => waiting).length ?? 0}
+            waiting={
+              external.waiting +
+              (chats?.filter(({ waiting }) => waiting).length ?? 0)
+            }
+            unseen={external.unseen}
             focus={chatOpened.current}
             onOpen={() => chatActions.setOpen(true)}
           />
@@ -510,6 +521,8 @@ function TakoApp({
           <ChatPanel
             layout={chat}
             restored={chatRestored.current}
+            quiet={external.quiet}
+            external={external.items}
             actions={chatActions}
             overlay={chatRoom.overlay}
             narrow={chatRoom.narrow}

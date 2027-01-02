@@ -1,3 +1,4 @@
+import type { ExternalItem } from "../../shared/external.js";
 import type {
   Entry,
   Image,
@@ -132,6 +133,57 @@ export function sampleQuestion(
     },
     ...overrides,
   });
+}
+
+export function sampleExternalView(): ExternalItem {
+  return {
+    id: "e1",
+    client: "claude-code",
+    cwd: SAMPLE_CWD,
+    at: Date.UTC(2026, 11, 20, 9, 0),
+    content: {
+      kind: "view",
+      view: {
+        kind: "table",
+        title: "Slowest tests",
+        columns: ["File", "Seconds"],
+        rows: [
+          ["test/date.test.ts", 4.2],
+          ["test/server.test.ts", 3.1],
+        ],
+      },
+    },
+  };
+}
+
+export function sampleExternalQuestions(
+  overrides: Partial<
+    Extract<ExternalItem["content"], { kind: "questions" }>
+  > = {},
+): ExternalItem {
+  return {
+    id: "e2",
+    client: "claude-code",
+    cwd: SAMPLE_CWD,
+    at: Date.UTC(2026, 11, 20, 9, 5),
+    content: {
+      kind: "questions",
+      questions: [
+        {
+          question: "Which color should I use?",
+          header: "Color",
+          multiSelect: false,
+          options: [
+            { label: "Blue", description: "Matches the logo" },
+            { label: "Green", description: "Easier to tell from links" },
+          ],
+        },
+      ],
+      state: "waiting",
+      answers: {},
+      ...overrides,
+    },
+  };
 }
 
 export function sampleModels(): Model[] {
@@ -307,6 +359,7 @@ export function appHandlers({
     "session.branches": () => ({ points: [] }),
     "session.send": () => ({ ok: true as const, referenced: false }),
     "chat.list": () => ({ chats: [] }),
+    "external.list": () => ({ items: [] }),
     "chat.start": () => ({ sessionId: "s1" }),
     "chat.open": () => ({ ok: true as const }),
     "chat.repository": ({ cwd }) => ({ repository: cwd }),

@@ -238,6 +238,70 @@ aside.chat-panel:focus-visible {
   color: var(--tako-color-warning);
 }
 
+/* ---- tako の外の Claude が出したもの ---- */
+
+.external-feed {
+  flex: none;
+  box-sizing: border-box;
+  max-height: 55%;
+  padding: var(--tako-space-md);
+  overflow-y: auto;
+  border-bottom: 1px solid var(--tako-color-border);
+}
+
+.external-feed h3 {
+  margin: 0;
+  font-size: var(--tako-font-size-sm);
+}
+
+.external-feed > ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--tako-space-md);
+  margin: var(--tako-space-sm) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.external-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--tako-space-sm);
+  padding-left: var(--tako-space-sm);
+  border-left: 3px solid var(--tako-color-brand);
+}
+
+.external-item p,
+.external-answers,
+.external-answers dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.external-item > header {
+  display: flex;
+  align-items: center;
+  gap: var(--tako-space-sm);
+}
+
+.external-item > header p {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--tako-font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.external-answers {
+  display: grid;
+  gap: var(--tako-space-sm);
+}
+
+.external-answers dt {
+  color: var(--tako-color-text-muted);
+}
+
 /* ---- 画面で選んだ内容 ---- */
 
 .reference-chip {

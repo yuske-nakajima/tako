@@ -1,5 +1,10 @@
 import { useId, useState } from "react";
 import { z } from "zod";
+import {
+  hasDistinctTexts,
+  type Question,
+  questionSchema,
+} from "../shared/question.js";
 import type { PermissionRequest } from "../shared/rpc-contract.js";
 import { useT } from "./i18n.js";
 import { onModEnter } from "./keys.js";
@@ -11,22 +16,6 @@ const QUESTION_TOOL = "AskUserQuestion";
 /** Claude に渡す、答えなかったことの知らせ。Claude が読むので、画面の言語によらず英語にする。 */
 const DECLINE_MESSAGE = "The user chose not to answer these questions.";
 
-const questionSchema = z.object({
-  question: z.string().min(1),
-  header: z.string().optional(),
-  options: z
-    .array(
-      z.object({
-        label: z.string().min(1),
-        description: z.string().optional(),
-        preview: z.string().optional(),
-      }),
-    )
-    .min(1),
-  multiSelect: z.boolean().default(false),
-});
-type Question = z.infer<typeof questionSchema>;
-
 /** 質問に答える欄で出せる確認の、質問。ほかのツールと、形が読めないものは null。 */
 export function questionsOf(request: PermissionRequest): Question[] | null {
   if (request.toolName !== QUESTION_TOOL) return null;
@@ -35,9 +24,7 @@ export function questionsOf(request: PermissionRequest): Question[] | null {
     .safeParse(request.input);
   if (!parsed.success) return null;
   const { questions } = parsed.data;
-  // 答えは質問の文を鍵にして返すので、同じ文が並ぶと区別できない
-  const texts = new Set(questions.map(({ question }) => question));
-  return texts.size === questions.length ? questions : null;
+  return hasDistinctTexts(questions) ? questions : null;
 }
 
 interface Draft {
