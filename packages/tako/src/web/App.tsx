@@ -271,7 +271,7 @@ function TakoApp({
     connection,
     open: chat.open,
     overlay: chatRoom.overlay,
-    setOpen: chatActions.setOpen,
+    openQuietly: chatActions.openQuietly,
   });
   // 見えていない会話へ、送ったことがわからないまま文を届けない
   const openLinked = useCallback(async () => {
@@ -304,12 +304,13 @@ function TakoApp({
     [],
   );
   const inChat = new Set(chats?.map(({ id }) => id));
-  // 待っているチャットの会話は、閉じていればチャットのボタンに、開いていればその会話だけが欄に出る
+  // 待っているチャットの会話は、利用者が開いた欄ならその会話だけが、ほかはチャットのボタンに出る
   const waiting =
     confirmations > 0 ||
     lists.open.some(
       ({ id, waiting }) =>
-        waiting && !(chat.open ? id === chat.sessionId : inChat.has(id)),
+        waiting &&
+        !(chat.open && !chat.quiet ? id === chat.sessionId : inChat.has(id)),
     );
   const finished = [...unread].some((id) => !inChat.has(id));
   const sessionsMark = waiting ? "waiting" : finished ? "done" : null;
@@ -521,7 +522,6 @@ function TakoApp({
           <ChatPanel
             layout={chat}
             restored={chatRestored.current}
-            quiet={external.quiet}
             external={external.items}
             actions={chatActions}
             overlay={chatRoom.overlay}

@@ -326,6 +326,7 @@ export const ja: Dictionary = {
 
   "chat.title": "チャット",
   "chat.open": "チャットを開く",
+  "chat.continue": "会話を続ける",
   "chat.openWaiting": "チャットを開く（{count} 件が答えを待っています）",
   "chat.openUnseen": "チャットを開く（新しいものがあります）",
   "chat.close": "チャットを閉じる",

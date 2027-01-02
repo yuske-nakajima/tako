@@ -22,7 +22,6 @@ import type { AttachedSelection } from "./useViewing.js";
 export function ChatPanel({
   layout,
   restored,
-  quiet,
   external,
   actions,
   overlay,
@@ -40,8 +39,6 @@ export function ChatPanel({
   layout: ChatLayout;
   /** ページを読み込んだときから開いていた。利用者が開いたのではないので、焦点を移さない。 */
   restored: boolean;
-  /** 外の Claude が出したものを見せるために開いた。焦点を移さない。 */
-  quiet: boolean;
   /** 外の Claude が出したもの。古い順。 */
   external: readonly ExternalItem[];
   actions: ChatActions;
@@ -67,17 +64,21 @@ export function ChatPanel({
   const t = useT();
   const panel = useRef<HTMLElement>(null);
   const [listing, setListing] = useState(false);
-  const { open, sessionId } = layout;
-  const wasOpen = useRef(restored);
+  const { open, quiet, sessionId } = layout;
+  const active = open && !quiet;
+  // 1 度使い始めた会話は、欄を閉じても、書きかけの文と一緒に残す
+  const used = useRef(false);
+  if (active) used.current = true;
+  const wasActive = useRef(restored);
   useEffect(() => {
-    if (open && !wasOpen.current && !quiet)
+    if (active && !wasActive.current)
       // 外の Claude の質問にも入力欄があるので、会話の欄の中から探す
       (
         panel.current?.querySelector<HTMLElement>(".chat-body textarea") ??
         panel.current
       )?.focus();
-    wasOpen.current = open;
-  }, [open, quiet]);
+    wasActive.current = active;
+  }, [active]);
 
   const current = chats?.find((chat) => chat.id === sessionId);
   const viewed = useRepository(viewedCwd, connection);
@@ -161,6 +162,16 @@ export function ChatPanel({
               navigate(started);
             }}
           />
+        ) : !used.current ? (
+          <p className="chat-held">
+            <button
+              type="button"
+              className="small"
+              onClick={() => actions.setOpen(true)}
+            >
+              {t("chat.continue")}
+            </button>
+          </p>
         ) : (
           <ChatConversation
             key={sessionId}

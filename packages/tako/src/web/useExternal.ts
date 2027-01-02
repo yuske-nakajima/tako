@@ -11,8 +11,6 @@ export interface ExternalFeedState {
   waiting: number;
   /** チャットの欄を開かずに、まだ見ていないものがある。 */
   unseen: boolean;
-  /** 欄を開いたのは利用者ではない。焦点を移さない。 */
-  quiet: boolean;
 }
 
 /** 一覧と、ページを読み込んだあとに届いた最後のもの。 */
@@ -61,30 +59,25 @@ export function useExternalFeed({
   connection,
   open,
   overlay,
-  setOpen,
+  openQuietly,
 }: {
   connection: number | null;
   /** チャットの欄を開いている。 */
   open: boolean;
   /** 開いた欄は、画面の全体に重なる。 */
   overlay: boolean;
-  setOpen: ChatActions["setOpen"];
+  openQuietly: ChatActions["openQuietly"];
 }): ExternalFeedState {
   const { items, arrived } = useExternalItems(connection);
   const [seen, setSeen] = useState<string | null>(null);
-  const [quiet, setQuiet] = useState(false);
   useEffect(() => {
     if (arrived === seen) return;
     if (!open) {
       if (overlay) return;
-      setQuiet(true);
-      setOpen(true);
+      openQuietly();
     }
     setSeen(arrived);
-  }, [arrived, seen, open, overlay, setOpen]);
-  useEffect(() => {
-    if (!open) setQuiet(false);
-  }, [open]);
+  }, [arrived, seen, open, overlay, openQuietly]);
   return {
     items,
     waiting: items.filter(
@@ -92,6 +85,5 @@ export function useExternalFeed({
         content.kind === "questions" && content.state === "waiting",
     ).length,
     unseen: arrived !== seen,
-    quiet,
   };
 }

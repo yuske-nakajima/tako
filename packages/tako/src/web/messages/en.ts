@@ -323,6 +323,7 @@ export const en = {
 
   "chat.title": "Chat",
   "chat.open": "Open chat",
+  "chat.continue": "Continue the chat",
   "chat.openWaiting": "Open chat ({count} waiting for your answer)",
   "chat.openUnseen": "Open chat (something new to see)",
   "chat.close": "Close chat",

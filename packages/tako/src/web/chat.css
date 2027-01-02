@@ -133,6 +133,7 @@ aside.chat-panel:focus-visible {
   min-height: 0;
 }
 
+.chat-held,
 .chat-body > .muted,
 .chat-body > .error,
 .chat-empty {

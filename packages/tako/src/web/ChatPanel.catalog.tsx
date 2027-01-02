@@ -29,6 +29,7 @@ const chats: Chat[] = [
 
 export default defineCatalog<{
   open: boolean;
+  quiet: boolean;
   sessionId: string | null;
   viewedCwd: string | null;
   selected: boolean;
@@ -36,19 +37,19 @@ export default defineCatalog<{
   title: "Chat panel",
   description:
     "The chat shared by every plugin. It opens from the octopus button at the bottom right.",
-  render: ({ open, sessionId, viewedCwd, selected }) => (
+  render: ({ open, quiet, sessionId, viewedCwd, selected }) => (
     <div className="catalog-viewport">
       {!open && (
         <ChatButton waiting={1} unseen={false} focus={false} onOpen={noop} />
       )}
       <ChatPanel
-        layout={{ open, maximized: false, width: 400, sessionId }}
+        layout={{ open, quiet, maximized: false, width: 400, sessionId }}
         restored
-        quiet={false}
         external={[]}
         actions={{
           select: noop,
           setOpen: noop,
+          openQuietly: noop,
           toggleMaximized: noop,
           resize: noop,
           uncover: noop,
@@ -89,6 +90,7 @@ export default defineCatalog<{
       name: "New chat with a selection",
       args: {
         open: true,
+        quiet: false,
         sessionId: null,
         viewedCwd: SAMPLE_CWD,
         selected: true,
@@ -98,8 +100,19 @@ export default defineCatalog<{
       name: "Conversation while viewing another repository",
       args: {
         open: true,
+        quiet: false,
         sessionId: "s1",
         viewedCwd: "/srv/projects/other",
+        selected: false,
+      },
+    },
+    {
+      name: "Opened by Claude outside tako",
+      args: {
+        open: true,
+        quiet: true,
+        sessionId: "s1",
+        viewedCwd: null,
         selected: false,
       },
     },
@@ -107,6 +120,7 @@ export default defineCatalog<{
       name: "Closed while a chat waits for an answer",
       args: {
         open: false,
+        quiet: false,
         sessionId: null,
         viewedCwd: null,
         selected: false,

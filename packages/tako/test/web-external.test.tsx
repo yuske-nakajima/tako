@@ -86,6 +86,35 @@ it("届くとチャットを開いて出し、焦点を移さない", async () =
   expect(document.activeElement).toBe(document.body);
 });
 
+it("届いて開いた欄では、利用者が続けるまで前の会話を動かさない", async () => {
+  const saved = () =>
+    JSON.parse(window.localStorage.getItem("tako.chat") ?? "{}").open;
+  start({ open: false, sessionId: "s1" });
+  await arrive([sampleExternalView()]);
+  await feed();
+  await act(async () => {});
+  expect(paramsOf("chat.open")).toEqual([]);
+  // 読み込み直したページでも、会話を動かさない
+  expect(saved()).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Continue the chat" }));
+  await waitFor(() =>
+    expect(paramsOf("chat.open")).toEqual([{ sessionId: "s1" }]),
+  );
+  expect(saved()).toBe(true);
+});
+
+it("使っていた会話は、閉じたあとに届いて開いても残す", async () => {
+  start({ open: true, sessionId: "s1" });
+  await waitFor(() => expect(paramsOf("chat.open")).toHaveLength(1));
+  fireEvent.click(screen.getByRole("button", { name: "Close chat" }));
+  await arrive([sampleExternalView()]);
+  await screen.findByRole("button", { name: "Close chat" });
+  expect(
+    screen.queryByRole("button", { name: "Continue the chat" }),
+  ).toBeNull();
+  expect(paramsOf("chat.open")).toHaveLength(1);
+});
+
 it("ページを読み込む前からあるものと、閉じた人には、開き直さない", async () => {
   items = [sampleExternalView()];
   start();
