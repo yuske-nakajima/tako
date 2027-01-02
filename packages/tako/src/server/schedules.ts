@@ -87,8 +87,8 @@ const fileSchema = z.object({
   sessionTools: z
     .array(z.tuple([z.string(), z.array(z.string()).nullable()]))
     .default([]),
-  /** sessionTools のうち、回ではなく、利用者が回から作った枝。 */
-  sessionForks: z.array(z.string()).default([]),
+  /** sessionTools のうち、回ではなく、利用者が回から作った枝。v0.13.0 までの記録にはない。 */
+  sessionForks: z.array(z.string()).optional(),
 });
 type StoreFile = z.infer<typeof fileSchema>;
 
@@ -177,8 +177,14 @@ export class ScheduleManager {
     const stored = await manager.#read();
     for (const [sessionId, tools] of stored.sessionTools)
       manager.#sessionTools.set(sessionId, tools);
-    for (const sessionId of stored.sessionForks)
-      manager.#sessionForks.add(sessionId);
+    const listed = new Set(
+      stored.schedules.flatMap(({ runs }) => runs.map((run) => run.sessionId)),
+    );
+    // 枝の記録がなければ、予定に残る回のほかは枝とみなす。利用者の会話を、回として断らせない
+    const forks =
+      stored.sessionForks ??
+      [...manager.#sessionTools.keys()].filter((id) => !listed.has(id));
+    for (const sessionId of forks) manager.#sessionForks.add(sessionId);
     // 記録に残る回は、ツールの記録がなければ予定のツールで補う
     for (const schedule of stored.schedules)
       for (const run of schedule.runs)

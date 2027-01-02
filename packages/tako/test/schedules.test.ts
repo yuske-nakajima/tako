@@ -490,6 +490,19 @@ describe("ScheduleManager", () => {
     });
   });
 
+  it("枝の記録がない前の版のファイルでは、予定に残る回だけを回とみなす", async () => {
+    await manager.create(DAILY);
+    now = local(2026, 12, 16, 9, 0);
+    await manager.tick();
+    for (const listener of forkListeners) listener("s1", "fork-1");
+    await manager.stop();
+    const stored = JSON.parse(await readFile(storeFile, "utf8"));
+    delete stored.sessionForks;
+    await writeFile(storeFile, JSON.stringify(stored));
+    manager = await create();
+    expect(manager.scheduledSessions().runs).toEqual(new Set(["s1"]));
+  });
+
   it("モードの欄がない保存済みの予定は default で動かし、選ばなかった予定は設定に任せる", async () => {
     await manager.create({ ...DAILY, name: "old" });
     await manager.create({ ...DAILY, name: "settings", permissionMode: null });
