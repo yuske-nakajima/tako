@@ -26,6 +26,7 @@ import {
 import type { CallRecord } from "../src/web/catalog/messages.js";
 import {
   appHandlers,
+  sampleExternalView,
   samplePlugin,
   sampleQuestion,
 } from "../src/web/catalog/samples.js";
@@ -528,6 +529,22 @@ it("出さない設定のプラグインは、指し示しの間だけタブを�
   expect(
     JSON.parse(window.localStorage.getItem("tako.tabs") ?? "{}").hidden,
   ).toEqual(["graph"]);
+});
+
+it("外から届いて開いた欄では、まだ出していない会話の確認待ちをタブで示す", async () => {
+  window.history.replaceState(null, "", "/sessions/s1?tab=graph%2F");
+  start({
+    chats: [chat("s1", REPO, true)],
+    state: { permissions: [sampleQuestion()] },
+    layout: { open: false, sessionId: "s1" },
+  });
+  await screen.findByRole("button", { name: /1 waiting for your answer/ });
+  server.use({ "external.list": () => ({ items: [sampleExternalView()] }) });
+  await act(async () =>
+    dispatchServerEvent(JSON.stringify({ type: "external" })),
+  );
+  await screen.findByRole("button", { name: "Continue the chat" });
+  await screen.findByRole("tab", { name: /Sessions.*waiting for your answer/ });
 });
 
 it("別の会話を開いたチャットの裏で待つ会話は、会話のタブで示す", async () => {

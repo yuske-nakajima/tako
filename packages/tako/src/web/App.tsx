@@ -304,13 +304,13 @@ function TakoApp({
     [],
   );
   const inChat = new Set(chats?.map(({ id }) => id));
-  // 待っているチャットの会話は、利用者が開いた欄ならその会話だけが、ほかはチャットのボタンに出る
+  // 待っているチャットの会話は、閉じていればチャットのボタンに、利用者が開いた欄ならその会話だけが欄に出る
   const waiting =
     confirmations > 0 ||
     lists.open.some(
       ({ id, waiting }) =>
         waiting &&
-        !(chat.open && !chat.quiet ? id === chat.sessionId : inChat.has(id)),
+        !(chat.open ? !chat.quiet && id === chat.sessionId : inChat.has(id)),
     );
   const finished = [...unread].some((id) => !inChat.has(id));
   const sessionsMark = waiting ? "waiting" : finished ? "done" : null;
