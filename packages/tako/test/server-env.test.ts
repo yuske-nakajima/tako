@@ -17,6 +17,7 @@ it("起動元の Claude のセッションを示す値だけを除く", () => {
       CLAUDE_CODE_DISABLE_CRON: "1",
       CLAUDE_PLUGIN_ROOT: "/srv/plugin",
       CLAUDE_CODE_ENTRYPOINT: "cli",
+      CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS: "s0",
       CLAUDECODE: "1",
       AI_AGENT: "agent",
       CLAUDE_PROJECT_DIR: "/srv/app",
