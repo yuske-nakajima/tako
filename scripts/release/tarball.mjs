@@ -30,6 +30,7 @@ const DEPENDENCY_FIELDS = [
 const LOCAL_RANGE = /^(?:workspace|catalog|link|file):/;
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}/g;
 const INLINE_SOURCE_MAP = /sourceMappingURL=data:/;
+const GITLEAKS_CONFIG = path.join(import.meta.dirname, "gitleaks.toml");
 
 /** tarball の中の package.json を読む。 */
 export function readManifest(tarball) {
@@ -115,7 +116,7 @@ export function inspectTarball(tarball, terms) {
           terms,
         ),
       ),
-      ...gitleaks(["dir", root]).map(
+      ...gitleaks(["dir", root, "--config", GITLEAKS_CONFIG]).map(
         ({ path: file, line, kind }) =>
           `${displayPath(path.relative(root, file), terms)}:${line}: ${kind}`,
       ),
