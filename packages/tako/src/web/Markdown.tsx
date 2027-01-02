@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useEffect, useId, useState } from "react";
+import { memo, type ReactNode, useEffect, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { rehypeHighlightCode } from "./highlight.js";
@@ -22,11 +22,13 @@ function mermaidThemeVariables(): Record<string, string> {
   };
 }
 
+/** 描いた図の数。mermaid.render は渡した id と同じ id の要素を画面から消すので、描くたびに違う id にする。 */
+let drawn = 0;
+
 /** mermaid は大きいので、図があるときだけ読み込む。 */
 function Mermaid({ source }: { source: string }) {
   const t = useT();
   const theme = useTheme();
-  const id = useId().replace(/[^a-zA-Z0-9]/g, "");
   const [svg, setSvg] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -44,7 +46,8 @@ function Mermaid({ source }: { source: string }) {
           theme: "base",
           themeVariables: mermaidThemeVariables(),
         });
-        const result = await mermaid.render(`mermaid-${id}`, source);
+        drawn += 1;
+        const result = await mermaid.render(`mermaid-${drawn}`, source);
         if (disposed) return;
         setSvg(result.svg);
         setFailed(false);
@@ -56,7 +59,7 @@ function Mermaid({ source }: { source: string }) {
       disposed = true;
     };
     // 図の色は CSS 変数から読むので、明暗が変わったら描き直す
-  }, [id, source, theme]);
+  }, [source, theme]);
 
   // securityLevel strict の mermaid が無害化した SVG だけを差し込む
   if (svg && !failed)

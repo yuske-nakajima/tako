@@ -79,6 +79,16 @@ it("ずれていないときは滑らせない", () => {
   expect(animate).not.toHaveBeenCalled();
 });
 
+it("滑っている途中でもう一度滑らせると、前の動きを元に戻してから始める", () => {
+  const element = mark();
+  playSlide(element, 40, false);
+  expect(revert).not.toHaveBeenCalled();
+  playSlide(element, -40, false);
+  expect(revert).toHaveBeenCalledTimes(1);
+  playSlide(mark(), 40, false);
+  expect(revert).toHaveBeenCalledTimes(1);
+});
+
 it("OS の動きを減らす設定を読む", () => {
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: query === "(prefers-reduced-motion: reduce)",

@@ -1,6 +1,6 @@
 import { type PointerEvent, type RefObject, useRef } from "react";
 import { flushSync } from "react-dom";
-import { playSlide } from "./motion.js";
+import { playSlide, stopSlide } from "./motion.js";
 
 /** 押したまま、この距離を動いたら並べ替えを始める。 */
 const DRAG_START = 6;
@@ -107,6 +107,8 @@ export function useTabDrag({
       if (Math.abs(event.clientX - current.x) < DRAG_START) return;
       current.started = true;
       dragged.current = true;
+      const item = buttons()[latest.current.indexOf(current.key)];
+      if (item) stopSlide(item);
       // 並べ替えで要素が動くと捕捉が外れるので、動かない列の要素で捕捉する
       row.current?.setPointerCapture?.(current.pointer);
     }
@@ -148,10 +150,17 @@ export function useTabDrag({
     const current = drag.current;
     drag.current = null;
     if (!current?.started) return;
+    // 引いた直後のクリックは、この処理のあとに続けて届く。届かないこともある
+    setTimeout(() => {
+      dragged.current = false;
+    });
     onDrag(null);
     const item = buttons()[latest.current.indexOf(current.key)];
     if (item) playSlide(item, current.dx, reduced);
   }
 
-  return { dragged, onPointerDown, onPointerMove, onPointerEnd };
+  /** 引いている途中か。 */
+  const isDragging = () => drag.current?.started === true;
+
+  return { dragged, isDragging, onPointerDown, onPointerMove, onPointerEnd };
 }

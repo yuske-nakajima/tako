@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PluginSummary } from "../src/shared/rpc-contract.js";
 import { PluginPanels } from "../src/web/PluginPanels.js";
 import { SESSIONS_TAB, TabBar } from "../src/web/TabBar.js";
@@ -74,7 +74,25 @@ const selected = () =>
 const frames = () => [...document.querySelectorAll("iframe")];
 
 beforeEach(() => window.localStorage.clear());
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+/** jsdom は配置を計算しないので、幅 100 のタブが隙間なく並ぶとみなす。 */
+function layOutTabs(): HTMLElement {
+  const row = screen.getByRole("tablist");
+  row.setPointerCapture = () => {};
+  for (const item of screen.getAllByRole("tab"))
+    Object.defineProperties(item, {
+      offsetWidth: { configurable: true, get: () => 100 },
+      offsetLeft: {
+        configurable: true,
+        get: () => screen.getAllByRole("tab").indexOf(item) * 100,
+      },
+    });
+  return row;
+}
 
 describe("タブ列", () => {
   it("プラグインの画面をすべて並べ、選んだことのある画面だけを読み込む", () => {
@@ -130,22 +148,7 @@ describe("タブ列", () => {
 
   it("引いて並べ替え、引いた直後の押下ではタブを選ばない", () => {
     render(<Harness plugins={[plugin()]} />);
-    // jsdom は配置を計算しないので、幅 100 のタブが隙間なく並ぶとみなす
-    const row = screen.getByRole("tablist");
-    row.setPointerCapture = () => {};
-    for (const [name, value] of [
-      ["offsetWidth", () => 100],
-      [
-        "offsetLeft",
-        (item: Element) =>
-          screen.getAllByRole("tab").indexOf(item as HTMLElement) * 100,
-      ],
-    ] as const)
-      for (const item of screen.getAllByRole("tab"))
-        Object.defineProperty(item, name, {
-          configurable: true,
-          get: () => value(item),
-        });
+    const row = layOutTabs();
     fireEvent.pointerDown(tab("List"), { button: 0, clientX: 150 });
     fireEvent.pointerMove(row, { buttons: 1, clientX: 153 });
     expect(tab("List").dataset.dragging).toBeUndefined();
@@ -160,6 +163,51 @@ describe("タブ列", () => {
     expect(selected()).toBe("Sessions");
     fireEvent.click(tab("List"));
     expect(selected()).toBe("List");
+  });
+
+  it("引いたあと、キーでの最初の押下でタブを選ぶ", async () => {
+    render(<Harness plugins={[plugin()]} />);
+    const row = layOutTabs();
+    fireEvent.pointerDown(tab("List"), { button: 0, clientX: 150 });
+    fireEvent.pointerMove(row, { buttons: 1, clientX: 210 });
+    fireEvent.pointerUp(row);
+    await new Promise((resolve) => setTimeout(resolve));
+    fireEvent.click(tab("List"));
+    expect(selected()).toBe("List");
+  });
+
+  it("引いている間は、選んだタブへ列を送らない", () => {
+    render(<Harness plugins={[plugin()]} />);
+    const row = layOutTabs();
+    const scrollTo = vi.fn();
+    (row.parentElement as HTMLElement).scrollTo = scrollTo;
+    fireEvent.pointerDown(tab("List"), { button: 0, clientX: 150 });
+    fireEvent.pointerMove(row, { buttons: 1, clientX: 210 });
+    expect(tabs()).toEqual(["Sessions", "Edit", "List"]);
+    expect(scrollTo).not.toHaveBeenCalled();
+    fireEvent.pointerUp(row);
+    fireEvent.keyDown(tab("List"), { key: "ArrowLeft", altKey: true });
+    // 動かしたタブが見えるところへ送る
+    expect(scrollTo.mock.lastCall?.[0]).toMatchObject({ left: 150 });
+  });
+
+  it("タブを選んだとき、地を滑らせて移す", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly notify: () => void) {}
+        // ブラウザーは、監視を始めた直後にも 1 度知らせる
+        observe() {
+          this.notify();
+        }
+        disconnect() {}
+      },
+    );
+    render(<Harness plugins={[plugin()]} />);
+    const ink = document.querySelector(".tab-ink");
+    expect(ink?.hasAttribute("data-still")).toBe(true);
+    fireEvent.click(tab("List"));
+    expect(ink?.hasAttribute("data-still")).toBe(false);
   });
 
   it("列の外でボタンを離したあとは、上を通っても並べ替えない", () => {

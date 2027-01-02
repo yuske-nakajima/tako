@@ -72,12 +72,17 @@ function readTabs(): TabSettings {
   }
 }
 
-/** 場所を指定せずに開いたとき、最後に前に出していたタブを URL に書く。 */
-export function restoreTab(): void {
+/**
+ * 場所を指定せずに開いたとき、最後に前に出していたタブを URL に書く。
+ * @returns 書いた画面の鍵。書かなければ null
+ */
+export function restoreTab(): string | null {
   const { pathname, search } = window.location;
-  if (pathname !== "/" || new URLSearchParams(search).has("tab")) return;
-  const { active } = readTabs();
-  if (active) updateLocation({ params: { tab: active } }, { replace: true });
+  if (pathname !== "/" || new URLSearchParams(search).has("tab")) return null;
+  const { active, hidden } = readTabs();
+  if (active === null || hidden.includes(viewOf(active).plugin)) return null;
+  updateLocation({ params: { tab: active } }, { replace: true });
+  return active;
 }
 
 /** 宣言されたすべての画面。保存した順に並べ、初めて見る画面を後ろに足す。 */

@@ -32,10 +32,15 @@ export function parseHidden(text: string | null): boolean {
 /** ブラウザーのタブで覚えた様子を先に使う。ほかのタブで変えた様子が、再読み込みで及ばないようにする。 */
 function readHidden(): boolean {
   try {
-    return parseHidden(
+    const hidden = parseHidden(
       window.sessionStorage.getItem(STORAGE_KEY) ??
         window.localStorage.getItem(STORAGE_KEY),
     );
+    window.sessionStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ sidebar: hidden }),
+    );
+    return hidden;
   } catch {
     return false;
   }
@@ -67,11 +72,18 @@ export function useConfirming(confirming: boolean) {
 /** 左の欄を隠しているか。ブラウザーに保存し、開き直しても同じ様子で開く。 */
 export function useHiddenSidebar(): [boolean, PaneActions] {
   const [hidden, setHidden] = useState(readHidden);
-  useEffect(() => saveHidden(hidden), [hidden]);
-  const [actions] = useState<PaneActions>(() => ({
-    toggleSidebar: () => setHidden((current) => !current),
-    showSidebar: () => setHidden(false),
-  }));
+  const [actions] = useState<PaneActions>(() => {
+    const update = (change: (current: boolean) => boolean) =>
+      setHidden((current) => {
+        const next = change(current);
+        if (next !== current) saveHidden(next);
+        return next;
+      });
+    return {
+      toggleSidebar: () => update((current) => !current),
+      showSidebar: () => update(() => false),
+    };
+  });
   return [hidden, actions];
 }
 

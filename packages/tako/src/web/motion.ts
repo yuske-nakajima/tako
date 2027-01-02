@@ -110,20 +110,32 @@ export function playClock(clock: Element, reduced: boolean): Stop {
   };
 }
 
+/** 滑っている途中の要素の止め方。 */
+const sliding = new WeakMap<Element, Stop>();
+
+/** 滑っている途中なら、元の位置に戻して止める。 */
+export function stopSlide(element: Element): void {
+  sliding.get(element)?.();
+  sliding.delete(element);
+}
+
 /** ずれた位置から元の位置へ、横に滑って戻る。 */
 export function playSlide(
   element: Element,
   from: number,
   reduced: boolean,
 ): Stop {
+  // 途中の位置を元の位置として覚えさせない
+  stopSlide(element);
   if (reduced || from === 0) return noop;
   const animation = animate(element, {
     translateX: [from, 0],
     duration: duration("short"),
     ease: ease("standard"),
-    onComplete: (self) => self.revert(),
+    onComplete: () => stopSlide(element),
   });
-  return () => animation.revert();
+  sliding.set(element, () => animation.revert());
+  return () => stopSlide(element);
 }
 
 /** 注目させたいときに、一度だけ弾む。 */

@@ -5,7 +5,6 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
-  useState,
 } from "react";
 import { flushSync } from "react-dom";
 import { type MessageKey, useT } from "./i18n.js";
@@ -13,6 +12,7 @@ import { ArrowIcon, PluginIcon, SessionsIcon } from "./icons.js";
 import { useReducedMotion } from "./media.js";
 import { pluginColor } from "./pluginColors.js";
 import { moved, useTabDrag } from "./tabDrag.js";
+import { useTabScroll } from "./tabScroll.js";
 import { useTheme } from "./theme.js";
 
 /** 会話の画面のタブの鍵。画面の鍵は / を含むので重ならない。 */
@@ -38,9 +38,6 @@ const MARK_LABEL = {
   busy: "tabs.busy",
 } as const satisfies Record<TabMark, MessageKey>;
 
-/** 送るボタンを 1 度押して送る、見えている幅に対する割合。 */
-const NUDGE = 0.7;
-
 /** 最上段のタブ列。引くか Alt と左右の矢印で並べ替える。並びきらないときは横に送る。 */
 export function TabBar({
   tabs,
@@ -61,7 +58,6 @@ export function TabBar({
   const scroller = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLDivElement>(null);
   const ink = useRef<HTMLDivElement>(null);
-  const [edges, setEdges] = useState({ left: false, right: false });
   const keys = tabs.map(({ key }) => key);
   const fixed = tabs.filter(({ plugin }) => plugin === null).length;
   const order = keys.join("\n");
@@ -87,20 +83,12 @@ export function TabBar({
     },
     [active, tabOf],
   );
-  const measure = useCallback(() => {
-    const list = scroller.current;
-    if (!list) return;
-    const max = list.scrollWidth - list.clientWidth;
-    const next = {
-      left: list.scrollLeft > 2,
-      right: list.scrollLeft < max - 2,
-    };
-    setEdges((current) =>
-      current.left === next.left && current.right === next.right
-        ? current
-        : next,
-    );
-  }, []);
+  const { edges, measure, reveal, nudge } = useTabScroll({
+    scroller,
+    tabOf,
+    reduced,
+    onResize: () => placeInk(0, true),
+  });
   const move = (next: string[]) => onMove(next.slice(fixed));
   const drag = useTabDrag({
     row,
@@ -138,44 +126,13 @@ export function TabBar({
     measure();
   }, [order, titles, placeInk, measure]);
 
+  const isDragging = useRef(drag.isDragging);
+  isDragging.current = drag.isDragging;
   useEffect(() => {
     void order;
-    const list = scroller.current;
-    const tab = tabOf(active);
-    if (!list || !tab) return;
-    list.scrollTo?.({
-      left: tab.offsetLeft - (list.clientWidth - tab.offsetWidth) / 2,
-      behavior: reduced ? "instant" : "smooth",
-    });
-  }, [active, order, reduced, tabOf]);
-
-  useEffect(() => {
-    const list = scroller.current;
-    if (!list) return;
-    // 縦の回転も横の送りに使う。React の onWheel では既定の動きを止められない
-    const onWheel = (event: WheelEvent) => {
-      if (
-        Math.abs(event.deltaY) <= Math.abs(event.deltaX) ||
-        list.scrollWidth <= list.clientWidth
-      )
-        return;
-      event.preventDefault();
-      list.scrollLeft += event.deltaY;
-    };
-    list.addEventListener("wheel", onWheel, { passive: false });
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(() => {
-            placeInk(0, true);
-            measure();
-          });
-    observer?.observe(list);
-    return () => {
-      list.removeEventListener("wheel", onWheel);
-      observer?.disconnect();
-    };
-  }, [placeInk, measure]);
+    // 引いている間に送ると、引いているタブがポインターから離れる
+    if (!isDragging.current()) reveal(active);
+  }, [active, order, reveal]);
 
   function onKeyDown(event: KeyboardEvent, key: string) {
     const index = keys.indexOf(key);
@@ -195,6 +152,7 @@ export function TabBar({
         flushSync(() => move(moved(keys, index, step)));
       // 並べ替えで要素が動くと、焦点が外れる
       tabOf(key)?.focus({ preventScroll: true });
+      reveal(key);
       return;
     }
     const next = keys[target];
@@ -203,13 +161,6 @@ export function TabBar({
     tabOf(next)?.focus({ preventScroll: true });
   }
 
-  const nudge = (direction: 1 | -1) => {
-    const list = scroller.current;
-    list?.scrollBy?.({
-      left: direction * list.clientWidth * NUDGE,
-      behavior: reduced ? "instant" : "smooth",
-    });
-  };
   const colorOf = (plugin: string | null) =>
     plugin === null ? "var(--tako-color-brand)" : pluginColor(plugin)[theme];
   const front = tabs.find(({ key }) => key === active);

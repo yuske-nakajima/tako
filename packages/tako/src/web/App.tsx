@@ -101,18 +101,23 @@ function recentDirectories(
 
 export function App() {
   // 子の部品が URL を読む前に、hash の古い URL をパスの URL に置き換え、最後に見ていたタブを書く
-  useState(() => {
+  const [restoredTab] = useState(() => {
     migrateLegacyHash();
-    restoreTab();
+    return restoreTab();
   });
   return (
     <I18nProvider>
-      <TakoApp />
+      <TakoApp restoredTab={restoredTab} />
     </I18nProvider>
   );
 }
 
-function TakoApp() {
+function TakoApp({
+  restoredTab,
+}: {
+  /** 開いたときに、前に見ていたタブとして前に出した画面の鍵。 */
+  restoredTab: string | null;
+}) {
   const t = useT();
   const status = useServerStatus();
   const connected = status.state === "connected";
@@ -161,6 +166,16 @@ function TakoApp() {
   const plugins = usePlugins(connection);
   const tabs = useTabs(plugins, activeTab);
   const { setShown } = tabs;
+  // 前に見ていた画面がなくなっていたら、会話の画面で始める
+  const restoredGone =
+    restoredTab !== null &&
+    activeView === restoredTab &&
+    plugins !== null &&
+    !tabs.tabs.some(({ key }) => key === restoredTab);
+  useEffect(() => {
+    if (restoredGone)
+      updateLocation({ params: { tab: null } }, { replace: true });
+  }, [restoredGone]);
   // 画面は、選んだタブのある側から入ってくる
   const position = sessionsShown
     ? -1

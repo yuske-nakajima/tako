@@ -79,6 +79,17 @@ it("左の欄をボタンとキーで隠し、焦点と様子を残す", async (
   expect(isSidebarShown()).toBe(true);
 });
 
+it("ほかのブラウザーのタブで変えた様子を、開いただけで書き換えない", async () => {
+  window.sessionStorage.setItem("tako.hiddenPanes", '{"sidebar":false}');
+  window.localStorage.setItem("tako.hiddenPanes", '{"sidebar":true}');
+  render(<App />);
+  await screen.findByLabelText("Search sessions");
+  expect(isSidebarShown()).toBe(true);
+  expect(window.localStorage.getItem("tako.hiddenPanes")).toBe(
+    '{"sidebar":true}',
+  );
+});
+
 it("隠した一覧の検索に移ると、左の欄を出す", async () => {
   render(<App />);
   const search = await screen.findByLabelText("Search sessions");
@@ -135,6 +146,33 @@ it("場所を指定せずに開くと最後に見ていたタブを出し、セ�
   render(<App />);
   await screen.findByRole("tab", { name: "Notes" });
   expect(isSelected(/Sessions/)).toBe(true);
+});
+
+it("最後に見ていたタブを出さない設定にするか、そのプラグインを外すと、会話の画面で開く", async () => {
+  openNotes();
+  render(<App />);
+  await screen.findByRole("tab", { name: "Notes" });
+  fireEvent.click(button("Plugins"));
+  fireEvent.click(screen.getByRole("link", { name: /remove plugins/ }));
+  expect(window.location.pathname).toBe("/plugins");
+  fireEvent.click(button("Plugins"));
+  fireEvent.click(screen.getByRole("switch", { name: /notes/ }));
+  cleanup();
+  window.history.replaceState(null, "", "/");
+  render(<App />);
+  await screen.findByLabelText("Search sessions");
+  expect(isSelected(/Sessions/)).toBe(true);
+  cleanup();
+
+  window.localStorage.setItem(
+    "tako.tabs",
+    JSON.stringify({ order: [], hidden: [], active: "gone/" }),
+  );
+  window.history.replaceState(null, "", "/");
+  render(<App />);
+  await screen.findByRole("tab", { name: "Notes" });
+  await waitFor(() => expect(isSelected(/Sessions/)).toBe(true));
+  expect(new URLSearchParams(window.location.search).has("tab")).toBe(false);
 });
 
 it("プラグインの画面を前に出していても、検索のキーで会話の画面の一覧に移る", async () => {
