@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Workspace } from "../shared/rpc-contract.js";
 
@@ -59,6 +59,45 @@ export async function readBranch(cwd: string): Promise<string | null> {
       return reported === "HEAD" ? null : reported;
     } catch {
       return null;
+    }
+  }
+}
+
+/**
+ * 会話をまとめるリポジトリ。worktree は元のリポジトリにまとめ、git の外ではそのディレクトリーを返す。
+ * worktree の gitdir には commondir があり、submodule の gitdir にはない。
+ * @returns ディレクトリーがなければ null
+ */
+export async function readRepository(cwd: string): Promise<string | null> {
+  let start: string;
+  try {
+    start = await realpath(cwd);
+    if (!(await stat(start)).isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  for (let directory = start; ; directory = path.dirname(directory)) {
+    const dotGit = path.join(directory, ".git");
+    try {
+      if (!(await stat(dotGit)).isFile()) return directory;
+      const match = /^gitdir:\s*(.+?)\s*$/m.exec(
+        await readFile(dotGit, "utf8"),
+      );
+      if (!match?.[1]) return directory;
+      const gitDir = path.resolve(directory, match[1]);
+      const common = await readFile(
+        path.join(gitDir, "commondir"),
+        "utf8",
+      ).then(
+        (text) => path.resolve(gitDir, text.trim()),
+        () => null,
+      );
+      if (common === null) return directory;
+      const owner =
+        path.basename(common) === ".git" ? path.dirname(common) : common;
+      return await realpath(owner).catch(() => directory);
+    } catch {
+      if (path.dirname(directory) === directory) return start;
     }
   }
 }

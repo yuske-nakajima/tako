@@ -43,7 +43,7 @@ Claude Code のプラグインに、tako 用の宣言を並べます。tako の�
 
 1. 2 つの宣言と `.mcp.json` を書く
 2. サーバーを kit の `createPluginRuntime()` で作る。起動の引数、起動情報、トークン、停止の約束事は kit が受け持つ
-3. 画面で kit の `listenTakoInit()` を呼び、明暗と開いているセッションを受け取る
+3. 画面で kit の `listenTakoInit()` を呼び、明暗と開いているセッションを受け取る。`reportTakoViewing()` で、見ているディレクトリーと選んだ内容をチャットに渡せるようにする
 4. `tako plugin link <パス>` で手元のディレクトリーを差し、tako の画面で確かめる
 5. `npx -p @yuske-nakajima/tako-plugin-kit tako-plugin-check .` と `claude plugin validate .` を、手元と CI で動かす
 6. `1.2.0` か `v1.2.0` の形のタグを付けて公開する。利用者は `tako plugin add <git の URL>` で入れる

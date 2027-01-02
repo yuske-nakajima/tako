@@ -13,6 +13,7 @@ import {
   type StagedPlugin,
 } from "../shared/rpc-contract.js";
 import type { AgentSdk } from "./agent.js";
+import type { ChatManager } from "./chats.js";
 import { CommandError } from "./command-error.js";
 import type { PluginEventHub } from "./plugin-events.js";
 import { originKey, type PluginManager } from "./plugins.js";
@@ -20,7 +21,7 @@ import type { PointingHub } from "./pointing.js";
 import type { ScheduleManager } from "./schedules.js";
 import { DEFAULT_SETTING_SOURCES, type SessionManager } from "./sessions.js";
 import type { TerminalManager } from "./terminal.js";
-import { readWorkspace } from "./workspace.js";
+import { readRepository, readWorkspace } from "./workspace.js";
 
 export { CommandError } from "./command-error.js";
 
@@ -31,6 +32,7 @@ export interface CommandContext {
   instanceId: string;
   shutdown: () => Promise<void> | void;
   sessions: SessionManager;
+  chats: ChatManager;
   schedules: ScheduleManager;
   plugins: PluginManager;
   pointing: PointingHub;
@@ -89,7 +91,7 @@ function requireTitle(title: string): string {
 
 /** すべての操作を、入力の検証を含めて受け持つ。通信の方式には依存しない。 */
 export function createCommands(context: CommandContext): Commands {
-  const { sessions, schedules, terminals, plugins } = context;
+  const { sessions, chats, schedules, terminals, plugins } = context;
   const expected = Buffer.from(context.pageToken);
   const requireToken = (token: string) => {
     const given = Buffer.from(token);
@@ -149,10 +151,24 @@ export function createCommands(context: CommandContext): Commands {
     },
     "session.earlier": ({ sessionId, before }) =>
       sessions.earlier(sessionId, before),
-    "session.send": ({ sessionId, text, images }) => {
-      sessions.send(sessionId, text, images);
+    "session.send": ({ sessionId, text, images, reference }) => ({
+      ok: true,
+      referenced: sessions.send(sessionId, text, images, reference),
+    }),
+    "chat.list": () => ({ chats: chats.list() }),
+    "chat.start": async ({ cwd, ...message }) => ({
+      sessionId: await chats.start({
+        ...message,
+        cwd: cwd === null ? null : await requireDirectory(cwd),
+      }),
+    }),
+    "chat.open": async ({ sessionId }) => {
+      await chats.open(sessionId);
       return { ok: true };
     },
+    "chat.repository": async ({ cwd }) => ({
+      repository: path.isAbsolute(cwd) ? await readRepository(cwd) : null,
+    }),
     "session.interrupt": async ({ sessionId }) => {
       await sessions.interrupt(sessionId);
       return { ok: true };

@@ -11,6 +11,8 @@ import { flushSync } from "react-dom";
 import { rpcCall } from "../shared/rpc-client.js";
 import type { Model, SessionSummary } from "../shared/rpc-contract.js";
 import { useUnread } from "./activity.js";
+import { ChatButton } from "./ChatButton.js";
+import { ChatPanel } from "./ChatPanel.js";
 import { I18nProvider, LanguageSelect, type Translate, useT } from "./i18n.js";
 import { isModKey } from "./keys.js";
 import { ModelsContext } from "./ModelSelect.js";
@@ -56,10 +58,12 @@ import { SessionPane } from "./SessionPane.js";
 import { SetupNotice } from "./SetupNotice.js";
 import { SidebarResizer, useSidebarWidth } from "./SidebarResizer.js";
 import { TakoMark } from "./TakoMark.js";
+import { chatPlace, useChatLayout, useChats } from "./useChat.js";
 import { usePointing } from "./usePointing.js";
 import { type ServerStatus, useServerStatus } from "./useServerStatus.js";
 import { useSessionPlace } from "./useSessionPlace.js";
 import { useSessionLists } from "./useSessions.js";
+import { useViewing } from "./useViewing.js";
 
 function statusText(status: ServerStatus, t: Translate): string {
   switch (status.state) {
@@ -71,6 +75,9 @@ function statusText(status: ServerStatus, t: Translate): string {
       return t("status.disconnected");
   }
 }
+
+/** チャットを始めるディレクトリーの候補の数。 */
+const RECENT_DIRECTORIES = 10;
 
 const FILTER_DELAY_MS = 300;
 /** モデルの一覧を読めなかったときに、聞き直すまでの長さ。 */
@@ -230,8 +237,16 @@ function TakoApp() {
     [rememberClosed],
   );
   const selected = route.view === "session" ? route.sessionId : null;
-  const selectedCwd = useSessionPlace(
-    selected,
+  const [chat, chatActions] = useChatLayout();
+  // 閉じたまま始めたページでは、会話を動かさない。1 度開いたら、閉じても会話と書きかけの文を残す
+  const chatOpened = useRef(chat.open);
+  const chatRestored = useRef(chat.open);
+  if (chat.open) chatOpened.current = true;
+  const chats = useChats(connection);
+  // プラグインの画面がつながるセッション。会話の画面を先にする。チャットは閉じていてもつなぐ
+  const linked = selected ?? chat.sessionId;
+  const linkedCwd = useSessionPlace(
+    linked,
     [...lists.open, ...lists.past],
     recent,
     connection,
@@ -326,12 +341,33 @@ function TakoApp() {
   const plugins = usePlugins(connection);
   const pointing = usePointing({
     sessionId: selected,
+    chatSessionId: chat.sessionId,
     plugins,
     layout: dock,
     actions: dockActions,
   });
   const docked = dock.open.length > 0;
-  const windowWidth = useWindowWidth();
+  const viewing = useViewing(dock);
+  const fullWidth = useWindowWidth();
+  const chatRoom = chatPlace(chat, fullWidth);
+  const windowWidth = fullWidth - chatRoom.column;
+  const covered = chat.open && chatRoom.overlay;
+  const showLinkedChat = useCallback(async () => {
+    if (selected !== null || chat.sessionId === null) return;
+    // 見えていない会話へ、送ったことがわからないまま文を届けない
+    chatActions.setOpen(true);
+    // 止まった会話は、開き直すまで文を受け取れない
+    await rpcCall("chat.open", { sessionId: chat.sessionId });
+  }, [selected, chat.sessionId, chatActions]);
+  const pointed = pointing.pending?.requestId ?? null;
+  const uncovered = useRef<string | null>(null);
+  useEffect(() => {
+    // Claude が指し示した場所を、チャットの下に隠したままにしない。
+    // 退けるのは依頼ごとに 1 度だけにし、利用者が開き直した欄を閉じない
+    if (pointed === null || pointed === uncovered.current) return;
+    uncovered.current = pointed;
+    if (covered) chatActions.uncover(chatRoom.narrow);
+  }, [pointed, covered, chatRoom.narrow, chatActions]);
   const sidebarHidden = hiddenPanes.sidebar;
   const expanded = hiddenPanes.main && docked;
   // 隠した会話は読まれていないので、終わったら一覧に印を付ける
@@ -375,9 +411,25 @@ function TakoApp() {
     expanded && "dock-expanded",
     expanded && sidebarHidden && "dock-full",
     railed && "sidebar-hidden",
+    !chat.open && "chat-closed",
   ]
     .filter(Boolean)
     .join(" ");
+  const recentDirectories = [
+    ...new Set(
+      [
+        // リポジトリを決めない会話の場所は、「決めない」で選ぶ
+        ...(chats ?? []).filter(({ repository }) => repository !== null),
+        ...lists.open,
+        ...lists.past,
+      ].flatMap(({ id, cwd }) =>
+        cwd === null ||
+        chats?.some((item) => item.id === id && item.repository === null)
+          ? []
+          : [cwd],
+      ),
+    ),
+  ].slice(0, RECENT_DIRECTORIES);
   const title = pageTitle(route, lists, t);
   useEffect(() => {
     document.title = title ? `${title} · tako` : "tako";
@@ -453,9 +505,12 @@ function TakoApp() {
     <ModelsContext.Provider value={models}>
       <div
         className={appClass}
+        // 全体に重ねたチャットの下の画面は、見えないので操作させない
+        inert={covered}
         style={
           {
             "--sidebar-width": `${sidebarWidth}px`,
+            "--chat-column": `${chatRoom.column}px`,
             "--dock-width": `${dockShownWidth(dock.width, space)}px`,
           } as CSSProperties
         }
@@ -600,8 +655,8 @@ function TakoApp() {
           plugins={plugins}
           layout={dock}
           actions={dockActions}
-          sessionId={selected}
-          sessionCwd={selectedCwd}
+          sessionId={linked}
+          sessionCwd={linkedCwd}
           space={space}
           expanded={expanded}
           before={sidebarHidden && expanded && sidebarToggle}
@@ -619,8 +674,37 @@ function TakoApp() {
           onPointed={pointing.finish}
           onLocate={locate}
           onOpenSession={openSession}
+          onViewing={viewing.report}
+          onMessage={showLinkedChat}
         />
       </div>
+      {!chat.open && (
+        <ChatButton
+          waiting={chats?.filter(({ waiting }) => waiting).length ?? 0}
+          focus={chatOpened.current}
+          onOpen={() => chatActions.setOpen(true)}
+        />
+      )}
+      {chatOpened.current && (
+        <PluginsContext.Provider value={plugins}>
+          <ChatPanel
+            layout={chat}
+            restored={chatRestored.current}
+            actions={chatActions}
+            overlay={chatRoom.overlay}
+            narrow={chatRoom.narrow}
+            width={chatRoom.width}
+            widthLimit={chatRoom.limit}
+            chats={chats}
+            connection={connection}
+            canStart={canStart}
+            viewedCwd={viewing.cwd}
+            recent={recentDirectories}
+            attached={viewing.attached}
+            onDismiss={viewing.dismiss}
+          />
+        </PluginsContext.Provider>
+      )}
     </ModelsContext.Provider>
   );
 }

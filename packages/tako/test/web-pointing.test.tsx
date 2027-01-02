@@ -39,13 +39,16 @@ function plugin(overrides: Partial<PluginSummary> = {}): PluginSummary {
 function Harness({
   plugins,
   sessionId = "s1",
+  chatSessionId = null,
 }: {
   plugins: PluginSummary[];
   sessionId?: string;
+  chatSessionId?: string | null;
 }) {
   const [layout, actions] = useDockLayout();
   const pointing = usePointing({
     sessionId,
+    chatSessionId,
     plugins,
     layout,
     actions,
@@ -199,6 +202,17 @@ describe("指し示し", () => {
       }),
     );
     reply(child, "r1:highlight", true);
+    await vi.waitFor(() =>
+      expect(answers).toEqual([
+        { requestId: "r1", result: "shown", reason: null },
+      ]),
+    );
+  });
+
+  it("チャットの会話からの依頼も受ける", async () => {
+    render(<Harness plugins={[plugin()]} sessionId="s2" chatSessionId="s1" />);
+    act(() => dispatchServerEvent(pointEvent({ navigate: null })));
+    reply(frame().window, "r1:highlight", true);
     await vi.waitFor(() =>
       expect(answers).toEqual([
         { requestId: "r1", result: "shown", reason: null },

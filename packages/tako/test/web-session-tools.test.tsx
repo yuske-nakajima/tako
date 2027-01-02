@@ -95,7 +95,14 @@ function actions(
 
 describe("終わったターンの手順", () => {
   const entries: Entry[] = [
-    { kind: "user", id: "u1", text: "first", images: [], app: null },
+    {
+      kind: "user",
+      id: "u1",
+      text: "first",
+      images: [],
+      app: null,
+      reference: null,
+    },
     tool("t1"),
     {
       kind: "assistant",
@@ -112,7 +119,14 @@ describe("終わったターンの手順", () => {
       streaming: false,
       messageId: "m1",
     },
-    { kind: "user", id: "u2", text: "second", images: [], app: null },
+    {
+      kind: "user",
+      id: "u2",
+      text: "second",
+      images: [],
+      app: null,
+      reference: null,
+    },
     tool("t3"),
   ];
 
@@ -379,6 +393,7 @@ describe("拡大表示", () => {
           text: "",
           images: [{ mediaType: "image/png", data: "aW1n" }],
           app: null,
+          reference: null,
         }}
       />,
     );
@@ -461,7 +476,14 @@ describe("レビューで直した画面の動き", () => {
     const image = { mediaType: "image/png" as const, data: "aW1n" };
     const view = (text: string) => (
       <EntryView
-        entry={{ kind: "user", id: "u1", text, images: [image], app: null }}
+        entry={{
+          kind: "user",
+          id: "u1",
+          text,
+          images: [image],
+          app: null,
+          reference: null,
+        }}
       />
     );
     const { rerender } = render(view("a"));

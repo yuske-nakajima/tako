@@ -1,3 +1,7 @@
+import {
+  isTakoReferenceAttributes,
+  TAKO_REFERENCE_LIMIT,
+} from "@yuske-nakajima/tako-plugin-kit";
 import { z } from "zod";
 import { PLUGIN_NAME, TOOL_NAME } from "./plugin-tool.js";
 
@@ -60,6 +64,16 @@ export type Image = z.infer<typeof imageSchema>;
 export const settingSourceSchema = z.enum(["user", "project", "local"]);
 export type SettingSource = z.infer<typeof settingSourceSchema>;
 
+/** 利用者がプラグインの画面で選び、発言に添えた内容。 */
+export const referenceSchema = z.object({
+  plugin: z.string().regex(PLUGIN_NAME),
+  attributes: z
+    .record(z.string(), z.string())
+    .refine((value) => isTakoReferenceAttributes(value)),
+  text: z.string().max(TAKO_REFERENCE_LIMIT.text),
+});
+export type Reference = z.infer<typeof referenceSchema>;
+
 /** 会話の 1 項目。サーバーが SDK のメッセージから組み立て、画面はこの形だけを描く。 */
 export const entrySchema = z.discriminatedUnion("kind", [
   z.object({
@@ -72,6 +86,8 @@ export const entrySchema = z.discriminatedUnion("kind", [
       .object({ plugin: z.string(), tool: z.string().nullable() })
       .nullable()
       .default(null),
+    /** 発言に添えた、プラグインの画面で選んだ内容。 */
+    reference: referenceSchema.nullable().default(null),
   }),
   z.object({
     kind: z.literal("assistant"),
@@ -239,6 +255,21 @@ export const sessionSnapshotSchema = z.object({
   seq: z.int(),
 });
 export type SessionSnapshot = z.infer<typeof sessionSnapshotSchema>;
+
+/** チャットで始めた会話。 */
+export const chatSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  cwd: z.string(),
+  /** 会話をまとめるリポジトリか、git の外のディレクトリーの絶対パス。決めずに始めた会話は null。 */
+  repository: z.string().nullable(),
+  status: sessionStateSchema.shape.status,
+  /** 許可の確認か質問の答えを待っている。 */
+  waiting: z.boolean(),
+  /** 最後に発言を送った時刻。エポックからのミリ秒。 */
+  usedAt: z.number(),
+});
+export type Chat = z.infer<typeof chatSchema>;
 
 /** 時刻。24 時間制の `HH:MM` で、tako を動かしている機械の時刻で数える。 */
 const timeOfDaySchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
@@ -629,11 +660,51 @@ export const rpcMethods = {
         sessionId: z.string().min(1),
         text: z.string(),
         images: z.array(imageSchema).max(IMAGES_PER_MESSAGE_LIMIT).optional(),
+        /** 確認待ちの間は、text が確認を断る理由になるので渡さない。 */
+        reference: referenceSchema.optional(),
       })
       .refine(
         ({ text, images }) => text.trim() !== "" || (images?.length ?? 0) > 0,
       ),
+    result: ok.extend({
+      /** reference を Claude に渡した。返さない版のサーバーには false とみなす。 */
+      referenced: z.boolean().default(false),
+    }),
+  },
+  /** チャットで始めた会話。最後に使った順。 */
+  "chat.list": {
+    params: z.strictObject({}),
+    result: z.object({ chats: z.array(chatSchema) }),
+  },
+  /** 新しい会話を始めて、最初の発言を送る。cwd が null なら、リポジトリを決めずに始める。 */
+  "chat.start": {
+    params: z
+      .strictObject({
+        cwd: z.string().min(1).nullable(),
+        text: z.string(),
+        images: z.array(imageSchema).max(IMAGES_PER_MESSAGE_LIMIT).optional(),
+        reference: referenceSchema.optional(),
+        /** 省くと、設定に従う。 */
+        permissionMode: permissionModeSchema.optional(),
+        model: modelNameSchema.optional(),
+      })
+      .refine(
+        ({ text, images }) => text.trim() !== "" || (images?.length ?? 0) > 0,
+      ),
+    result: z.object({ sessionId: z.string() }),
+  },
+  /**
+   * 会話を読めるようにし、続けられれば続きから動かす。チャットで始めていないセッションも開ける。
+   * ディレクトリーがないときと claude を起動できないときは、止まったまま開く。
+   */
+  "chat.open": {
+    params: sessionIdParams,
     result: ok,
+  },
+  /** ディレクトリーがまとまるリポジトリ。ないディレクトリーは null。 */
+  "chat.repository": {
+    params: z.strictObject({ cwd: z.string().min(1) }),
+    result: z.object({ repository: z.string().nullable() }),
   },
   /**
    * プラグインの画面の操作を、利用者の発言として送る。

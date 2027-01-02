@@ -1,0 +1,288 @@
+/* ---- チャットの欄 ---- */
+
+.chat-button {
+  position: fixed;
+  right: var(--tako-space-lg);
+  bottom: var(--tako-space-lg);
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  padding: 0;
+  color: var(--tako-color-on-brand);
+  background: var(--tako-color-brand);
+  border-radius: var(--tako-radius-full);
+  box-shadow: var(--tako-shadow-overlay);
+}
+
+.chat-button:hover:not(:disabled) {
+  background: color-mix(
+    in srgb,
+    var(--tako-color-brand) 88%,
+    var(--tako-color-text)
+  );
+}
+
+.chat-button .tako-mark {
+  width: 1.75rem;
+  height: 1.75rem;
+  color: inherit;
+}
+
+.chat-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 1.25rem;
+  padding-inline: 4px;
+  box-sizing: border-box;
+  font-size: var(--tako-font-size-sm);
+  line-height: 1.25rem;
+  color: var(--tako-color-background);
+  background: var(--tako-color-danger);
+  border-radius: var(--tako-radius-full);
+}
+
+/* 右下のボタンが、会話の画面の送信のボタンに重ならないようにする */
+.app.chat-closed:not(.with-dock) .composer-actions {
+  padding-right: 3.5rem;
+}
+
+.chat-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  background: var(--tako-color-background);
+  border-left: 1px solid var(--tako-color-border);
+}
+
+/* 全体の :focus-visible の枠に負けない強さで消す */
+aside.chat-panel:focus-visible {
+  outline: none;
+}
+
+.chat-panel[hidden],
+.chat-body[hidden] {
+  display: none;
+}
+
+.chat-panel[data-overlay] {
+  left: 0;
+  border-left: 0;
+}
+
+.chat-head {
+  display: flex;
+  align-items: center;
+  gap: var(--tako-space-xs);
+  padding: var(--tako-space-sm) var(--tako-space-md);
+  background: var(--tako-color-surface);
+  border-bottom: 1px solid var(--tako-color-border);
+}
+
+.chat-title {
+  flex: 1;
+  min-width: 0;
+  padding-inline: var(--tako-space-xs);
+}
+
+.chat-title h2,
+.chat-title p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-title h2 {
+  font-size: var(--tako-font-size-md);
+}
+
+.chat-head button[aria-pressed="true"] {
+  border-color: var(--tako-color-brand);
+}
+
+.chat-switch {
+  margin: 0;
+  padding: var(--tako-space-sm) var(--tako-space-md);
+  border-bottom: 1px solid var(--tako-color-border);
+}
+
+.chat-switch button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.chat-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.chat-body > .muted,
+.chat-body > .error,
+.chat-empty {
+  padding: var(--tako-space-lg);
+}
+
+.chat-panel .conversation {
+  flex: 1;
+  min-height: 0;
+}
+
+.chat-panel .conversation-scroll {
+  padding-inline: var(--tako-space-md);
+}
+
+.chat-panel .conversation > .task-list,
+.chat-panel .conversation > .setup-notice,
+.chat-panel .conversation > .composer {
+  width: min(52rem, calc(100% - 2 * var(--tako-space-md)));
+}
+
+.chat-start {
+  justify-content: flex-end;
+}
+
+.chat-place {
+  display: grid;
+  gap: var(--tako-space-sm);
+  box-sizing: border-box;
+  width: min(52rem, 100%);
+  margin: auto auto 0;
+  padding: var(--tako-space-md);
+}
+
+.chat-place label {
+  display: grid;
+  gap: var(--tako-space-xs);
+}
+
+.chat-place select,
+.chat-place input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+.chat-place p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-list {
+  display: grid;
+  align-content: start;
+  gap: var(--tako-space-lg);
+  flex: 1;
+  min-height: 0;
+  padding: var(--tako-space-md);
+  overflow-y: auto;
+}
+
+.chat-list section {
+  min-width: 0;
+}
+
+.chat-list p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-list ul {
+  display: grid;
+  gap: var(--tako-space-xs);
+  margin: var(--tako-space-sm) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-list .nav-item {
+  justify-content: space-between;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.chat-list .nav-item[aria-current] {
+  background: var(--tako-color-surface);
+  border-color: var(--tako-color-brand);
+}
+
+.chat-list .nav-item > :first-child {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.chat-list .nav-item > :last-child:not(:first-child) {
+  flex: none;
+}
+
+.chat-waiting {
+  font-size: var(--tako-font-size-sm);
+  color: var(--tako-color-warning);
+}
+
+/* ---- 画面で選んだ内容 ---- */
+
+.reference-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--tako-space-sm);
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 2px 2px 2px var(--tako-space-sm);
+  font-size: var(--tako-font-size-sm);
+  border: 1px solid var(--tako-color-brand);
+  border-radius: var(--tako-radius-md);
+}
+
+.reference-plugin {
+  flex: none;
+  font-weight: var(--tako-font-weight-bold);
+}
+
+.reference-label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--tako-color-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reference-card {
+  box-sizing: border-box;
+  max-width: 80%;
+  padding: var(--tako-space-xs) var(--tako-space-sm);
+  font-size: var(--tako-font-size-sm);
+  border: 1px solid var(--tako-color-border);
+  border-radius: var(--tako-radius-md);
+}
+
+.reference-card > summary {
+  display: flex;
+  gap: var(--tako-space-sm);
+  cursor: pointer;
+}
+
+.reference-card[open] .reference-label {
+  white-space: normal;
+}
+
+.reference-card pre {
+  max-height: 20rem;
+  margin: var(--tako-space-sm) 0 0;
+  overflow: auto;
+  font-family: var(--tako-font-mono);
+  white-space: pre-wrap;
+}

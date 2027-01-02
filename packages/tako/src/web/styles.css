@@ -1,3 +1,6 @@
+@import "./chat.css";
+@import "./show.css";
+
 /* 値はテーマの変数だけで書く。色の濃淡は color-mix でテーマの色から作る */
 
 body {
@@ -16,8 +19,12 @@ body {
   display: grid;
   position: relative;
   /* 保存した幅でも、会話の画面に 30rem を残す。窓を狭めたときも同じ */
-  --sidebar-column: min(var(--sidebar-width, 18rem), max(14rem, 100vw - 30rem));
+  --sidebar-column: min(
+    var(--sidebar-width, 18rem),
+    max(14rem, 100vw - var(--chat-column, 0px) - 30rem)
+  );
   grid-template-columns: var(--sidebar-column) minmax(0, 1fr);
+  width: calc(100% - var(--chat-column, 0px));
   height: 100dvh;
 }
 

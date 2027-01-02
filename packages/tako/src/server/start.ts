@@ -7,6 +7,7 @@ import { type AgentSdk, createAgentSdk } from "./agent.js";
 import { createApp } from "./app.js";
 import { AppResultStore } from "./app-results.js";
 import { AppSandbox } from "./app-sandbox.js";
+import { ChatManager } from "./chats.js";
 import { createCommands } from "./commands.js";
 import { EventHub } from "./event-hub.js";
 import { hasBrokenConfig } from "./plugin-config.js";
@@ -197,6 +198,11 @@ export async function startServer(options: StartOptions): Promise<StartResult> {
     commands: createCommands({
       instanceId,
       sessions,
+      chats: new ChatManager({
+        sessions,
+        directory: path.join(home, "chat"),
+        logError: (error) => console.error(error),
+      }),
       schedules,
       plugins,
       pointing,

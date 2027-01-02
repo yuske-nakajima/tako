@@ -59,6 +59,8 @@ export function pointView(
  */
 export function usePointing(options: {
   sessionId: string | null;
+  /** チャットの欄の会話。 */
+  chatSessionId?: string | null;
   plugins: PluginSummary[] | null;
   layout: DockLayout;
   actions: DockActions;
@@ -75,9 +77,13 @@ export function usePointing(options: {
     () =>
       onServerEvent((event) => {
         if (event.type !== "point") return;
-        const { sessionId, plugins, layout, actions } = latest.current;
+        const { sessionId, chatSessionId, plugins, layout, actions } =
+          latest.current;
         // サーバーはすべての画面の答えを待つので、セッションを開いていない画面も答える
-        if (event.sessionId !== sessionId) {
+        if (
+          event.sessionId !== sessionId &&
+          event.sessionId !== chatSessionId
+        ) {
           answer(event.requestId, { result: "not-open", reason: null });
           return;
         }
@@ -125,7 +131,8 @@ export function usePointing(options: {
   // 答える前に、別のセッションか別のタブを開くか、ペインを閉じられるか、サーバーが止まると、
   // 利用者に見えるところで示せなくなる
   const shown = pending
-    ? options.sessionId === pending.sessionId &&
+    ? (options.sessionId === pending.sessionId ||
+        options.chatSessionId === pending.sessionId) &&
       options.layout.active === pending.view &&
       options.plugins?.find((plugin) => plugin.name === pending.plugin)
         ?.origin != null

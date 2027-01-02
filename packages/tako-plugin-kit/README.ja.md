@@ -148,7 +148,7 @@ const server = createServer((request, response) => {
 ## プラグインの画面
 
 宣言の `views` に書いたパスは、プラグインのサーバーのページです。tako は、それを右のペインの iframe で開きます。
-ページでは `listenTakoInit()` で、tako からの `tako:init` を受け取ります。明暗、動きを減らす設定、`--tako-` の CSS 変数、tako で開いているセッションの識別子（`sessionId`。開いていなければ `null`）が届きます。宣言の `events` に `session` があるプラグインの `views` の画面には、そのセッションの作業ディレクトリー（`sessionCwd`）も届きます。わからなければ `null`、tako が調べている間と、渡さない版の tako では `undefined` です。`renderers` の画面には届きません。
+ページでは `listenTakoInit()` で、tako からの `tako:init` を受け取ります。明暗、動きを減らす設定、`--tako-` の CSS 変数、tako で開いているセッションの識別子（`sessionId`。会話の画面で開いているもの、なければチャットの会話。どちらもなければ `null`）が届きます。宣言の `events` に `session` があるプラグインの `views` の画面には、そのセッションの作業ディレクトリー（`sessionCwd`）も届きます。わからなければ `null`、tako が調べている間と、渡さない版の tako では `undefined` です。`renderers` の画面には届きません。
 親の窓から tako のオリジン（`http://127.0.0.1:<port>` か `http://localhost:<port>`）で届いたものだけを受け、変数を `:root` に書き、受け取る準備ができたことを `tako:ready` で tako に知らせます。
 ポートまでは照合しないため、ほかのプラグインのページや、手元で動いているほかのサーバーのページが枠に入れて送ったものは受けます。
 プラグインのサーバーはどれも `127.0.0.1` で待ち受け、cookie はポートで分かれないので、どのプラグインのページにも同じ cookie が見えます。ポートは起動のたびに変わるので、`localStorage` などのページのオリジンごとの保存は、サーバーを起動し直すと消え、同じポートを後から受け取った別のプラグインに見えます。秘密と残したいものは、サーバーのデータの場所に置いてください。
@@ -162,7 +162,7 @@ listenTakoInit(({ sessionId }) => {
 });
 ```
 
-`sendTakoMessage()` は、tako で開いているセッションの Claude に、利用者の発言として文を送ります。先に `listenTakoInit()` を呼んでください。文は `tako:init` が届いた tako にだけ送ります。
+`sendTakoMessage()` は、`sessionId` のセッションの Claude に、利用者の発言として文を送ります。先に `listenTakoInit()` を呼んでください。文は `tako:init` が届いた tako にだけ送ります。
 
 - 利用者がページを操作した直後の数秒だけ送れます。クリックや送信の処理の中で呼びます
 - 文は `<tako-app plugin="<name>">` に続けて Claude に届き、会話には送り元のプラグインを示します。Claude がツールの許可を待っている間は、利用者が答えてから届きます
@@ -200,6 +200,36 @@ form.addEventListener("submit", async (event) => {
   if (sessionId === null) showNotSent();
   else openButton.onclick = () => openTakoSession(sessionId);
 });
+```
+
+`reportTakoViewing()` は、ページが見ているディレクトリーと、利用者が選んだ内容を tako へ知らせます。tako は、新しいチャットをそのディレクトリーで始め、選んだ内容をチャットの入力欄の上に札で出します。Claude に渡るのは、利用者が札の付いた文を送ったときだけです。`listenTakoInit()` か `listenTakoLocation()` も呼び、変わるたびに、いまの全体を渡してください。
+
+- `cwd` は絶対パスか `null` です。何も選んでいなければ、`selection` を `null` にします
+- `label` は札に出す名前で、200 文字までです。`attributes` は、コミット、ファイル、行など、選んだ場所を示します。20 個まで、値は 1 つ 1,000 文字までです。名前は英小文字で始め、英小文字、数字、`-` だけを使い、`plugin` にはできません。札の名前か属性が 1 つでも合わなければ、tako は選んだ内容の全体を受け取りません
+- `text` は 20,000 文字で切り、切ったことを示します。上限は `TAKO_REFERENCE_LIMIT` にあります
+- `copyTakoReference()` は、選んだ内容を、tako が Claude に渡すのと同じ形でコピーします。利用者は、どの Claude のセッションにも貼れます。クリックの処理の中で呼びます。`formatTakoReference()` はその文を返し、`splitTakoReference()` は文から読み戻します。`copyTakoReference()` と `formatTakoReference()` は、プラグインの名前か属性が合わないと例外を投げます
+- チャットのない版の tako は、`reportTakoViewing()` を無視します。コピーは使えます
+
+```ts
+import {
+  copyTakoReference,
+  reportTakoViewing,
+} from "@yuske-nakajima/tako-plugin-kit";
+
+const attributes = { file: "notes/today.md", lines: "3-5" };
+reportTakoViewing({
+  cwd: "/srv/projects/example",
+  selection: { label: "today.md 3-5", attributes, text: selectedText },
+});
+copyButton.addEventListener("click", () =>
+  copyTakoReference({ plugin: "notes", attributes, text: selectedText }),
+);
+```
+
+```text
+<tako plugin="notes" file="notes/today.md" lines="3-5">
+選んだ内容
+</tako>
 ```
 
 ページは、利用者が押したリンクを新しいタブで開けます。
@@ -306,7 +336,7 @@ Claude は、tako の `mcp__tako__point` のツールで、プラグインの画
 - tako は、`highlight.styles`（`highlight` がなければ `navigate.styles`）に宣言した見せ方だけを送ります。Claude がほかの見せ方を求めたときと、見せ方を省いたときは `pulse`、`pulse` を宣言していなければ最初の見せ方を送ります
 - ページでは `listenTakoPoint()` が、`method` の処理を、種類、対象、見せ方、説明を渡して呼びます。対象が見つかれば `true`、見つからなければ `false` を返します。答えは依頼が届いたオリジンにだけ返し、受け取る条件と `tako:ready` の知らせは `listenTakoInit()` と同じです
 - `showTakoHighlight()` は、要素を光る枠で囲み、説明を吹き出しに添え、要素が見えるところまでスクロールし、4 秒で消します。`pulse` は明滅し、`trace` は枠をなぞって描き、`zoom` は大きいところから縮んで現れます。動きを減らす設定では、動かさずに出します
-- Claude には、対象を示せたか、見つからなかったか、画面を出せなかったかが返ります。画面を出せないのは、tako の画面でそのセッションを開いていないとき、プラグインのサーバーが動いていないとき、画面が 1 つの依頼に 6 秒以内に答えないときです
+- Claude には、対象を示せたか、見つからなかったか、画面を出せなかったかが返ります。画面を出せないのは、tako の会話の画面でもチャットでもそのセッションを開いていないとき、プラグインのサーバーが動いていないとき、画面が 1 つの依頼に 6 秒以内に答えないときです
 
 ```ts
 import {

@@ -326,7 +326,14 @@ describe("会話の中の描画", () => {
 
   it("終わったターンでも、描いた出力はまとめた行に入れずに見せる", () => {
     view([
-      { kind: "user", id: "u1", text: "log", images: [], app: null },
+      {
+        kind: "user",
+        id: "u1",
+        text: "log",
+        images: [],
+        app: null,
+        reference: null,
+      },
       bash("ls", { id: "t0" }),
       bash("git log"),
       {
