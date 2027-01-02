@@ -9,6 +9,7 @@ import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { createApp } from "../src/server/app.js";
+import { ChatManager } from "../src/server/chats.js";
 import { type Commands, createCommands } from "../src/server/commands.js";
 import { EventHub } from "../src/server/event-hub.js";
 import { PluginEventHub } from "../src/server/plugin-events.js";
@@ -93,6 +94,13 @@ beforeEach(async () => {
       instanceId: INSTANCE_ID,
       shutdown,
       sessions,
+      chats: new ChatManager({
+        sessions,
+        directory: path.join(directory, "chat"),
+        logError: (error) => {
+          throw error;
+        },
+      }),
       schedules,
       plugins,
       pointing,

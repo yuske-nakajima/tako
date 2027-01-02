@@ -6,13 +6,15 @@
   "packages/tako-plugin-kit/src/check.ts": "057e6bd969bb6a6d7b6da8130e288ab6a61f8b0f89d32269c7d791cfcf9da198",
   "packages/tako-plugin-kit/src/declarations.ts": "e280d7e991492b19def1905e7bac3ce0ca37036d9487a869113681139424238a",
   "packages/tako-plugin-kit/src/events.ts": "6c0e514463fdf3f2390a6bda5a115e18a5e277227cc5724fdf268542e658f4c1",
-  "packages/tako-plugin-kit/src/index.ts": "9c5c6c83f04004dc3d5a2aa2a04632ff32fcbb80ac8ab116a19cd99183143bc6",
+  "packages/tako-plugin-kit/src/index.ts": "71f343c2a29e3c7b5df3436dc6239f1feb613ba3a9209209bf9a3e6fc9366181",
   "packages/tako-plugin-kit/src/location.ts": "088f88ded870a07819dee71e96154b24ca87ab79fd7afb21eb7761160b1649eb",
   "packages/tako-plugin-kit/src/manifest.ts": "86a2659ee9615800a11fef64ccffa1e40b717540daf7cb7714b3a59f500224e1",
   "packages/tako-plugin-kit/src/message.ts": "7868fe96fb8237e9325e5b314b7a8050718dae1f60b7cb0e3ef19fdaaf456396",
   "packages/tako-plugin-kit/src/point.ts": "bb1c61134f79691da6a7237369950b2dec81832436f7c3c5fb585b0716a59af0",
+  "packages/tako-plugin-kit/src/reference.ts": "2d430651335d83c060e73ac0ede2a5f94a4773631d2c3b1e85e52a041559926e",
   "packages/tako-plugin-kit/src/runtime.ts": "886b14d00069171104796fb0cc60850dc90fde3811b6c8f3257e6fefa8ea513c",
-  "packages/tako-plugin-kit/src/tako-origin.ts": "5a17e052a2f4a230721e782686d5a0ef1d00ad0e40eee5841af5ad2361e713df",
+  "packages/tako-plugin-kit/src/tako-origin.ts": "52acbe9da6113a03545406afb7de26089c2eb2eee613785ef401f59c8dc0854e",
   "packages/tako-plugin-kit/src/theme.ts": "c84dcc83e4020e14379dc3db228b9fb46b1b39e3656958f91b736dcd43e1638b",
-  "packages/tako-plugin-kit/src/view.ts": "85e5dcf4b0efd8397403f9996380b9837682e3574892509f00ec4fef763b8625"
+  "packages/tako-plugin-kit/src/view.ts": "85e5dcf4b0efd8397403f9996380b9837682e3574892509f00ec4fef763b8625",
+  "packages/tako-plugin-kit/src/viewing.ts": "6aea5e5f425d7afa6996153450de48685699ed0d0b7cebb9e744f57ffddc0cdf"
 }

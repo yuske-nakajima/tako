@@ -1,10 +1,9 @@
-import { useMemo, useRef, useState } from "react";
-import { rpcCall } from "../shared/rpc-client.js";
+import { useCallback, useRef, useState } from "react";
 import type { SessionSummary } from "../shared/rpc-contract.js";
-import { Conversation, type ConversationActions } from "./Conversation.js";
+import { Conversation } from "./Conversation.js";
 import { useT } from "./i18n.js";
-import { callWithPageToken } from "./shell-auth.js";
 import { TerminalPanel } from "./TerminalPanel.js";
+import { useConversationActions } from "./useConversationActions.js";
 import { useSession } from "./useSessions.js";
 
 /** 選んだセッションを読み、操作をサーバーに送る。 */
@@ -42,74 +41,15 @@ export function SessionPane({
     )
       ? snapshot.summary
       : null;
-  const [failure, setFailure] = useState<string | null>(null);
   const [terminalOpen, setTerminalOpen] = useState(false);
-
-  const actions = useMemo<ConversationActions>(() => {
-    const run = async <T,>(action: () => Promise<T>) => {
-      try {
-        const result = await action();
-        setFailure(null);
-        return result;
-      } catch (reason) {
-        setFailure(reason instanceof Error ? reason.message : String(reason));
-        throw reason;
-      }
-    };
-    const quiet = (action: () => Promise<unknown>) => {
-      run(action).catch(() => {});
-    };
-    return {
-      onSend: async (text, images) => {
-        await run(() =>
-          rpcCall("session.send", {
-            sessionId,
-            text,
-            ...(images.length > 0 ? { images } : {}),
-          }),
-        );
-      },
-      onShell: async (command) => {
-        await run(() => callWithPageToken("shell.run", { sessionId, command }));
-      },
-      onStopShell: (runId) =>
-        quiet(() => callWithPageToken("shell.stop", { sessionId, runId })),
-      onInterrupt: () =>
-        quiet(() => rpcCall("session.interrupt", { sessionId })),
-      onModeChange: (mode) =>
-        quiet(() => rpcCall("session.setPermissionMode", { sessionId, mode })),
-      onModelChange: (model) =>
-        quiet(() => rpcCall("session.setModel", { sessionId, model })),
-      onResume: () => quiet(() => rpcCall("session.resume", { sessionId })),
-      onAnswer: (requestId, decision) =>
-        quiet(() =>
-          rpcCall("permission.respond", { sessionId, requestId, decision }),
-        ),
-      onFork: (messageId) =>
-        quiet(async () => {
-          const result = await rpcCall("session.fork", {
-            sessionId,
-            messageId,
-          });
-          onNavigate(result.sessionId);
-        }),
-      onStopTask: (taskId) =>
-        quiet(() => rpcCall("session.stopTask", { sessionId, taskId })),
-      onSwitch: (next) => onNavigate(next),
-      onRename: async (title) => {
-        await rpcCall("session.rename", { sessionId, title });
-      },
-      onLoadStatus: () => rpcCall("session.status", { sessionId }),
-      onLoadCommands: async () =>
-        (await rpcCall("session.commands", { sessionId })).commands,
-      onClose: () =>
-        quiet(async () => {
-          await rpcCall("session.close", { sessionId });
-          if (summary.current) onClosed(summary.current);
-          onNavigate(null);
-        }),
-    };
-  }, [sessionId, onNavigate, onClosed]);
+  const rememberClosed = useCallback(() => {
+    if (summary.current) onClosed(summary.current);
+  }, [onClosed]);
+  const { actions, failure } = useConversationActions(
+    sessionId,
+    onNavigate,
+    rememberClosed,
+  );
 
   if (missing && onResume)
     return (

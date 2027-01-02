@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { rename, stat } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { formatTakoReference } from "@yuske-nakajima/tako-plugin-kit";
 import { pluginToolOf } from "../shared/plugin-tool.js";
 import {
   type Entry,
@@ -14,6 +15,7 @@ import {
   type PermissionRequest,
   type PluginEventBody,
   permissionModeSchema,
+  type Reference,
   RPC_ERROR,
   type ServerEvent,
   type SessionProblem,
@@ -40,7 +42,9 @@ import type { PointRequest } from "./pointing.js";
 import { SessionEventTracker } from "./session-events.js";
 import {
   BrokenSessionsError,
+  EMPTY_STORE,
   readSessions,
+  type StoredChat,
   type StoredConversation,
   type StoredFile,
   type StoredSession,
@@ -318,7 +322,7 @@ async function readStored(options: SessionManagerOptions): Promise<StoredFile> {
       `${options.storeFile}.broken-${Date.now()}`,
     );
     options.logError(error);
-    return { sessions: [], starred: [], conversations: [], closedModels: [] };
+    return EMPTY_STORE;
   }
 }
 
@@ -386,6 +390,8 @@ export class SessionManager {
   #starred = new Set<string>();
   /** プラグインと鍵ごとの会話。conversationKey で引く。 */
   readonly #conversations = new Map<string, StoredConversation>();
+  /** チャットで始めた会話。閉じたものも残す。 */
+  readonly #chats = new Map<string, StoredChat>();
   /** 会話ごとに、文を 1 つずつ流す。続けて届いた文で、会話を 2 つ始めない。 */
   readonly #conversing = new Map<string, Promise<unknown>>();
   /** claude の記録で見つからなかった ★。一覧を読むたびに探し直さない。付け直すと探し直す。 */
@@ -430,6 +436,7 @@ export class SessionManager {
       manager.#conversations.set(conversationKey(conversation), conversation);
     for (const { id, model } of stored.closedModels)
       manager.#closedModels.set(id, model);
+    for (const chat of stored.chats) manager.#chats.set(chat.sessionId, chat);
     return manager;
   }
 
@@ -465,6 +472,7 @@ export class SessionManager {
     const closedModels = [...this.#closedModels]
       .slice(-CLOSED_MODELS_LIMIT)
       .map(([id, model]) => ({ id, model }));
+    const chats = this.chats();
     this.#saving = this.#saving
       .catch(() => {})
       .then(() =>
@@ -473,6 +481,7 @@ export class SessionManager {
           starred,
           conversations,
           closedModels,
+          chats,
         }),
       )
       .catch(this.#options.logError);
@@ -815,6 +824,8 @@ export class SessionManager {
     cwd: string;
     /** 省くと、何も送らずに始めて、利用者の発言を待つ。 */
     prompt?: string;
+    images?: Image[];
+    reference?: Reference;
     /** null は、設定の permissions.defaultMode に任せる。 */
     permissionMode: PermissionMode | null;
     /** 省くか null なら、Claude Code の設定に任せる。 */
@@ -847,7 +858,11 @@ export class SessionManager {
     if (params.scheduled) this.#scheduledRuns.add(session.id);
     this.#sessions.set(session.id, session);
     this.#launch(session, executable, { sessionId: session.id }, "started");
-    if (params.prompt) this.#sendTo(session, params.prompt);
+    if (params.prompt || params.images?.length)
+      this.#sendTo(session, params.prompt ?? "", {
+        images: params.images,
+        reference: params.reference,
+      });
     else this.#emit(session, [], { state: true });
     await this.#save();
     return session.id;
@@ -997,20 +1012,7 @@ export class SessionManager {
     const info = await this.#options.sdk.findSession(sessionId);
     if (!info?.cwd) throw notFound();
     return this.#relaunch(
-      this.#create({
-        id: sessionId,
-        cwd: info.cwd,
-        title: info.summary,
-        forkOf: null,
-        permissionMode: null,
-        model: this.#closedModels.get(sessionId) ?? null,
-        settingSources: DEFAULT_SETTING_SOURCES,
-        // 定期実行の回とその枝は、開き直しても回のツールに絞ったまま続ける
-        tools: this.#scheduled().tools.get(sessionId) ?? null,
-        permissions: [],
-        sent: true,
-        titlePending: false,
-      }),
+      this.#closedSession(sessionId, info.cwd, info.summary),
     );
   }
 
@@ -1126,8 +1128,15 @@ export class SessionManager {
   #sendTo(
     session: Session,
     text: string,
-    images: Image[] = [],
-    app: AppSource | null = null,
+    {
+      images = [],
+      app = null,
+      reference = null,
+    }: {
+      images?: Image[];
+      app?: AppSource | null;
+      reference?: Reference | null;
+    } = {},
   ): void {
     if (!session.inbox)
       throw new CommandError(RPC_ERROR.conflict, "The session is stopped");
@@ -1142,16 +1151,23 @@ export class SessionManager {
     const sent = finished.map((entry) =>
       session.transcript.markShellSent(entry, uuid),
     );
-    const entry = session.transcript.addUser(uuid, text, images, app);
+    const entry = session.transcript.addUser(uuid, text, {
+      images,
+      app,
+      reference,
+    });
     session.inbox.push(
       userMessage(
         uuid,
         formatShellResults(finished) +
+          (reference ? `${formatTakoReference(reference)}\n\n` : "") +
           (app ? formatAppMessage(app, text) : text),
         images,
       ),
     );
-    if (!session.sent) {
+    const chat = this.#chats.get(session.id);
+    if (chat) chat.usedAt = Date.now();
+    if (!session.sent || chat) {
       session.sent = true;
       void this.#save();
     }
@@ -1164,25 +1180,32 @@ export class SessionManager {
   /**
    * 確認待ちの間に送った文は、出ている確認をすべて断る理由として渡す。
    * claude は確認の答えを待って止まっていて、ふつうの発言は答えるまで届かないため。
+   * @returns reference を渡したか。確認を断る理由には付けない
    */
-  send(sessionId: string, text: string, images: Image[] = []): void {
+  send(
+    sessionId: string,
+    text: string,
+    images: Image[] = [],
+    reference: Reference | null = null,
+  ): boolean {
     const session = this.#get(sessionId);
     const waiting = [...session.permissions.values()].filter(
       ({ request }) => !request.stale,
     );
     if (waiting.length === 0 || !text.trim()) {
-      this.#sendTo(session, text, images);
-      return;
+      this.#sendTo(session, text, { images, reference });
+      return reference !== null;
     }
     if (!session.inbox)
       throw new CommandError(RPC_ERROR.conflict, "The session is stopped");
-    this.#emit(session, [session.transcript.addUser(randomUUID(), text, [])]);
+    this.#emit(session, [session.transcript.addUser(randomUUID(), text)]);
     for (const { request } of waiting)
       this.respond(session.id, request.id, {
         behavior: "deny",
         message: text,
       });
-    if (images.length > 0) this.#sendTo(session, "", images);
+    if (images.length > 0) this.#sendTo(session, "", { images });
+    return false;
   }
 
   /**
@@ -1202,7 +1225,7 @@ export class SessionManager {
       session.appQueue.push({ app, text });
       return;
     }
-    this.#sendTo(session, text, [], app);
+    this.#sendTo(session, text, { app });
   }
 
   /**
@@ -1325,7 +1348,7 @@ export class SessionManager {
     if (this.#waiting(session) || !session.inbox || session.interrupting > 0)
       return;
     const queued = session.appQueue.splice(0);
-    for (const { app, text } of queued) this.#sendTo(session, text, [], app);
+    for (const { app, text } of queued) this.#sendTo(session, text, { app });
   }
 
   #live(sessionId: string): { session: Session; query: AgentQuery } {
@@ -1551,6 +1574,13 @@ export class SessionManager {
       sent: true,
       titlePending: false,
     });
+    const chat = this.#chats.get(source.id);
+    if (chat)
+      this.#chats.set(forkId, {
+        ...chat,
+        sessionId: forkId,
+        usedAt: Date.now(),
+      });
     for (const listener of this.#forkListeners) {
       try {
         listener(source.id, forkId);
@@ -1604,6 +1634,8 @@ export class SessionManager {
         this.#options.logError(error);
       }
     }
+    const chat = this.#chats.get(sessionId);
+    if (chat) chat.title = session.title;
     session.closing = true;
     session.closed = true;
     session.events.end();
@@ -1677,6 +1709,77 @@ export class SessionManager {
     // 画面の停止のボタンも残して、もう一度押すとすぐに止められるようにする
     session.stopRequested.add(runId);
     run.stop();
+  }
+
+  /** セッションを、チャットで始めた会話の一覧に載せる。 */
+  async addChat(sessionId: string, repository: string | null): Promise<void> {
+    const { cwd, title } = this.#get(sessionId);
+    this.#chats.set(sessionId, {
+      sessionId,
+      cwd,
+      title,
+      repository,
+      usedAt: Date.now(),
+    });
+    this.#options.publish({ type: "sessions" });
+    await this.#save();
+  }
+
+  /** チャットで始めた会話。開いているものは、いまの名前で返す。 */
+  chats(): StoredChat[] {
+    return [...this.#chats.values()].map((chat) => ({
+      ...chat,
+      title: this.#sessions.get(chat.sessionId)?.title ?? chat.title,
+    }));
+  }
+
+  /** 開いているセッションの概要。開いていなければ null。 */
+  summaryOf(sessionId: string): SessionSummary | null {
+    return this.#sessions.get(sessionId)?.summary() ?? null;
+  }
+
+  /** 利用者の確認なしに続きから動かしてよいか。落ちた会話と、答えられなくなった確認の残る会話は動かさない。 */
+  canContinue(sessionId: string): boolean {
+    const session = this.#get(sessionId);
+    return !session.problem && session.permissions.size === 0;
+  }
+
+  /** 閉じたセッションを、claude を起動せずに、止まったものとして開く。 */
+  async reveal(sessionId: string): Promise<void> {
+    if (this.#sessions.has(sessionId)) return;
+    const chat = this.#chats.get(sessionId);
+    const info = await this.#options.sdk.findSession(sessionId, chat?.cwd);
+    const cwd = info?.cwd ?? chat?.cwd;
+    if (!cwd) throw notFound();
+    if (this.#sessions.has(sessionId)) return;
+    const session = this.#closedSession(
+      sessionId,
+      cwd,
+      chat?.title ?? info?.summary ?? path.basename(cwd),
+    );
+    session.seq = this.#closedSeq.get(sessionId) ?? 0;
+    this.#closedSeq.delete(sessionId);
+    this.#sessions.set(sessionId, session);
+    this.#options.publish({ type: "sessions" });
+    await this.#save();
+  }
+
+  /** tako で開いていない、記録のあるセッション。 */
+  #closedSession(id: string, cwd: string, title: string): Session {
+    return this.#create({
+      id,
+      cwd,
+      title,
+      forkOf: null,
+      permissionMode: null,
+      model: this.#closedModels.get(id) ?? null,
+      settingSources: DEFAULT_SETTING_SOURCES,
+      // 定期実行の回とその枝は、開き直しても回のツールに絞ったまま続ける
+      tools: this.#scheduled().tools.get(id) ?? null,
+      permissions: [],
+      sent: true,
+      titlePending: false,
+    });
   }
 
   /** 開いているセッションか。 */
@@ -1816,7 +1919,7 @@ export class SessionManager {
       session.query?.close();
     }
     // 開いたセッションがなければ、記録のファイルを作らない
-    if (this.#sessions.size > 0) await this.#save();
+    if (this.#sessions.size > 0 || this.#chats.size > 0) await this.#save();
     else await this.#saving;
   }
 }

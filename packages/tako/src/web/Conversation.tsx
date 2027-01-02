@@ -34,6 +34,7 @@ import {
   SessionStatusPanel,
 } from "./SessionStatusPanel.js";
 import { SetupNotice } from "./SetupNotice.js";
+import { ShowViewCard, shownView } from "./ShowView.js";
 import { TaskList } from "./TaskList.js";
 import { groupTurns, toolCounts } from "./turns.js";
 import type { EarlierHistory } from "./useSessions.js";
@@ -97,6 +98,16 @@ export interface ConversationActions {
   onLoadCommands: () => Promise<SlashCommand[]>;
 }
 
+/** チャットの欄に出すときの違い。見出し、`!`、ターミナルは出さない。 */
+export interface ChatSlot {
+  /** 入力欄から送る。画面で選んだ内容を添える。 */
+  onSend: ConversationActions["onSend"];
+  /** 入力欄の上に出す札。 */
+  attachment: ReactNode;
+  /** 会話を続けられない理由。 */
+  stoppedReason: string | null;
+}
+
 /** 入力欄で打つと、claude に送らずに tako の状態の欄を開く。 */
 const STATUS_COMMAND = "/status";
 
@@ -125,6 +136,7 @@ export function Conversation({
   actions,
   terminal = false,
   onOpenTerminal = () => {},
+  chat,
   children,
 }: {
   snapshot: SessionSnapshot;
@@ -137,6 +149,7 @@ export function Conversation({
   /** ターミナルを開ける。 */
   terminal?: boolean;
   onOpenTerminal?: () => void;
+  chat?: ChatSlot;
   /** 入力欄の上に出す。開いたターミナルなど。 */
   children?: ReactNode;
 }) {
@@ -174,6 +187,7 @@ export function Conversation({
     state.status === "running" || pending.length > 0,
     (entry) =>
       (entry.kind === "tool" && pluginToolOf(entry.name) !== null) ||
+      shownView(entry) !== null ||
       rendererOf(entry) !== null,
   );
   const send = (text: string, images: Image[]) => {
@@ -181,8 +195,15 @@ export function Conversation({
       setStatusOpen(true);
       return;
     }
-    return actions.onSend(text, images);
+    return (chat ?? actions).onSend(text, images);
   };
+  // ボタンは、会話がそこから先に進んでいない間だけ押せる
+  const lastUser = entries.findLastIndex((entry) => entry.kind === "user");
+  const actionable = new Set(
+    state.status === "idle" && pending.length === 0
+      ? entries.slice(lastUser + 1)
+      : [],
+  );
 
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -219,6 +240,20 @@ export function Conversation({
     branches.map((point) => [point.messageId, point.sessionIds]),
   );
   const entryRow = (entry: Entry) => {
+    const shown = shownView(entry);
+    if (shown)
+      return (
+        <div key={entry.id} className="entry-row">
+          <ShowViewCard
+            view={shown}
+            onAction={
+              actionable.has(entry)
+                ? (message) => actions.onSend(message, [])
+                : null
+            }
+          />
+        </div>
+      );
     const renderer = rendererOf(entry);
     return (
       <div key={entry.id} className="entry-row">
@@ -260,51 +295,53 @@ export function Conversation({
 
   return (
     <section className="conversation" aria-label={summary.title}>
-      <header className="conversation-head">
-        <div className="conversation-title">
-          {renaming ? (
-            <RenameField
-              title={summary.title}
-              onRename={actions.onRename}
-              onDone={() => setRenaming(false)}
+      {!chat && (
+        <header className="conversation-head">
+          <div className="conversation-title">
+            {renaming ? (
+              <RenameField
+                title={summary.title}
+                onRename={actions.onRename}
+                onDone={() => setRenaming(false)}
+              />
+            ) : (
+              <h2>
+                {title}
+                <button
+                  type="button"
+                  className="small rename-button"
+                  aria-label={t("session.renameNamed", { title })}
+                  title={t("session.rename")}
+                  onClick={() => setRenaming(true)}
+                >
+                  ✎
+                </button>
+              </h2>
+            )}
+            <p className="muted">{summary.cwd}</p>
+            {workspace && (
+              <p className="workspace-summary">{workspaceText(workspace, t)}</p>
+            )}
+          </div>
+          <div className="conversation-actions">
+            <CopyButton
+              text={resumeCommand(summary.cwd, summary.id)}
+              label={t("session.copyResume")}
             />
-          ) : (
-            <h2>
-              {title}
-              <button
-                type="button"
-                className="small rename-button"
-                aria-label={t("session.renameNamed", { title })}
-                title={t("session.rename")}
-                onClick={() => setRenaming(true)}
-              >
-                ✎
-              </button>
-            </h2>
-          )}
-          <p className="muted">{summary.cwd}</p>
-          {workspace && (
-            <p className="workspace-summary">{workspaceText(workspace, t)}</p>
-          )}
-        </div>
-        <div className="conversation-actions">
-          <CopyButton
-            text={resumeCommand(summary.cwd, summary.id)}
-            label={t("session.copyResume")}
-          />
-          <button
-            type="button"
-            className="small"
-            aria-expanded={statusOpen}
-            onClick={() => setStatusOpen((open) => !open)}
-          >
-            {t("sessionStatus.open")}
-          </button>
-          <button type="button" className="small" onClick={actions.onClose}>
-            {t("session.close")}
-          </button>
-        </div>
-      </header>
+            <button
+              type="button"
+              className="small"
+              aria-expanded={statusOpen}
+              onClick={() => setStatusOpen((open) => !open)}
+            >
+              {t("sessionStatus.open")}
+            </button>
+            <button type="button" className="small" onClick={actions.onClose}>
+              {t("session.close")}
+            </button>
+          </div>
+        </header>
+      )}
       {statusOpen && (
         <SessionStatusPanel
           summary={summary}
@@ -312,11 +349,13 @@ export function Conversation({
           load={actions.onLoadStatus}
         />
       )}
-      <BranchList
-        sessions={sessions}
-        current={summary.id}
-        onSwitch={actions.onSwitch}
-      />
+      {!chat && (
+        <BranchList
+          sessions={sessions}
+          current={summary.id}
+          onSwitch={actions.onSwitch}
+        />
+      )}
       {state.problem && state.problem.kind !== "crashed" && (
         <SetupNotice reason={state.problem.kind} />
       )}
@@ -395,6 +434,9 @@ export function Conversation({
         model={state.model}
         waiting={pending.length}
         terminal={terminal}
+        shell={chat === undefined}
+        attachment={chat?.attachment}
+        stoppedReason={chat?.stoppedReason}
         onSend={send}
         loadCommands={actions.onLoadCommands}
         onShell={actions.onShell}

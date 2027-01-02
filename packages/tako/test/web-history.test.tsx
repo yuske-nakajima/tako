@@ -29,6 +29,7 @@ const user = (id: string): Entry => ({
   text: id,
   images: [],
   app: null,
+  reference: null,
 });
 const reply = (id: string): Entry => ({
   kind: "assistant",

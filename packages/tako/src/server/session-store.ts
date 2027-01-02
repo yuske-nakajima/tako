@@ -43,6 +43,16 @@ const storedConversationSchema = z.object({
 });
 export type StoredConversation = z.infer<typeof storedConversationSchema>;
 
+/** チャットで始めた会話。閉じたセッションも残し、一覧から開き直せるようにする。 */
+const storedChatSchema = z.object({
+  sessionId: z.string(),
+  cwd: z.string(),
+  title: z.string(),
+  repository: z.string().nullable(),
+  usedAt: z.number(),
+});
+export type StoredChat = z.infer<typeof storedChatSchema>;
+
 /** 閉じたセッションで選んでいたモデル。開き直したときに使う。 */
 const closedModelSchema = z.object({ id: z.string(), model: modelNameSchema });
 export type ClosedModel = z.infer<typeof closedModelSchema>;
@@ -55,6 +65,7 @@ const fileSchema = z.object({
   conversations: z.array(storedConversationSchema).default([]),
   /** 閉じた順。 */
   closedModels: z.array(closedModelSchema).default([]),
+  chats: z.array(storedChatSchema).default([]),
 });
 
 export interface StoredFile {
@@ -62,7 +73,16 @@ export interface StoredFile {
   starred: string[];
   conversations: StoredConversation[];
   closedModels: ClosedModel[];
+  chats: StoredChat[];
 }
+
+export const EMPTY_STORE: StoredFile = {
+  sessions: [],
+  starred: [],
+  conversations: [],
+  closedModels: [],
+  chats: [],
+};
 
 /** 記録のファイルはあるが、形が読めない。 */
 export class BrokenSessionsError extends Error {}
@@ -72,8 +92,7 @@ export async function readSessions(file: string): Promise<StoredFile> {
   try {
     text = await readFile(file, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      return { sessions: [], starred: [], conversations: [], closedModels: [] };
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return EMPTY_STORE;
     throw error;
   }
   let value: unknown;
@@ -85,8 +104,8 @@ export async function readSessions(file: string): Promise<StoredFile> {
   const parsed = fileSchema.safeParse(value);
   if (!parsed.success)
     throw new BrokenSessionsError(`セッションの記録を読めません: ${file}`);
-  const { sessions, starred, conversations, closedModels } = parsed.data;
-  return { sessions, starred, conversations, closedModels };
+  const { version: _, ...stored } = parsed.data;
+  return stored;
 }
 
 export function writeSessions(file: string, stored: StoredFile): Promise<void> {

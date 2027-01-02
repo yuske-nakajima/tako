@@ -4,6 +4,7 @@ import {
   isTakoMessageRequest,
   isTakoOpenSessionMessage,
   isTakoPointResultMessage,
+  readTakoViewing,
   TAKO_CONVERSE_ACCEPTED,
   TAKO_CONVERSE_RESULT,
   TAKO_LOCATION,
@@ -18,6 +19,7 @@ import {
   type TakoMessageResult,
   type TakoPointKind,
   type TakoPointMessage,
+  type TakoViewing,
   type ThemeName,
   takoInitMessage,
 } from "@yuske-nakajima/tako-plugin-kit";
@@ -304,6 +306,7 @@ export function PluginFrame({
   onPointed,
   onLocate,
   onOpenSession,
+  onViewing,
 }: {
   plugin: string;
   origin: string;
@@ -320,6 +323,8 @@ export function PluginFrame({
   onLocate?: (location: string, replace: boolean) => void;
   /** 画面が、会話の画面で開くよう頼んだセッション。 */
   onOpenSession?: (sessionId: string) => void;
+  /** 画面が、見ている場所と選んだ内容を知らせたとき。読み込み直すか閉じると null。 */
+  onViewing?: (viewing: TakoViewing | null) => void;
 }) {
   const key = viewKey({ plugin, path });
   // 画面が知っている自分の場所。戻る・進むで URL がこれと違うときだけ、画面に伝える
@@ -436,6 +441,9 @@ export function PluginFrame({
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, [key, sendLocation]);
+  const reportViewing = useRef(onViewing);
+  reportViewing.current = onViewing;
+  useEffect(() => () => reportViewing.current?.(null), []);
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (
@@ -444,7 +452,11 @@ export function PluginFrame({
       )
         return;
       const data = event.data as { type?: unknown } | null;
-      if (data?.type === TAKO_READY) {
+      const viewing = readTakoViewing(data);
+      if (viewing) reportViewing.current?.(viewing);
+      else if (data?.type === TAKO_READY) {
+        // 読み込み直した画面の、前の選択を残さない。画面は tako:init を受けて知らせ直す
+        reportViewing.current?.(null);
         send();
         sendStep();
       } else if (data?.type === TAKO_LOCATION_REQUEST) sendLocation();
@@ -614,6 +626,7 @@ export function PluginDock({
   onPointed,
   onLocate,
   onOpenSession,
+  onViewing,
 }: {
   plugins: PluginSummary[] | null;
   layout: DockLayout;
@@ -633,6 +646,8 @@ export function PluginDock({
   onLocate?: (view: string, location: string, replace: boolean) => void;
   /** 画面が、会話の画面で開くよう頼んだセッション。 */
   onOpenSession?: (sessionId: string) => void;
+  /** 画面が見ている場所と選んだ内容。view は画面の鍵。 */
+  onViewing?: (view: string, viewing: TakoViewing | null) => void;
 }) {
   const t = useT();
   if (layout.open.length === 0) return null;
@@ -753,6 +768,7 @@ export function PluginDock({
                   onLocate?.(key, location, replace)
                 }
                 onOpenSession={onOpenSession}
+                onViewing={(viewing) => onViewing?.(key, viewing)}
               />
             )}
           </div>

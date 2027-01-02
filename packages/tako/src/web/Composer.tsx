@@ -1,4 +1,11 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import {
   type Image,
   type PermissionMode,
@@ -41,6 +48,11 @@ export function Composer({
   onResume,
   onOpenTerminal,
   loadCommands,
+  shell = true,
+  starting = false,
+  disabled = false,
+  stoppedReason = null,
+  attachment,
 }: {
   running: boolean;
   stopped: boolean;
@@ -63,6 +75,15 @@ export function Composer({
   onOpenTerminal: () => void;
   /** 候補に出すスラッシュコマンドを読む。`/` を初めて打ったときに呼ぶ。 */
   loadCommands?: () => Promise<SlashCommand[]>;
+  /** `!` で始まる文をシェルで動かす。false なら、ほかの文と同じく送る。 */
+  shell?: boolean;
+  /** 会話を始める前の入力欄。 */
+  starting?: boolean;
+  disabled?: boolean;
+  /** 続けられない理由。あれば、再開のボタンの代わりに出す。 */
+  stoppedReason?: string | null;
+  /** 入力欄の上に出す、文に添えるもの。 */
+  attachment?: ReactNode;
 }) {
   const t = useT();
   const [text, setText] = useState("");
@@ -84,7 +105,7 @@ export function Composer({
     setCommands(null);
   }, [stopped]);
   useEffect(() => {
-    if (!wantsCommands) return;
+    if (!wantsCommands || starting) return;
     // tako が受ける /status を先に置き、claude のコマンドを後に続ける
     const own: SlashCommand[] = [
       {
@@ -101,7 +122,7 @@ export function Composer({
       },
       () => {},
     );
-  }, [wantsCommands, loadCommands, t]);
+  }, [wantsCommands, loadCommands, starting, t]);
   const matches =
     query !== null && dismissed !== text
       ? rankCommands(commands ?? [], query)
@@ -121,10 +142,12 @@ export function Composer({
   const [imageErrors, setImageErrors] = useState<string[]>([]);
   // 応答を待つ間の 2 回目の送信で、同じコマンドを 2 度動かさない
   const [submitting, setSubmitting] = useState(false);
-  const command = shellCommandOf(text);
+  const command = shell ? shellCommandOf(text) : null;
   // 止まっている間も `!` は動かせる。結果は再開したあとの最初のメッセージに付ける
   const canSubmit =
-    command !== null || (!stopped && (text.trim() !== "" || images.length > 0));
+    !disabled &&
+    (command !== null ||
+      (!stopped && (text.trim() !== "" || images.length > 0)));
 
   async function attach(files: File[]) {
     if (files.length === 0) return;
@@ -170,10 +193,14 @@ export function Composer({
     >
       {stopped && (
         <div className="actions composer-notice">
-          <p>{t("composer.stopped")}</p>
-          <button type="button" className="primary" onClick={onResume}>
-            {t("composer.resume")}
-          </button>
+          <p>
+            {stoppedReason ?? t(shell ? "composer.stopped" : "chat.stopped")}
+          </p>
+          {stoppedReason === null && (
+            <button type="button" className="primary" onClick={onResume}>
+              {t("composer.resume")}
+            </button>
+          )}
         </div>
       )}
       {!stopped && unsupportedMode && (
@@ -215,6 +242,7 @@ export function Composer({
           {error}
         </p>
       ))}
+      {attachment}
       {menuOpen && (
         <CommandMenu
           id={menuId}
@@ -232,10 +260,12 @@ export function Composer({
           rows={3}
           placeholder={
             stopped
-              ? t("composer.placeholderStopped")
+              ? shell
+                ? t("composer.placeholderStopped")
+                : ""
               : waiting > 0
                 ? t("composer.placeholderWaiting")
-                : t("composer.placeholder")
+                : t(shell ? "composer.placeholder" : "chat.placeholder")
           }
           aria-autocomplete="list"
           aria-controls={menuOpen ? menuId : undefined}
@@ -297,7 +327,7 @@ export function Composer({
             ) : (
               permissionMode === null && (
                 <option value="" disabled>
-                  {t("mode.unknown")}
+                  {t(starting ? "mode.settings" : "mode.unknown")}
                 </option>
               )
             )}

@@ -1,10 +1,12 @@
 import { stripVTControlCharacters } from "node:util";
+import { splitTakoReference } from "@yuske-nakajima/tako-plugin-kit";
 import { PLUGIN_NAME, TOOL_NAME } from "../shared/plugin-tool.js";
 import {
   type BackgroundTask,
   type Entry,
   type Image,
   imageMediaTypeSchema,
+  type Reference,
   type SessionProblem,
 } from "../shared/rpc-contract.js";
 import type { AgentHistoryMessage, AgentMessage } from "./agent.js";
@@ -176,10 +178,17 @@ export class Transcript {
   addUser(
     id: string,
     text: string,
-    images: Image[] = [],
-    app: AppSource | null = null,
+    {
+      images = [],
+      app = null,
+      reference = null,
+    }: {
+      images?: Image[];
+      app?: AppSource | null;
+      reference?: Reference | null;
+    } = {},
   ): Entry {
-    const entry: Entry = { kind: "user", id, text, images, app };
+    const entry: Entry = { kind: "user", id, text, images, app, reference };
     this.#entries.set(id, entry);
     return entry;
   }
@@ -562,7 +571,8 @@ export class Transcript {
           this.#toolResults(blocks, changed);
         else {
           const { runs, text: rest } = splitShellResults(textOf(blocks));
-          const { app, text } = splitAppMessage(rest);
+          const { reference, text: said } = splitTakoReference(rest);
+          const { app, text } = splitAppMessage(said);
           const images = blocks.map(imageOf).filter((image) => image !== null);
           for (const [index, run] of runs.entries())
             this.put({
@@ -573,8 +583,8 @@ export class Transcript {
               exitCode: null,
               sent: true,
             });
-          if (text || images.length > 0)
-            this.addUser(message.uuid, text, images, app);
+          if (text || images.length > 0 || reference)
+            this.addUser(message.uuid, text, { images, app, reference });
         }
       }
     }

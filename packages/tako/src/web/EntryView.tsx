@@ -3,6 +3,7 @@ import type { Entry, Image } from "../shared/rpc-contract.js";
 import { type MessageKey, useT } from "./i18n.js";
 import { imageSource } from "./images.js";
 import { Markdown } from "./Markdown.js";
+import { ReferenceCard } from "./ReferenceCard.js";
 import { toolLabel } from "./turns.js";
 import { ZoomableFigure, ZoomablePre } from "./Zoom.js";
 
@@ -204,6 +205,7 @@ export const EntryView = memo(function EntryView({
               })}
             </span>
           )}
+          {entry.reference && <ReferenceCard reference={entry.reference} />}
           <ImageList images={entry.images} />
           {entry.text && <p className="entry-text">{entry.text}</p>}
         </div>

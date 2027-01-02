@@ -302,6 +302,7 @@ describe("画面から送った発言", () => {
           text: "Ask",
           images: [],
           app: { plugin: "minimal", tool: "show_note" },
+          reference: null,
         }}
       />,
     );

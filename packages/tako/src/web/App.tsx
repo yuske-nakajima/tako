@@ -11,6 +11,7 @@ import { flushSync } from "react-dom";
 import { rpcCall } from "../shared/rpc-client.js";
 import type { Model, SessionSummary } from "../shared/rpc-contract.js";
 import { useUnread } from "./activity.js";
+import { ChatButton, ChatPanel } from "./ChatPanel.js";
 import { I18nProvider, LanguageSelect, type Translate, useT } from "./i18n.js";
 import { isModKey } from "./keys.js";
 import { ModelsContext } from "./ModelSelect.js";
@@ -56,10 +57,12 @@ import { SessionPane } from "./SessionPane.js";
 import { SetupNotice } from "./SetupNotice.js";
 import { SidebarResizer, useSidebarWidth } from "./SidebarResizer.js";
 import { TakoMark } from "./TakoMark.js";
+import { chatPlace, useChatLayout, useChats } from "./useChat.js";
 import { usePointing } from "./usePointing.js";
 import { type ServerStatus, useServerStatus } from "./useServerStatus.js";
 import { useSessionPlace } from "./useSessionPlace.js";
 import { useSessionLists } from "./useSessions.js";
+import { useViewing } from "./useViewing.js";
 
 function statusText(status: ServerStatus, t: Translate): string {
   switch (status.state) {
@@ -71,6 +74,9 @@ function statusText(status: ServerStatus, t: Translate): string {
       return t("status.disconnected");
   }
 }
+
+/** チャットを始めるディレクトリーの候補の数。 */
+const RECENT_DIRECTORIES = 10;
 
 const FILTER_DELAY_MS = 300;
 /** モデルの一覧を読めなかったときに、聞き直すまでの長さ。 */
@@ -230,8 +236,16 @@ function TakoApp() {
     [rememberClosed],
   );
   const selected = route.view === "session" ? route.sessionId : null;
-  const selectedCwd = useSessionPlace(
-    selected,
+  const [chat, chatActions] = useChatLayout();
+  // 閉じたまま始めたページでは、会話を動かさない。1 度開いたら、閉じても会話と書きかけの文を残す
+  const chatOpened = useRef(chat.open);
+  if (chat.open) chatOpened.current = true;
+  const chats = useChats(connection);
+  const chatSession = chatOpened.current ? chat.sessionId : null;
+  // プラグインの画面がつながるセッション。会話の画面を先にする
+  const linked = selected ?? chatSession;
+  const linkedCwd = useSessionPlace(
+    linked,
     [...lists.open, ...lists.past],
     recent,
     connection,
@@ -326,12 +340,16 @@ function TakoApp() {
   const plugins = usePlugins(connection);
   const pointing = usePointing({
     sessionId: selected,
+    chatSessionId: chatSession,
     plugins,
     layout: dock,
     actions: dockActions,
   });
   const docked = dock.open.length > 0;
-  const windowWidth = useWindowWidth();
+  const viewing = useViewing(dock);
+  const fullWidth = useWindowWidth();
+  const chatRoom = chatPlace(chat, fullWidth);
+  const windowWidth = fullWidth - chatRoom.column;
   const sidebarHidden = hiddenPanes.sidebar;
   const expanded = hiddenPanes.main && docked;
   // 隠した会話は読まれていないので、終わったら一覧に印を付ける
@@ -375,9 +393,25 @@ function TakoApp() {
     expanded && "dock-expanded",
     expanded && sidebarHidden && "dock-full",
     railed && "sidebar-hidden",
+    !chat.open && "chat-closed",
   ]
     .filter(Boolean)
     .join(" ");
+  const recentDirectories = [
+    ...new Set(
+      [
+        // リポジトリを決めない会話の場所は、「決めない」で選ぶ
+        ...(chats ?? []).filter(({ repository }) => repository !== null),
+        ...lists.open,
+        ...lists.past,
+      ].flatMap(({ id, cwd }) =>
+        cwd === null ||
+        chats?.some((item) => item.id === id && item.repository === null)
+          ? []
+          : [cwd],
+      ),
+    ),
+  ].slice(0, RECENT_DIRECTORIES);
   const title = pageTitle(route, lists, t);
   useEffect(() => {
     document.title = title ? `${title} · tako` : "tako";
@@ -453,9 +487,12 @@ function TakoApp() {
     <ModelsContext.Provider value={models}>
       <div
         className={appClass}
+        // 全体に重ねたチャットの下の画面は、見えないので操作させない
+        inert={chat.open && chatRoom.overlay}
         style={
           {
             "--sidebar-width": `${sidebarWidth}px`,
+            "--chat-column": `${chatRoom.column}px`,
             "--dock-width": `${dockShownWidth(dock.width, space)}px`,
           } as CSSProperties
         }
@@ -600,8 +637,8 @@ function TakoApp() {
           plugins={plugins}
           layout={dock}
           actions={dockActions}
-          sessionId={selected}
-          sessionCwd={selectedCwd}
+          sessionId={linked}
+          sessionCwd={linkedCwd}
           space={space}
           expanded={expanded}
           before={sidebarHidden && expanded && sidebarToggle}
@@ -619,8 +656,33 @@ function TakoApp() {
           onPointed={pointing.finish}
           onLocate={locate}
           onOpenSession={openSession}
+          onViewing={viewing.report}
         />
       </div>
+      {!chat.open && (
+        <ChatButton
+          waiting={chats?.filter(({ waiting }) => waiting).length ?? 0}
+          focus={chatOpened.current}
+          onOpen={() => chatActions.setOpen(true)}
+        />
+      )}
+      {chatOpened.current && (
+        <PluginsContext.Provider value={plugins}>
+          <ChatPanel
+            layout={chat}
+            actions={chatActions}
+            overlay={chatRoom.overlay}
+            width={chatRoom.width}
+            chats={chats}
+            connection={connection}
+            canStart={canStart}
+            viewedCwd={viewing.cwd}
+            recent={recentDirectories}
+            attached={viewing.attached}
+            onDismiss={viewing.dismiss}
+          />
+        </PluginsContext.Provider>
+      )}
     </ModelsContext.Provider>
   );
 }

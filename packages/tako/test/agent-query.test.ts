@@ -54,6 +54,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   ): FakeTool => ({ name, handler, extras }),
 }));
 
+const { SHOW_TOOL } = await import("../src/shared/show-view.js");
 const { createAgentSdk, POINT_TOOL, TAKO_SYSTEM_PROMPT_APPEND } = await import(
   "../src/server/agent.js"
 );
@@ -253,7 +254,9 @@ describe("createAgentSdk", () => {
     expect(server?.name).toBe("tako");
     const tool = server?.tools.find((item) => item.name === "point");
     expect(tool?.extras?.annotations?.readOnlyHint).toBe(true);
-    expect(options.allowedTools).toEqual([POINT_TOOL]);
+    expect(options.allowedTools).toEqual([POINT_TOOL, SHOW_TOOL]);
+    const show = server?.tools.find((item) => item.name === "show");
+    expect(show?.extras?.annotations?.readOnlyHint).toBe(true);
     expect(POINT_TOOL).toBe("mcp__tako__point");
     const request = { plugin: "notes", target: "intro", style: "trace" };
     await expect(tool?.handler(request)).resolves.toEqual({
