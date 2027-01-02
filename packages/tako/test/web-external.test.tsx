@@ -117,6 +117,18 @@ it("全体に重ねる窓では開かず、ボタンで知らせる", async () =
   });
 });
 
+it("質問が待っているときにチャットを開いても、焦点は会話の入力欄に移す", async () => {
+  items = [sampleExternalQuestions()];
+  start();
+  await settled();
+  fireEvent.click(await screen.findByRole("button", { name: /Open chat/ }));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      document.querySelector(".chat-body textarea"),
+    ),
+  );
+});
+
 it("質問に答える", async () => {
   start();
   await arrive([sampleExternalQuestions()]);

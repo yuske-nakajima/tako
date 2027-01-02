@@ -71,7 +71,11 @@ export function ChatPanel({
   const wasOpen = useRef(restored);
   useEffect(() => {
     if (open && !wasOpen.current && !quiet)
-      (panel.current?.querySelector("textarea") ?? panel.current)?.focus();
+      // 外の Claude の質問にも入力欄があるので、会話の欄の中から探す
+      (
+        panel.current?.querySelector<HTMLElement>(".chat-body textarea") ??
+        panel.current
+      )?.focus();
     wasOpen.current = open;
   }, [open, quiet]);
 
