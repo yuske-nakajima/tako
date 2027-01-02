@@ -19,6 +19,7 @@ export function PluginPanels({
   onOpenSession,
   onViewing,
   onMessage,
+  onMessageSent,
 }: {
   /** まだ読めていなければ null。 */
   plugins: PluginSummary[] | null;
@@ -38,6 +39,8 @@ export function PluginPanels({
   onViewing?: (view: string, viewing: TakoViewing | null) => void;
   /** 利用者の操作で、画面が開いているセッションへ文を送る前。終わってから送る。 */
   onMessage?: () => Promise<void>;
+  /** その文が会話に届いたあと。 */
+  onMessageSent?: () => void;
 }) {
   const t = useT();
   // iframe の要素を動かすと読み直されるので、タブの順に関わらず鍵の順に並べる
@@ -87,6 +90,7 @@ export function PluginPanels({
               onOpenSession={onOpenSession}
               onViewing={(viewing) => onViewing?.(key, viewing)}
               onMessage={onMessage}
+              onMessageSent={onMessageSent}
             />
           )}
         </div>

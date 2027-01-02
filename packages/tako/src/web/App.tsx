@@ -260,22 +260,25 @@ function TakoApp({
     chatSessionId: chat.sessionId,
     plugins,
     views: { open: tabs.tabs, active: activeView },
-    show: (view) => {
-      setShown(view.plugin, true);
-      selectTab(viewKey(view));
-    },
+    // タブを出さない設定のプラグインも、前に出している間はタブが並ぶ
+    show: (view) => selectTab(viewKey(view)),
   });
   const viewing = useViewing(activeView);
   const chatRoom = chatPlace(chat, useWindowWidth());
   const covered = chat.open && chatRoom.overlay;
   // 見えていない会話へ、送ったことがわからないまま文を届けない
-  const showLinked = useCallback(async () => {
-    if (selected !== null) return selectTab(null);
-    if (chat.sessionId === null) return;
+  const openLinked = useCallback(async () => {
+    if (selected !== null || chat.sessionId === null) return;
     chatActions.setOpen(true);
     // 止まった会話は、開き直すまで文を受け取れない
     await rpcCall("chat.open", { sessionId: chat.sessionId });
-  }, [selected, selectTab, chat.sessionId, chatActions]);
+  }, [selected, chat.sessionId, chatActions]);
+  // 会話の画面に移ると送った画面が隠れるので、送れなかった知らせを見せるために、届いてから移る
+  const showSent = useCallback(() => {
+    const front = new URLSearchParams(window.location.search).get("tab");
+    // 送っている間に利用者が別の画面へ移っていたら、連れ戻さない
+    if (selected !== null && front === activeView) selectTab(null);
+  }, [selected, activeView, selectTab]);
   const pointed = pointing.pending?.requestId ?? null;
   const uncovered = useRef<string | null>(null);
   useEffect(() => {
@@ -293,11 +296,14 @@ function TakoApp({
     (change: 1 | -1) => setConfirmations((count) => count + change),
     [],
   );
-  // チャットの会話が待っていることは、チャットのボタンに出る
   const inChat = new Set(chats?.map(({ id }) => id));
+  // 待っているチャットの会話は、閉じていればチャットのボタンに、開いていればその会話だけが欄に出る
   const waiting =
     confirmations > 0 ||
-    lists.open.some(({ id, waiting }) => waiting && !inChat.has(id));
+    lists.open.some(
+      ({ id, waiting }) =>
+        waiting && !(chat.open ? id === chat.sessionId : inChat.has(id)),
+    );
   const finished = [...unread].some((id) => !inChat.has(id));
   const sessionsMark = waiting ? "waiting" : finished ? "done" : null;
   const thinking = [...lists.open, ...(chats ?? [])].some(
@@ -441,7 +447,8 @@ function TakoApp({
               onLocate={locate}
               onOpenSession={openSession}
               onViewing={viewing.report}
-              onMessage={showLinked}
+              onMessage={openLinked}
+              onMessageSent={showSent}
             />
             {!inTabs && (
               <main className="main page">

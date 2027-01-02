@@ -57,6 +57,7 @@ export function PluginFrame({
   onOpenSession,
   onViewing,
   onMessage: onSending,
+  onMessageSent: onSent,
 }: {
   plugin: string;
   origin: string;
@@ -77,6 +78,8 @@ export function PluginFrame({
   onViewing?: (viewing: TakoViewing | null) => void;
   /** 利用者の操作で、画面が開いているセッションへ文を送る前。終わってから送る。 */
   onMessage?: () => Promise<void>;
+  /** その文が会話に届いたあと。 */
+  onMessageSent?: () => void;
 }) {
   const key = viewKey({ plugin, path });
   // 画面が知っている自分の場所。戻る・進むで URL がこれと違うときだけ、画面に伝える
@@ -139,12 +142,13 @@ export function PluginFrame({
           tool: null,
           text,
         });
-        answer(true);
       } catch {
-        answer(false);
+        return answer(false);
       }
+      answer(true);
+      onSent?.();
     },
-    [origin, plugin, sessionId, isOperated, onSending],
+    [origin, plugin, sessionId, isOperated, onSending, onSent],
   );
   /** 画面の文を、プラグインが鍵ごとに持つ会話へ送り、送ったセッションを答える。 */
   const converse = useCallback(

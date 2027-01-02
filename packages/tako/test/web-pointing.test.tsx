@@ -52,10 +52,7 @@ function Harness({
     chatSessionId,
     plugins,
     views: { open: tabs.tabs, active },
-    show: (view) => {
-      tabs.setShown(view.plugin, true);
-      setActive(viewKey(view));
-    },
+    show: (view) => setActive(viewKey(view)),
   });
   return (
     <>

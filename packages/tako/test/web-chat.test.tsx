@@ -19,7 +19,10 @@ import type {
 } from "../src/shared/rpc-contract.js";
 import { SHOW_TOOL } from "../src/shared/show-view.js";
 import { App } from "../src/web/App.js";
-import { installFakeServer } from "../src/web/catalog/fakeServer.js";
+import {
+  type Handlers,
+  installFakeServer,
+} from "../src/web/catalog/fakeServer.js";
 import type { CallRecord } from "../src/web/catalog/messages.js";
 import {
   appHandlers,
@@ -85,7 +88,7 @@ function start(
     state: { status: "idle", ...options.state },
   });
   const get = handlers["session.get"];
-  server.use({
+  const used: Handlers = {
     ...handlers,
     "plugin.list": () => ({ plugins: [plugin("graph"), plugin("files")] }),
     "chat.list": () => ({ chats: options.chats ?? [] }),
@@ -104,8 +107,10 @@ function start(
           }),
         }
       : {}),
-  });
-  return render(<App />);
+  };
+  server.use(used);
+  render(<App />);
+  return used;
 }
 
 const paramsOf = (method: string) =>
@@ -463,6 +468,92 @@ it("閉じたチャットの会話へ画面が文を送ると、欄を開く", a
   expect(methods.indexOf("chat.open")).toBeLessThan(
     methods.indexOf("session.appMessage"),
   );
+});
+
+it("会話の画面へ移るのは、プラグインの画面の文が会話に届いてからにする", async () => {
+  vi.stubGlobal("navigator", {
+    ...window.navigator,
+    userActivation: { isActive: true },
+  });
+  window.history.replaceState(null, "", "/sessions/s1?tab=graph%2F");
+  const handlers = start({ layout: { open: false } });
+  let stopped = true;
+  server.use({
+    ...handlers,
+    "session.appMessage": () => {
+      if (stopped) throw new Error("The session is stopped");
+      return { ok: true as const };
+    },
+  });
+  const frame = (await screen.findByTitle("graph")) as HTMLIFrameElement;
+  const answers = vi.spyOn(frame.contentWindow as Window, "postMessage");
+  const isInFront = () =>
+    screen.getByRole("tab", { name: "graph" }).getAttribute("aria-selected") ===
+    "true";
+  const message = { type: "tako:message", version: 1, text: "hi" };
+  frame.focus();
+  await post("graph", { ...message, id: "1" });
+  await waitFor(() =>
+    expect(answers).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "1", sent: false }),
+      ORIGIN,
+    ),
+  );
+  expect(isInFront()).toBe(true);
+  stopped = false;
+  await post("graph", { ...message, id: "2" });
+  await waitFor(() => expect(isInFront()).toBe(false));
+  expect(answers).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "2", sent: true }),
+    ORIGIN,
+  );
+  expect(window.location.pathname).toBe("/sessions/s1");
+});
+
+it("出さない設定のプラグインは、指し示しの間だけタブを出す", async () => {
+  window.localStorage.setItem(
+    "tako.tabs",
+    JSON.stringify({ order: [], hidden: ["graph"], active: "files/" }),
+  );
+  start({
+    chats: [chat("s1", REPO)],
+    layout: { open: true, sessionId: "s1" },
+  });
+  await screen.findByTitle("files");
+  expect(screen.queryByRole("tab", { name: "graph" })).toBeNull();
+  pointAtGraph();
+  await screen.findByRole("tab", { name: /^graph/, selected: true });
+  fireEvent.click(screen.getByRole("tab", { name: "files" }));
+  expect(screen.queryByRole("tab", { name: /^graph/ })).toBeNull();
+  expect(
+    JSON.parse(window.localStorage.getItem("tako.tabs") ?? "{}").hidden,
+  ).toEqual(["graph"]);
+});
+
+it("別の会話を開いたチャットの裏で待つ会話は、会話のタブで示す", async () => {
+  window.history.replaceState(null, "", "/sessions/s1?tab=graph%2F");
+  const options = {
+    chats: [chat("s1", REPO, true), chat("s2", OTHER)],
+    state: { permissions: [sampleQuestion()] },
+  };
+  start({ ...options, layout: { open: true, sessionId: "s2" } });
+  await screen.findByRole("tab", { name: /Sessions.*waiting for your answer/ });
+  cleanup();
+  // 開いている会話はチャットの欄に、閉じているチャットの会話はボタンに出る
+  for (const layout of [
+    { open: true, sessionId: "s1" },
+    { open: false, sessionId: "s2" },
+  ]) {
+    window.history.replaceState(null, "", "/sessions/s1?tab=graph%2F");
+    start({ ...options, layout });
+    await screen.findByTitle("graph");
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /Sessions/ }).textContent).toBe(
+        "Sessions",
+      ),
+    );
+    cleanup();
+  }
 });
 
 it("境目の矢印キーで、窓に収まる幅まで広げ、狭くもできる", async () => {
