@@ -367,6 +367,8 @@ export interface SessionActivity {
 export interface ScheduledSessions {
   /** 定期実行の画面から開ける回のセッション。過去の一覧に並べない。 */
   listed: ReadonlySet<string>;
+  /** 回のセッション。予定の記録から外れたものも含み、枝は含まない。 */
+  runs: ReadonlySet<string>;
   /** 回のセッションとその枝の、使えるツール。開き直したときに絞る。 */
   tools: ReadonlyMap<string, string[] | null>;
 }
@@ -405,6 +407,7 @@ export class SessionManager {
   >();
   #scheduled: () => ScheduledSessions = () => ({
     listed: new Set(),
+    runs: new Set(),
     tools: new Map(),
   });
   readonly #forkListeners = new Set<
@@ -569,7 +572,7 @@ export class SessionManager {
     session.addedPlugins = [];
     session.launchErrors = [];
     session.addErrors = [];
-    if (this.#scheduled().listed.has(session.id))
+    if (this.#scheduled().runs.has(session.id))
       this.#scheduledRuns.add(session.id);
     const scheduled = this.#scheduledRuns.has(session.id);
     const query = this.#options.sdk.query(this.#input(session, inbox), {

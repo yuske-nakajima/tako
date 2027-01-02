@@ -450,6 +450,7 @@ describe("ScheduleManager", () => {
     await manager.tick();
     expect(manager.scheduledSessions()).toEqual({
       listed: new Set(["s1"]),
+      runs: new Set(["s1"]),
       tools: new Map([["s1", ["Read", "Bash"]]]),
     });
   });
@@ -462,6 +463,7 @@ describe("ScheduleManager", () => {
     for (const listener of forkListeners) listener("mine", "fork-2");
     expect(manager.scheduledSessions()).toEqual({
       listed: new Set(["s1"]),
+      runs: new Set(["s1"]),
       tools: new Map([
         ["s1", ["Read", "Bash"]],
         ["fork-1", ["Read", "Bash"]],
@@ -469,17 +471,22 @@ describe("ScheduleManager", () => {
     });
   });
 
-  it("予定のツールを書き換えても消しても、回のセッションは始めたときのツールを保つ", async () => {
+  it("予定のツールを書き換えても消しても、回と枝を見分け、始めたときのツールを保つ", async () => {
     const id = await manager.create(DAILY);
     now = local(2026, 12, 16, 9, 0);
     await manager.tick();
+    for (const listener of forkListeners) listener("s1", "fork-1");
     await manager.update(id, { tools: null });
     await manager.delete(id);
     await manager.stop();
     manager = await create();
     expect(manager.scheduledSessions()).toEqual({
       listed: new Set(),
-      tools: new Map([["s1", ["Read", "Bash"]]]),
+      runs: new Set(["s1"]),
+      tools: new Map([
+        ["s1", ["Read", "Bash"]],
+        ["fork-1", ["Read", "Bash"]],
+      ]),
     });
   });
 
